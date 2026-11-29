@@ -112,6 +112,7 @@ docker-compose.override.yml
 .env
 scripts/.venv/
 scripts/mediabox_config.json
+scripts/audio_repair_state.json
 
 # Backup and test files
 archive/backup/

@@ -31,7 +31,7 @@ fi
 echo "Deleting logs older than 90 days..."
 
 # Process each log type separately for deletion
-for pattern in "media_update_*.log" "import_*.log" "smart_bulk_convert_*.log" "cleanup_conversions_*.log" "cleanup_downloads_*.log" "log-rotation_*.log" "media_update_*.log.gz" "import_*.log.gz" "smart_bulk_convert_*.log.gz" "cleanup_conversions_*.log.gz" "cleanup_downloads_*.log.gz" "log-rotation_*.log.gz"; do
+for pattern in "media_update_*.log" "import_*.log" "smart_bulk_convert_*.log" "cleanup_conversions_*.log" "cleanup_downloads_*.log" "log-rotation_*.log" "audio_repair_*.log" "media_update_*.log.gz" "import_*.log.gz" "smart_bulk_convert_*.log.gz" "cleanup_conversions_*.log.gz" "cleanup_downloads_*.log.gz" "log-rotation_*.log.gz" "audio_repair_*.log.gz"; do
     count=$(find . -name "$pattern" -type f -mtime +90 2>/dev/null | wc -l)
     if [[ $count -gt 0 ]]; then
         echo "Deleting $count old $pattern files..."
@@ -44,7 +44,7 @@ done
 echo "Compressing logs older than 14 days..."
 
 # Process each log type separately
-for pattern in "media_update_*.log" "import_*.log" "smart_bulk_convert_*.log" "cleanup_conversions_*.log" "cleanup_downloads_*.log" "log-rotation_*.log"; do
+for pattern in "media_update_*.log" "import_*.log" "smart_bulk_convert_*.log" "cleanup_conversions_*.log" "cleanup_downloads_*.log" "log-rotation_*.log" "audio_repair_*.log"; do
     while IFS= read -r -d '' file; do
         if [[ -f "$file" && ! -f "$file.gz" ]]; then
             echo "Compressing: $file"
