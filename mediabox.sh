@@ -1024,8 +1024,10 @@ show_tunarr_configuration() {
     echo "   1. Settings → Sources → Add Plex server (http://$locip:32400)"
     echo "   2. Settings → FFmpeg → Hardware acceleration: VAAPI (/dev/dri/renderD128)"
     echo "   3. Channels → Add channel, then add programming from your libraries"
-    echo "   4. In Plex: Settings → Live TV & DVR → Set up → enter $locip:8001"
-    echo "      (Tunarr emulates an HDHomeRun tuner)"
+    echo "   4. Add Tunarr to Plex Live TV with its own guide:"
+    echo "      python3 $SCRIPTS_DIR/plex_tunarr_dvr.py"
+    echo "      (Plex's setup wizard often hides the XMLTV guide option and maps Tunarr"
+    echo "       channels to an unrelated cable lineup; re-run after adding channels)"
     echo ""
 }
 
