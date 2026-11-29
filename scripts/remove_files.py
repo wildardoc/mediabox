@@ -163,9 +163,14 @@ def setup_logging(logfile):
 # own RPC so its state stays consistent. Falls back to a direct delete for
 # files Deluge isn't tracking (e.g. NZBGet downloads, or torrents already
 # removed by the user).
+#
+# Removing a torrent deletes *all* of its files, so for multi-file torrents
+# (season packs) a removal is only queued per file during the scan, and the
+# torrent is removed at the end only once every media file in it qualified.
 _DELUGE_FILE_MAP = {}
+_DELUGE_TORRENT_MEDIA = {}   # torrent_id -> set of host paths of its media files
+_DELUGE_APPROVED = {}        # torrent_id -> set of host paths approved for deletion
 _DELUGE_CLIENT = None
-_DELUGE_REMOVED_TORRENTS = set()
 
 def _load_deluge_auth():
     auth_path = os.path.normpath(os.path.join(os.path.dirname(__file__), '..', 'delugevpn', 'config', 'auth'))
@@ -205,26 +210,49 @@ def _init_deluge():
                 else:
                     host_path = container_path
                 _DELUGE_FILE_MAP[host_path] = torrent_id
+                if host_path.lower().endswith(MEDIA_EXTS):
+                    _DELUGE_TORRENT_MEDIA.setdefault(torrent_id, set()).add(host_path)
         _DELUGE_CLIENT = client
         logging.info(f"Connected to Deluge: tracking {len(statuses)} torrents ({len(_DELUGE_FILE_MAP)} files)")
     except Exception as e:
         logging.warning(f"Could not connect to Deluge at {host}:58846 - {e}")
         _DELUGE_CLIENT = None
 
-def delete_download_file(file_path):
-    torrent_id = _DELUGE_FILE_MAP.get(os.path.normpath(file_path))
-    if torrent_id:
-        if torrent_id in _DELUGE_REMOVED_TORRENTS:
-            return
+def delete_download_file(file_path, dry_run=False):
+    file_path = os.path.normpath(file_path)
+    torrent_id = _DELUGE_FILE_MAP.get(file_path)
+    if torrent_id and _DELUGE_CLIENT:
+        # Decided in remove_approved_torrents() once the whole scan is done
+        _DELUGE_APPROVED.setdefault(torrent_id, set()).add(file_path)
+        return
+    if not dry_run and os.path.exists(file_path):
+        os.remove(file_path)
+
+def remove_approved_torrents(dry_run=False):
+    """Remove each torrent whose media files were all approved for deletion.
+
+    Files that no longer exist count as approved. Torrents with files still
+    waiting to be imported are left alone and re-checked on the next run.
+    """
+    for torrent_id, approved in _DELUGE_APPROVED.items():
+        media = _DELUGE_TORRENT_MEDIA.get(torrent_id, set())
+        pending = sorted(f for f in media - approved if os.path.exists(f))
+        if pending:
+            print(f"Keeping torrent {torrent_id}: {len(approved)} file(s) ready to delete, "
+                  f"waiting on {len(pending)} other file(s) in the same torrent, e.g. {pending[0]}")
+            logging.info(f"Kept torrent {torrent_id}; {len(pending)} media file(s) not yet eligible")
+            continue
+        if dry_run:
+            print(f"[DRY RUN] Would remove torrent {torrent_id} with {len(approved)} file(s) via Deluge")
+            continue
         try:
             _DELUGE_CLIENT.call('core.remove_torrent', torrent_id, True)
-            _DELUGE_REMOVED_TORRENTS.add(torrent_id)
-            logging.info(f"Removed torrent {torrent_id} via Deluge (owned {file_path})")
-            return
+            logging.info(f"Removed torrent {torrent_id} via Deluge ({len(approved)} file(s), e.g. {sorted(approved)[0]})")
         except Exception as e:
-            logging.warning(f"Failed to remove torrent {torrent_id} via Deluge ({e}); deleting file directly instead")
-    if os.path.exists(file_path):
-        os.remove(file_path)
+            logging.warning(f"Failed to remove torrent {torrent_id} via Deluge ({e}); deleting its approved files directly instead")
+            for f in approved:
+                if os.path.exists(f):
+                    os.remove(f)
 
 def get_media_info(filepath):
     try:
@@ -310,8 +338,7 @@ def should_delete_tv(file_path, library_tv_dir, dry_run=False):
         age_days = (time.time() - ctime) / (24 * 3600)
         if age_days > DAYS_OLD:
             print(f"{file_path} is old and not matched. {'[DRY RUN]' if dry_run else 'Deleting.'}")
-            if not dry_run:
-                delete_download_file(file_path)
+            delete_download_file(file_path, dry_run=dry_run)
             return True
         return False
 
@@ -321,8 +348,7 @@ def should_delete_tv(file_path, library_tv_dir, dry_run=False):
         lib_w, lib_h = get_resolution(lib_file)
         if (dl_w, dl_h) <= (lib_w, lib_h):
             print(f"{file_path} is lower/equal resolution than library copy. {'[DRY RUN]' if dry_run else 'Deleting.'}")
-            if not dry_run:
-                delete_download_file(file_path)
+            delete_download_file(file_path, dry_run=dry_run)
             return True
         else:
             print(f"{file_path} is higher resolution than library copy. Manual intervention needed.")
@@ -335,8 +361,7 @@ def should_delete_tv(file_path, library_tv_dir, dry_run=False):
         age_days = (time.time() - ctime) / (24 * 3600)
         if age_days > DAYS_OLD:
             print(f"{file_path} is old and not matched. {'[DRY RUN]' if dry_run else 'Deleting.'}")
-            if not dry_run:
-                delete_download_file(file_path)
+            delete_download_file(file_path, dry_run=dry_run)
             return True
         return False
 
@@ -412,8 +437,7 @@ def should_delete_movie(file_path, library_movie_dir, dry_run=False):
         age_days = (time.time() - ctime) / (24 * 3600)
         if age_days > DAYS_OLD:
             print(f"{file_path} is old and not matched. {'[DRY RUN]' if dry_run else 'Deleting.'}")
-            if not dry_run:
-                delete_download_file(file_path)
+            delete_download_file(file_path, dry_run=dry_run)
             return True
         return False
 
@@ -423,8 +447,7 @@ def should_delete_movie(file_path, library_movie_dir, dry_run=False):
         lib_w, lib_h = get_resolution(lib_file)
         if (dl_w, dl_h) <= (lib_w, lib_h):
             print(f"{file_path} is lower/equal resolution than library copy. {'[DRY RUN]' if dry_run else 'Deleting.'}")
-            if not dry_run:
-                delete_download_file(file_path)
+            delete_download_file(file_path, dry_run=dry_run)
             return True
         else:
             print(f"{file_path} is higher resolution than library copy. Manual intervention needed.")
@@ -436,8 +459,7 @@ def should_delete_movie(file_path, library_movie_dir, dry_run=False):
         age_days = (time.time() - ctime) / (24 * 3600)
         if age_days > DAYS_OLD:
             print(f"{file_path} is old and not matched. {'[DRY RUN]' if dry_run else 'Deleting.'}")
-            if not dry_run:
-                delete_download_file(file_path)
+            delete_download_file(file_path, dry_run=dry_run)
             return True
         return False
 
@@ -452,8 +474,7 @@ def should_delete_music(file_path, library_music_dir, dry_run=False):
         age_days = (time.time() - ctime) / (24 * 3600)
         if age_days > DAYS_OLD:
             print(f"{file_path} is old and not matched. {'[DRY RUN]' if dry_run else 'Deleting.'}")
-            if not dry_run:
-                delete_download_file(file_path)
+            delete_download_file(file_path, dry_run=dry_run)
             return True
         return False
 
@@ -464,8 +485,7 @@ def should_delete_music(file_path, library_music_dir, dry_run=False):
         if dl_info[2] is not None and lib_info[2] is not None:
             if dl_info[2] <= lib_info[2]:  # Compare bitrate
                 print(f"{file_path} is lower/equal bitrate than library copy. {'[DRY RUN]' if dry_run else 'Deleting.'}")
-                if not dry_run:
-                    delete_download_file(file_path)
+                delete_download_file(file_path, dry_run=dry_run)
                 return True
             else:
                 print(f"{file_path} is higher bitrate than library copy. Manual intervention needed.")
@@ -478,8 +498,7 @@ def should_delete_music(file_path, library_music_dir, dry_run=False):
             age_days = (time.time() - ctime) / (24 * 3600)
             if age_days > DAYS_OLD:
                 print(f"{file_path} is old and not matched (bitrate unknown). {'[DRY RUN]' if dry_run else 'Deleting.'}")
-                if not dry_run:
-                    delete_download_file(file_path)
+                delete_download_file(file_path, dry_run=dry_run)
                 return True
             return False
     else:
@@ -490,8 +509,7 @@ def should_delete_music(file_path, library_music_dir, dry_run=False):
         age_days = (time.time() - ctime) / (24 * 3600)
         if age_days > DAYS_OLD:
             print(f"{file_path} is old and not matched. {'[DRY RUN]' if dry_run else 'Deleting.'}")
-            if not dry_run:
-                delete_download_file(file_path)
+            delete_download_file(file_path, dry_run=dry_run)
             return True
         return False
 
@@ -512,6 +530,9 @@ def main():
             for filename in filenames:
                 if filename.lower().endswith(MEDIA_EXTS):
                     file_path = os.path.join(dirpath, filename)
+                    if not os.path.exists(file_path):
+                        # Removed since the directory listing (e.g. by a downloader)
+                        continue
                     # Try TV, Movie, Music matching in order
                     if should_delete_tv(file_path, tv_library_dir, dry_run=args.dry_run):
                         continue
@@ -526,8 +547,9 @@ def main():
                     age_days = (time.time() - ctime) / (24 * 3600)
                     if age_days > DAYS_OLD:
                         print(f"{file_path} is old and not matched. {'[DRY RUN]' if args.dry_run else 'Deleting.'}")
-                        if not args.dry_run:
-                            delete_download_file(file_path)
+                        delete_download_file(file_path, dry_run=args.dry_run)
+
+    remove_approved_torrents(dry_run=args.dry_run)
 
 if __name__ == "__main__":
     main()
