@@ -936,39 +936,49 @@ def build_ffmpeg_command(input_file, probe=None, force_stereo=False, downgrade_r
         if audio_maps[i] == '-map':
             map_spec = audio_maps[i+1]
             if map_spec.startswith('0:') and not map_spec.startswith('['):  # Direct stream mapping (not filter output)
+                # Every mapped track occupies an output slot, even if we can't
+                # resolve it below - otherwise later tracks' codec/layout args
+                # land on the wrong output stream
+                this_output_idx = output_audio_idx
+                output_audio_idx += 1
+                # Maps are audio-relative ('0:a:N', the Nth audio stream), but
+                # accept absolute ('0:N') too
+                parts = map_spec.split(':')
+                audio_streams = [st for st in probe['streams'] if st['codec_type'] == 'audio']
                 try:
-                    input_stream_idx = int(map_spec.split(':')[1])
-                    # Find the stream info for this index
-                    for stream in probe['streams']:
-                        if stream['index'] == input_stream_idx and stream['codec_type'] == 'audio':
-                            original_layout = stream.get('channel_layout', '')
-                            
-                            # Decide codec: fix unknown/missing layouts using channelmap filter for 6-channel audio, aac for known layouts
-                            if original_layout == 'unknown' or original_layout == '':
-                                # For 6-channel audio with unknown layout, use channelmap filter to fix to 5.1
-                                if stream.get('channels', 0) == 6:
-                                    audio_codec_args.extend([f'-c:a:{output_audio_idx}', 'aac', f'-b:a:{output_audio_idx}', AAC_BITRATE_CBR])
-                                    logging.info(f"Fixing unknown 6-channel layout using channelmap filter to 5.1 for output audio stream {output_audio_idx}")
-                                else:
-                                    # For other channel counts with unknown layout, use stream copy
-                                    audio_codec_args.extend([f'-c:a:{output_audio_idx}', 'copy'])
-                                    logging.info(f"Using stream copy for output audio stream {output_audio_idx} (unknown layout, not 6-channel)")
-                            else:
-                                # Re-encode with AAC and preserve channel layout
-                                audio_codec_args.extend([f'-c:a:{output_audio_idx}', 'aac', f'-b:a:{output_audio_idx}', AAC_BITRATE_CBR])
-                                if original_layout:
-                                    # Normalize common layout names for FFmpeg compatibility
-                                    if original_layout == '5.1(side)':
-                                        original_layout = '5.1'
-                                    elif original_layout == '7.1(wide)':
-                                        original_layout = '7.1'
-                                    
-                                    channel_layout_args.extend([f'-ch_layout:a:{output_audio_idx}', original_layout])
-                                    logging.info(f"Re-encoding and preserving channel layout '{original_layout}' for output audio stream {output_audio_idx}")
-                            break
-                    output_audio_idx += 1
+                    if len(parts) == 3 and parts[1] == 'a':
+                        matched = [audio_streams[int(parts[2])]]
+                    else:
+                        matched = [st for st in audio_streams if st['index'] == int(parts[1])]
                 except (ValueError, IndexError):
-                    pass  # Skip malformed map specs
+                    logging.warning(f"Could not resolve audio map '{map_spec}'; leaving ffmpeg defaults for output audio stream {this_output_idx}")
+                    matched = []
+                for stream in matched:
+                    original_layout = stream.get('channel_layout', '')
+                            
+                    # Decide codec: fix unknown/missing layouts using channelmap filter for 6-channel audio, aac for known layouts
+                    if original_layout == 'unknown' or original_layout == '':
+                        # For 6-channel audio with unknown layout, use channelmap filter to fix to 5.1
+                        if stream.get('channels', 0) == 6:
+                            audio_codec_args.extend([f'-c:a:{this_output_idx}', 'aac', f'-b:a:{this_output_idx}', AAC_BITRATE_CBR])
+                            logging.info(f"Fixing unknown 6-channel layout using channelmap filter to 5.1 for output audio stream {this_output_idx}")
+                        else:
+                            # For other channel counts with unknown layout, use stream copy
+                            audio_codec_args.extend([f'-c:a:{this_output_idx}', 'copy'])
+                            logging.info(f"Using stream copy for output audio stream {this_output_idx} (unknown layout, not 6-channel)")
+                    else:
+                        # Re-encode with AAC and preserve channel layout
+                        audio_codec_args.extend([f'-c:a:{this_output_idx}', 'aac', f'-b:a:{this_output_idx}', AAC_BITRATE_CBR])
+                        if original_layout:
+                            # Normalize common layout names for FFmpeg compatibility
+                            if original_layout == '5.1(side)':
+                                original_layout = '5.1'
+                            elif original_layout == '7.1(wide)':
+                                original_layout = '7.1'
+                                    
+                            channel_layout_args.extend([f'-ch_layout:a:{this_output_idx}', original_layout])
+                            logging.info(f"Re-encoding and preserving channel layout '{original_layout}' for output audio stream {this_output_idx}")
+                    break
             elif map_spec.startswith('['):  # Filter output (created tracks like 5.1 from 7.1, stereo, etc.)
                 # Filter-generated tracks always use AAC with quality settings
                 if map_spec == '[aout]':  # Enhanced stereo track
@@ -977,7 +987,7 @@ def build_ffmpeg_command(input_file, probe=None, force_stereo=False, downgrade_r
                     audio_codec_args.extend([f'-c:a:{output_audio_idx}', 'aac', f'-b:a:{output_audio_idx}', AAC_BITRATE_CBR])
                 
                 # Set appropriate channel layout for filter outputs
-                if map_spec == '[surround_51]':
+                if map_spec in ('[surround_51]', '[fixed_surround]'):
                     channel_layout_args.extend([f'-ch_layout:a:{output_audio_idx}', '5.1'])
                     logging.info(f"Setting 5.1 channel layout for created 5.1 track (output stream {output_audio_idx})")
                 elif map_spec == '[aout]':
