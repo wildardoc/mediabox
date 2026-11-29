@@ -217,6 +217,9 @@ PUID=$(id -u "$localuname")
 PGID=$(id -g "$localuname")
 # Get Docker Group Number
 DOCKERGRP=$(grep docker /etc/group | cut -d ':' -f 3)
+# GPU render group (for /dev/dri/renderD128); falls back to video on hosts without one
+RENDERGRP=$(getent group render | cut -d ':' -f 3)
+RENDERGRP=${RENDERGRP:-$(getent group video | cut -d ':' -f 3)}
 # Get Hostname
 thishost=$(hostname)
 # Get IP Address
@@ -486,6 +489,7 @@ create_directory "sonarr" "$USE_ZFS_DATASETS"
 create_directory "tautulli" "$USE_ZFS_DATASETS"
 create_directory "maintainerr" "$USE_ZFS_DATASETS"
 create_directory "bazarr" "$USE_ZFS_DATASETS"
+create_directory "tunarr" "$USE_ZFS_DATASETS"
 
 echo "✅ Directory structure created successfully"
 
@@ -524,6 +528,7 @@ echo "IP_ADDRESS=$locip"
 echo "PUID=$PUID"
 echo "PGID=$PGID"
 echo "DOCKERGRP=$DOCKERGRP"
+echo "RENDERGRP=$RENDERGRP"
 echo "PWD=$PWD"
 echo "DLDIR=$dldirectory"
 echo "TVDIR=$tvdirectory"
@@ -1013,12 +1018,25 @@ show_webhook_configuration() {
     echo ""
 }
 
+# Tunarr Setup Instructions
+show_tunarr_configuration() {
+    echo "📡 TUNARR (Live TV channels) - http://localhost:8001"
+    echo "   1. Settings → Sources → Add Plex server (http://$locip:32400)"
+    echo "   2. Settings → FFmpeg → Hardware acceleration: VAAPI (/dev/dri/renderD128)"
+    echo "   3. Channels → Add channel, then add programming from your libraries"
+    echo "   4. Add Tunarr to Plex Live TV with its own guide:"
+    echo "      python3 $SCRIPTS_DIR/plex_tunarr_dvr.py"
+    echo "      (Plex's setup wizard often hides the XMLTV guide option and maps Tunarr"
+    echo "       channels to an unrelated cable lineup; re-run after adding channels)"
+    echo ""
+}
+
 # Installation Validation
 validate_installation() {
     echo "🔍 INSTALLATION VALIDATION"
     
     # Check containers are running
-    local containers=("sonarr" "radarr" "lidarr" "plex" "homer" "portainer" "flaresolverr" "prowlarr" "bazarr")
+    local containers=("sonarr" "radarr" "lidarr" "plex" "homer" "portainer" "flaresolverr" "prowlarr" "bazarr" "tunarr")
     echo "Checking container status..."
     for container in "${containers[@]}"; do
         if docker ps --format "table {{.Names}}" | grep -q "^$container$"; then
@@ -1147,6 +1165,7 @@ setup_media_update_alias() {
 # Run validation and show configuration
 validate_installation
 show_webhook_configuration
+show_tunarr_configuration
 show_troubleshooting
 setup_media_update_alias
 

@@ -452,3 +452,39 @@ services:
       - './plex/Library/Application Support/Plex Media Server/Logs:/logs:ro'
     depends_on:
       - plex
+
+  # ----------------------------------------
+  # TUNARR - Live TV channels from Plex libraries
+  # ----------------------------------------
+  tunarr:
+    image: chrisbenincasa/tunarr:latest
+    container_name: tunarr
+    restart: unless-stopped
+    profiles: ["plex", "full"]
+    network_mode: "bridge"
+    # The image's entrypoint bypasses the LinuxServer init, so PUID/PGID env vars
+    # are ignored; run as the mediabox user directly instead
+    user: '${PUID}:${PGID}'
+    group_add:
+      - video
+      - '${RENDERGRP}'
+    ports:
+      # Host 8000 is taken by Portainer
+      - '${IP_ADDRESS}:8001:8000'
+    devices:
+      - /dev/dri:/dev/dri
+    environment:
+      - TZ=${TZ}
+      # HOME defaults to /root, which a non-root user can't write
+      - HOME=/config/tunarr
+      # Meilisearch writes dumps to its working dir (/tunarr, root-owned) otherwise
+      - MEILI_DUMP_DIR=/config/tunarr/dumps
+    volumes:
+      - './tunarr:/config/tunarr'
+      # Same paths as Plex so Tunarr can read files directly instead of streaming through Plex
+      - '${MISCDIR}:/data/misc:ro'
+      - '${MOVIEDIR}:/data/movies:ro'
+      - '${MUSICDIR}:/data/music:ro'
+      - '${TVDIR}:/data/tv:ro'
+    depends_on:
+      - plex
