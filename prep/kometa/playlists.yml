@@ -1,0 +1,17 @@
+## Kometa playlists for mediabox
+##
+## These are real Plex playlists, so Tunarr can sync a channel to them
+## (Library → Playlists → Sync with external playlist). Kometa keeps them
+## up to date on every run; items not in your library are simply skipped.
+## Docs: https://kometa.wiki/en/latest/files/playlists/
+
+playlists:
+  Christmas:
+    summary: Christmas movies, specials and TV episodes in the library (IMDb "christmas" keyword)
+    sync_mode: sync
+    libraries: Movies, TV Shows
+    imdb_search:
+      type: movie, tv_movie, tv_special, tv_episode
+      keyword: christmas
+      sort_by: popularity.desc
+      limit: 2000

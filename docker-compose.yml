@@ -488,3 +488,27 @@ services:
       - '${TVDIR}:/data/tv:ro'
     depends_on:
       - plex
+
+  # ----------------------------------------
+  # KOMETA - Plex collections & playlists from curated lists
+  # ----------------------------------------
+  kometa:
+    image: kometateam/kometa:latest
+    container_name: kometa
+    restart: unless-stopped
+    profiles: ["plex", "full"]
+    network_mode: "bridge"
+    user: '${PUID}:${PGID}'
+    environment:
+      - TZ=${TZ}
+      - HOME=/config
+      # Daily run time (HH:MM, comma-separated for several)
+      - KOMETA_TIMES=05:00
+      # Substituted into config.yml as <<MB_PLEX_URL>> etc.
+      - KOMETA_MB_PLEX_URL=${PLEX_URL}
+      - KOMETA_MB_PLEX_TOKEN=${PLEX_TOKEN}
+      - KOMETA_MB_TMDB_KEY=${TMDB_API_KEY}
+    volumes:
+      - './kometa:/config'
+    depends_on:
+      - plex

@@ -26,6 +26,7 @@ sonarr/
 tautulli/
 bazarr/
 tunarr/
+/kometa/
 
 # Legacy/unused containers
 jackett/

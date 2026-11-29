@@ -490,8 +490,16 @@ create_directory "tautulli" "$USE_ZFS_DATASETS"
 create_directory "maintainerr" "$USE_ZFS_DATASETS"
 create_directory "bazarr" "$USE_ZFS_DATASETS"
 create_directory "tunarr" "$USE_ZFS_DATASETS"
+create_directory "kometa" "$USE_ZFS_DATASETS"
 
 echo "✅ Directory structure created successfully"
+
+# Kometa starter config (kept if already customised)
+for kometa_file in config.yml playlists.yml; do
+    if [ ! -f "kometa/$kometa_file" ]; then
+        cp "prep/kometa/$kometa_file" "kometa/$kometa_file"
+    fi
+done
 
 # WireGuard VPN Configuration
 echo "🔒 Configuring WireGuard VPN for DelUgeVPN..."
@@ -539,6 +547,9 @@ echo "PHOTODIR=$photodirectory"
 echo "CIDR_ADDRESS=$lannet"
 echo "TZ=$time_zone"
 echo "PMSTAG=$pmstag"
+echo ""
+echo "# TMDb v3 API key for Kometa (free: https://www.themoviedb.org/settings/api)"
+echo "TMDB_API_KEY="
 } >> .env
 echo ".env file creation complete"
 printf "\\n\\n"
@@ -1031,12 +1042,24 @@ show_tunarr_configuration() {
     echo ""
 }
 
+# Kometa Setup Instructions
+show_kometa_configuration() {
+    echo "🗂️  KOMETA (Plex collections & playlists) - no web UI, runs daily at 05:00"
+    echo "   1. Get a free TMDb v3 API key: https://www.themoviedb.org/settings/api"
+    echo "   2. Add it to .env as TMDB_API_KEY=..., then: docker compose up -d kometa"
+    echo "   3. Edit kometa/config.yml and kometa/playlists.yml to taste"
+    echo "      (starts with a seasonal Christmas collection and a Christmas playlist)"
+    echo "   4. Run now instead of waiting: docker compose run --rm kometa --run"
+    echo "   5. Logs: kometa/logs/meta.log"
+    echo ""
+}
+
 # Installation Validation
 validate_installation() {
     echo "🔍 INSTALLATION VALIDATION"
     
     # Check containers are running
-    local containers=("sonarr" "radarr" "lidarr" "plex" "homer" "portainer" "flaresolverr" "prowlarr" "bazarr" "tunarr")
+    local containers=("sonarr" "radarr" "lidarr" "plex" "homer" "portainer" "flaresolverr" "prowlarr" "bazarr" "tunarr" "kometa")
     echo "Checking container status..."
     for container in "${containers[@]}"; do
         if docker ps --format "table {{.Names}}" | grep -q "^$container$"; then
@@ -1166,6 +1189,7 @@ setup_media_update_alias() {
 validate_installation
 show_webhook_configuration
 show_tunarr_configuration
+show_kometa_configuration
 show_troubleshooting
 setup_media_update_alias
 

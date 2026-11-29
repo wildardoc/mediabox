@@ -1,0 +1,43 @@
+## Kometa configuration for mediabox
+##
+## Secrets are not stored here: docker-compose passes them in as KOMETA_MB_*
+## environment variables (from .env), and Kometa substitutes <<MB_*>> below.
+## Docs: https://kometa.wiki/en/latest/config/overview/
+
+libraries:
+  Movies:
+    collection_files:
+      # Holiday collections, limited to Christmas. The collection only exists
+      # while its schedule is active; outside it Kometa removes it from Plex.
+      - default: seasonal
+        template_variables:
+          use_all: false
+          use_christmas: true
+          schedule_christmas: range(11/15-01/06)
+
+playlist_files:
+  - file: config/playlists.yml
+
+settings:
+  cache: true
+  cache_expiration: 60
+  sync_mode: sync
+  delete_below_minimum: true
+  minimum_items: 1
+  show_unmanaged: false
+  show_filtered: false
+  show_missing: false
+  save_report: false
+
+plex:
+  url: <<MB_PLEX_URL>>
+  token: <<MB_PLEX_TOKEN>>
+  timeout: 60
+  clean_bundles: false
+  empty_trash: false
+  optimize: false
+
+tmdb:
+  apikey: <<MB_TMDB_KEY>>
+  language: en
+  region: US
