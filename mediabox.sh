@@ -217,6 +217,9 @@ PUID=$(id -u "$localuname")
 PGID=$(id -g "$localuname")
 # Get Docker Group Number
 DOCKERGRP=$(grep docker /etc/group | cut -d ':' -f 3)
+# GPU render group (for /dev/dri/renderD128); falls back to video on hosts without one
+RENDERGRP=$(getent group render | cut -d ':' -f 3)
+RENDERGRP=${RENDERGRP:-$(getent group video | cut -d ':' -f 3)}
 # Get Hostname
 thishost=$(hostname)
 # Get IP Address
@@ -525,6 +528,7 @@ echo "IP_ADDRESS=$locip"
 echo "PUID=$PUID"
 echo "PGID=$PGID"
 echo "DOCKERGRP=$DOCKERGRP"
+echo "RENDERGRP=$RENDERGRP"
 echo "PWD=$PWD"
 echo "DLDIR=$dldirectory"
 echo "TVDIR=$tvdirectory"
