@@ -486,6 +486,7 @@ create_directory "sonarr" "$USE_ZFS_DATASETS"
 create_directory "tautulli" "$USE_ZFS_DATASETS"
 create_directory "maintainerr" "$USE_ZFS_DATASETS"
 create_directory "bazarr" "$USE_ZFS_DATASETS"
+create_directory "tunarr" "$USE_ZFS_DATASETS"
 
 echo "✅ Directory structure created successfully"
 
@@ -1013,12 +1014,23 @@ show_webhook_configuration() {
     echo ""
 }
 
+# Tunarr Setup Instructions
+show_tunarr_configuration() {
+    echo "📡 TUNARR (Live TV channels) - http://localhost:8001"
+    echo "   1. Settings → Sources → Add Plex server (http://$locip:32400)"
+    echo "   2. Settings → FFmpeg → Hardware acceleration: VAAPI (/dev/dri/renderD128)"
+    echo "   3. Channels → Add channel, then add programming from your libraries"
+    echo "   4. In Plex: Settings → Live TV & DVR → Set up → enter $locip:8001"
+    echo "      (Tunarr emulates an HDHomeRun tuner)"
+    echo ""
+}
+
 # Installation Validation
 validate_installation() {
     echo "🔍 INSTALLATION VALIDATION"
     
     # Check containers are running
-    local containers=("sonarr" "radarr" "lidarr" "plex" "homer" "portainer" "flaresolverr" "prowlarr" "bazarr")
+    local containers=("sonarr" "radarr" "lidarr" "plex" "homer" "portainer" "flaresolverr" "prowlarr" "bazarr" "tunarr")
     echo "Checking container status..."
     for container in "${containers[@]}"; do
         if docker ps --format "table {{.Names}}" | grep -q "^$container$"; then
@@ -1147,6 +1159,7 @@ setup_media_update_alias() {
 # Run validation and show configuration
 validate_installation
 show_webhook_configuration
+show_tunarr_configuration
 show_troubleshooting
 setup_media_update_alias
 
