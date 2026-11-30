@@ -218,6 +218,40 @@ services:
       - '${PHOTODIR}:/data/photos'
 
   # ----------------------------------------
+  # PLEX ANTENNA - second Plex server just for the HDHomeRun antenna DVR
+  # ----------------------------------------
+  # Plex ties the guide to the DVR, and one server's DVRs show up as a single
+  # Live TV source in some apps, so the antenna (Plex's own local listings)
+  # and Tunarr (XMLTV) can't both work on one server. The main server keeps
+  # Tunarr; this one has only the antenna, shared with whoever needs it.
+  # First start: PLEX_ANTENNA_CLAIM=claim-xxxx docker compose up -d plex-antenna
+  # (token from https://plex.tv/claim, valid 4 minutes). The HDHomeRun isn't
+  # auto-discovered in bridge mode; add it in the wizard by IP address.
+  plex-antenna:
+    container_name: plex-antenna
+    image: plexinc/pms-docker:${PMSTAG}
+    restart: unless-stopped
+    profiles: ["plex", "full"]
+    network_mode: "bridge"
+    hostname: ${HOSTNAME}-antenna
+    ports:
+      - '${IP_ADDRESS}:32401:32400'
+    devices:
+      - /dev/dri:/dev/dri
+    environment:
+      - PLEX_UID=${PUID}
+      - PLEX_GID=${PGID}
+      - TZ=${TZ}
+      - ADVERTISE_IP=http://${IP_ADDRESS}:32401/
+      - PLEX_CLAIM=${PLEX_ANTENNA_CLAIM:-}
+    volumes:
+      - './plex-antenna:/config'
+      - './plex-antenna/transcode:/transcode'
+      # For DVR recordings
+      - '${MOVIEDIR}:/data/movies'
+      - '${TVDIR}:/data/tv'
+
+  # ----------------------------------------
   # PORTAINER - Container Management
   # ----------------------------------------
   portainer:

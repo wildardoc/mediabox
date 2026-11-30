@@ -491,6 +491,7 @@ create_directory "maintainerr" "$USE_ZFS_DATASETS"
 create_directory "bazarr" "$USE_ZFS_DATASETS"
 create_directory "tunarr" "$USE_ZFS_DATASETS"
 create_directory "kometa" "$USE_ZFS_DATASETS"
+create_directory "plex-antenna" "$USE_ZFS_DATASETS"
 
 echo "✅ Directory structure created successfully"
 
@@ -1044,6 +1045,21 @@ show_tunarr_configuration() {
     echo ""
 }
 
+# Antenna Plex server setup instructions
+show_antenna_configuration() {
+    echo "📡 PLEX ANTENNA (second Plex server for an HDHomeRun antenna) - http://$locip:32401/web"
+    echo "   Plex ties the guide to the DVR, so an antenna (Plex local listings) and Tunarr"
+    echo "   (XMLTV) can't share one server. The main server gets Tunarr; this one the antenna."
+    echo "   1. Get a claim token from https://plex.tv/claim (valid 4 minutes), then:"
+    echo "      PLEX_ANTENNA_CLAIM=claim-xxxx docker compose up -d plex-antenna"
+    echo "   2. Open http://$locip:32401/web, name it (Settings → General), and add a"
+    echo "      recordings library (e.g. TV Shows at /data/tv)"
+    echo "   3. Settings → Live TV & DVR → Set Up Plex DVR; add the HDHomeRun by IP"
+    echo "      (\"Don't see your HDHomeRun device?\"), pick your local antenna listings"
+    echo "   4. Share this server with anyone who should see the antenna channels"
+    echo ""
+}
+
 # Kometa Setup Instructions
 show_kometa_configuration() {
     echo "🗂️  KOMETA (Plex collections & playlists) - no web UI, runs daily at 05:00"
@@ -1194,6 +1210,7 @@ validate_installation
 show_webhook_configuration
 show_tunarr_configuration
 show_kometa_configuration
+show_antenna_configuration
 show_troubleshooting
 setup_media_update_alias
 
