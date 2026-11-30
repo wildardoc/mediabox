@@ -3,34 +3,139 @@
 ## These are real Plex playlists, so Tunarr can sync a channel to them
 ## (Library → Playlists → Sync with external playlist). Kometa keeps them
 ## up to date on every run; items not in your library are simply skipped.
-## They exist all year (unlike the seasonal collections), so channels can
-## be built or adjusted any time.
 ##
-## Each is an IMDb keyword search across movies, TV movies, specials and
-## episodes. keyword.any matches titles tagged with any of the keywords.
+## Each holiday has two playlists, combined in Tunarr with one slot each:
+##   <Holiday> Movies    - the curated lists Kometa's seasonal collections use
+##   <Holiday> Episodes  - TV episodes IMDb tags with the holiday keyword
+## Both exist all year, so channels can be built or adjusted any time.
+##
+## "Holiday Season Movies" / "Holiday Season Episodes" are rotating: one
+## definition per holiday writes into the same Plex playlist, each only during
+## its window, so a single Tunarr channel follows the current holiday. Between
+## windows they keep the last holiday's content. Windows must not overlap.
 ## Docs: https://kometa.wiki/en/latest/files/playlists/
 
 templates:
-  Holiday:
-    summary: <<holiday>> movies, specials and TV episodes in the library (IMDb keywords)
+  Holiday Movies:
+    summary: <<holiday>> movies (curated lists used by Kometa's seasonal collections)
     sync_mode: sync
-    libraries: Movies, TV Shows
+    libraries: Movies
+  Holiday Episodes:
+    summary: <<holiday>> TV episodes (IMDb keyword)
+    sync_mode: sync
+    libraries: TV Shows
     imdb_search:
-      type: movie, tv_movie, tv_special, tv_episode
+      type: tv_episode
       keyword.any: <<keywords>>
-      sort_by: popularity.desc
-      limit: 2000
+      sort_by: popularity.asc   # IMDb popularity is a rank: asc = most popular first
+      limit: 1000
+  Season Movies:
+    name: Holiday Season Movies
+    summary: Movies for the current holiday (rotates automatically)
+    sync_mode: sync
+    libraries: Movies
+    schedule: range(<<window>>)
+  Season Episodes:
+    name: Holiday Season Episodes
+    summary: TV episodes for the current holiday (rotates automatically)
+    sync_mode: sync
+    libraries: TV Shows
+    schedule: range(<<window>>)
+    imdb_search:
+      type: tv_episode
+      keyword.any: <<keywords>>
+      sort_by: popularity.asc
+      limit: 1000
+
+# Movie sources, shared by the per-holiday and rotating playlists
+sources:
+  christmas: &christmas_movies
+    mdblist_list: https://mdblist.com/lists/k0meta/christmas-extravaganza   # needs MDBList API key
+  halloween: &halloween_movies
+    imdb_search:
+      list.any: [ls546214737, ls023118929, ls000099714]
+      limit: 500
+  easter: &easter_movies
+    imdb_search:
+      list.any: [ls062665509, ls051733651]
+      limit: 500
+  independence: &independence_movies
+    imdb_search:
+      list.any: [ls561449172, ls541213215, ls068664510, ls080925875]
+      limit: 500
+  years: &years_movies
+    imdb_search:
+      list.any: ls066838460
+      limit: 500
+  thanksgiving: &thanksgiving_movies
+    imdb_search:
+      type: movie, tv_movie, tv_special
+      keyword.any: thanksgiving
+      limit: 500
 
 playlists:
-  Christmas:
-    template: {name: Holiday, holiday: Christmas, keywords: christmas}
-  Thanksgiving:
-    template: {name: Holiday, holiday: Thanksgiving, keywords: thanksgiving}
-  Halloween:
-    template: {name: Holiday, holiday: Halloween, keywords: halloween}
-  Easter:
-    template: {name: Holiday, holiday: Easter, keywords: easter}
-  Fourth of July:
-    template: {name: Holiday, holiday: Fourth of July, keywords: "fourth of july, independence day"}
-  New Year's:
-    template: {name: Holiday, holiday: New Year's, keywords: "new year's eve, new year's day, new year"}
+  # ---- Per-holiday movies ----
+  Christmas Movies:
+    template: {name: Holiday Movies, holiday: Christmas}
+    <<: *christmas_movies
+  Thanksgiving Movies:
+    template: {name: Holiday Movies, holiday: Thanksgiving}
+    <<: *thanksgiving_movies
+  Halloween Movies:
+    template: {name: Holiday Movies, holiday: Halloween}
+    <<: *halloween_movies
+  Easter Movies:
+    template: {name: Holiday Movies, holiday: Easter}
+    <<: *easter_movies
+  Fourth of July Movies:
+    template: {name: Holiday Movies, holiday: Fourth of July}
+    <<: *independence_movies
+  New Year's Movies:
+    template: {name: Holiday Movies, holiday: New Year's}
+    <<: *years_movies
+
+  # ---- Per-holiday episodes ----
+  Christmas Episodes:
+    template: {name: Holiday Episodes, holiday: Christmas, keywords: christmas}
+  Thanksgiving Episodes:
+    template: {name: Holiday Episodes, holiday: Thanksgiving, keywords: thanksgiving}
+  Halloween Episodes:
+    template: {name: Holiday Episodes, holiday: Halloween, keywords: halloween}
+  Easter Episodes:
+    template: {name: Holiday Episodes, holiday: Easter, keywords: easter}
+  Fourth of July Episodes:
+    template: {name: Holiday Episodes, holiday: Fourth of July, keywords: "fourth of july, independence day"}
+  New Year's Episodes:
+    template: {name: Holiday Episodes, holiday: New Year's, keywords: "new year's eve, new year's day, new year"}
+
+  # ---- Rotating "Holiday Season" pair (windows must not overlap) ----
+  Season Easter Movies:
+    template: {name: Season Movies, window: 03/20-04/30}
+    <<: *easter_movies
+  Season Easter Episodes:
+    template: {name: Season Episodes, window: 03/20-04/30, keywords: easter}
+  Season Fourth of July Movies:
+    template: {name: Season Movies, window: 06/23-07/11}
+    <<: *independence_movies
+  Season Fourth of July Episodes:
+    template: {name: Season Episodes, window: 06/23-07/11, keywords: "fourth of july, independence day"}
+  Season Halloween Movies:
+    template: {name: Season Movies, window: 10/01-10/31}
+    <<: *halloween_movies
+  Season Halloween Episodes:
+    template: {name: Season Episodes, window: 10/01-10/31, keywords: halloween}
+  Season Thanksgiving Movies:
+    template: {name: Season Movies, window: 11/01-11/28}
+    <<: *thanksgiving_movies
+  Season Thanksgiving Episodes:
+    template: {name: Season Episodes, window: 11/01-11/28, keywords: thanksgiving}
+  Season Christmas Movies:
+    template: {name: Season Movies, window: 11/29-12/25}
+    <<: *christmas_movies
+  Season Christmas Episodes:
+    template: {name: Season Episodes, window: 11/29-12/25, keywords: christmas}
+  Season New Year's Movies:
+    template: {name: Season Movies, window: 12/26-01/04}
+    <<: *years_movies
+  Season New Year's Episodes:
+    template: {name: Season Episodes, window: 12/26-01/04, keywords: "new year's eve, new year's day, new year"}

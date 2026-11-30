@@ -508,6 +508,7 @@ services:
       - KOMETA_MB_PLEX_URL=${PLEX_URL}
       - KOMETA_MB_PLEX_TOKEN=${PLEX_TOKEN}
       - KOMETA_MB_TMDB_KEY=${TMDB_API_KEY}
+      - KOMETA_MB_MDBLIST_KEY=${MDBLIST_API_KEY:-}
     volumes:
       - './kometa:/config'
     depends_on:
