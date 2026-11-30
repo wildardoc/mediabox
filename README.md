@@ -19,7 +19,7 @@ Your current Mediabox deployment includes:
 * **[Tautulli Plex Media Server Monitor](https://github.com/tautulli/tautulli)** ✅
 * **[Tunarr Live TV Channels](https://github.com/chrisbenincasa/tunarr)** - custom channels from your Plex libraries (port 8001) ✅
 * **[Kometa](https://kometa.wiki)** - Plex collections & playlists from curated lists (seasonal Christmas, etc.; needs a free TMDb key) ✅
-* **Plex Antenna** - optional second Plex server (port 32401) for an HDHomeRun antenna DVR, since Plex can't mix local listings and Tunarr's XMLTV guide on one server ✅
+* **Plex Antenna** - optional second Plex server (port 32402) for an HDHomeRun antenna DVR, since Plex can't mix local listings and Tunarr's XMLTV guide on one server ✅
 
 ### **Optional Components** 
 * **[Plex Media Server](https://www.plex.tv/)** - *Ready for Docker deployment when needed*

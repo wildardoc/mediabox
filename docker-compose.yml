@@ -235,14 +235,16 @@ services:
     network_mode: "bridge"
     hostname: ${HOSTNAME}-antenna
     ports:
-      - '${IP_ADDRESS}:32401:32400'
+      # All interfaces, so the proxy VPS can reach it over Tailscale. Not 32401:
+      # the main Plex (host network) uses 127.0.0.1:32401 internally.
+      - '32402:32400'
     devices:
       - /dev/dri:/dev/dri
     environment:
       - PLEX_UID=${PUID}
       - PLEX_GID=${PGID}
       - TZ=${TZ}
-      - ADVERTISE_IP=http://${IP_ADDRESS}:32401/
+      - ADVERTISE_IP=http://${IP_ADDRESS}:32402/
       - PLEX_CLAIM=${PLEX_ANTENNA_CLAIM:-}
     volumes:
       - './plex-antenna:/config'

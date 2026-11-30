@@ -1054,12 +1054,12 @@ show_tunarr_configuration() {
 
 # Antenna Plex server setup instructions
 show_antenna_configuration() {
-    echo "📡 PLEX ANTENNA (second Plex server for an HDHomeRun antenna) - http://$locip:32401/web"
+    echo "📡 PLEX ANTENNA (second Plex server for an HDHomeRun antenna) - http://$locip:32402/web"
     echo "   Plex ties the guide to the DVR, so an antenna (Plex local listings) and Tunarr"
     echo "   (XMLTV) can't share one server. The main server gets Tunarr; this one the antenna."
     echo "   1. Get a claim token from https://plex.tv/claim (valid 4 minutes), then:"
     echo "      PLEX_ANTENNA_CLAIM=claim-xxxx docker compose up -d plex-antenna"
-    echo "   2. Open http://$locip:32401/web, name it (Settings → General), and add a"
+    echo "   2. Open http://$locip:32402/web, name it (Settings → General), and add a"
     echo "      recordings library at /data/recordings (RECORDINGSDIR in .env)"
     echo "   3. Settings → Live TV & DVR → Set Up Plex DVR; add the HDHomeRun by IP"
     echo "      (\"Don't see your HDHomeRun device?\"), pick your local antenna listings"
