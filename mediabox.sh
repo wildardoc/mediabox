@@ -1043,7 +1043,8 @@ show_webhook_configuration() {
 show_tunarr_configuration() {
     echo "📡 TUNARR (Live TV channels) - http://localhost:8001"
     echo "   1. Settings → Sources → Add Plex server (http://$locip:32400)"
-    echo "   2. Settings → FFmpeg → Hardware acceleration: VAAPI (/dev/dri/renderD128)"
+    echo "   2. Only if the GPU can encode video: Settings → FFmpeg → Hardware acceleration"
+    echo "      (VAAPI, /dev/dri/renderD128). Older or display-only GPUs can't; leave it off"
     echo "   3. Channels → Add channel, then add programming from your libraries"
     echo "   4. Add Tunarr to Plex Live TV with its own guide:"
     echo "      python3 $SCRIPTS_DIR/plex_tunarr_dvr.py"
