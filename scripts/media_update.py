@@ -109,6 +109,7 @@ import tempfile
 from pathlib import Path
 
 import env_config
+import busy_guard
 from ffmpeg_probe import detect_hdr_video, build_hdr_tonemap_filter, detect_hardware_acceleration, is_network_drive
 from plex_notify import processed_files, batch_notify_plex
 
@@ -1411,7 +1412,8 @@ def transcode_file(input_file, force_stereo=False, downgrade_resolution=False):
             logging.info(f"Using temporary file: {output_file}")
         logging.info("Command: " + " ".join(cmd))
         try:
-            result = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+            # Pauses ffmpeg while Plex/Tunarr are transcoding for viewers (see busy_guard.py)
+            result = busy_guard.run_guarded(cmd, file_lock=file_lock)
             # Decode with error handling for non-UTF8 metadata (e.g., Windows-1252 smart quotes)
             stdout_text = result.stdout.decode('utf-8', errors='replace')
             stderr_text = result.stderr.decode('utf-8', errors='replace')

@@ -289,6 +289,25 @@ class FileLock:
             
             time.sleep(poll_interval)
     
+    def refresh(self):
+        """Bump our lock's timestamp so a long or paused job isn't treated as stale.
+
+        Returns:
+            bool: True if refreshed, False if the lock is gone or no longer ours
+        """
+        data = self._read_lock_file()
+        if not data or data.get('lock_id') != self.lock_id:
+            return False
+        data['timestamp'] = time.time()
+        tmp_path = f"{self.lock_path}.tmp"
+        try:
+            with open(tmp_path, 'w') as f:
+                json.dump(data, f, indent=2)
+            os.replace(tmp_path, self.lock_path)
+            return True
+        except (IOError, OSError):
+            return False
+
     def release(self):
         """
         Release the lock.
