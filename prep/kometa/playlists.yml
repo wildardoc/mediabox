@@ -3,15 +3,34 @@
 ## These are real Plex playlists, so Tunarr can sync a channel to them
 ## (Library → Playlists → Sync with external playlist). Kometa keeps them
 ## up to date on every run; items not in your library are simply skipped.
+## They exist all year (unlike the seasonal collections), so channels can
+## be built or adjusted any time.
+##
+## Each is an IMDb keyword search across movies, TV movies, specials and
+## episodes. keyword.any matches titles tagged with any of the keywords.
 ## Docs: https://kometa.wiki/en/latest/files/playlists/
 
-playlists:
-  Christmas:
-    summary: Christmas movies, specials and TV episodes in the library (IMDb "christmas" keyword)
+templates:
+  Holiday:
+    summary: <<holiday>> movies, specials and TV episodes in the library (IMDb keywords)
     sync_mode: sync
     libraries: Movies, TV Shows
     imdb_search:
       type: movie, tv_movie, tv_special, tv_episode
-      keyword: christmas
+      keyword.any: <<keywords>>
       sort_by: popularity.desc
       limit: 2000
+
+playlists:
+  Christmas:
+    template: {name: Holiday, holiday: Christmas, keywords: christmas}
+  Thanksgiving:
+    template: {name: Holiday, holiday: Thanksgiving, keywords: thanksgiving}
+  Halloween:
+    template: {name: Holiday, holiday: Halloween, keywords: halloween}
+  Easter:
+    template: {name: Holiday, holiday: Easter, keywords: easter}
+  Fourth of July:
+    template: {name: Holiday, holiday: Fourth of July, keywords: "fourth of july, independence day"}
+  New Year's:
+    template: {name: Holiday, holiday: New Year's, keywords: "new year's eve, new year's day, new year"}

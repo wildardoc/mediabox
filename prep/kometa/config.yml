@@ -7,11 +7,17 @@
 libraries:
   Movies:
     collection_files:
-      # Holiday collections, limited to Christmas. The collection only exists
-      # while its schedule is active; outside it Kometa removes it from Plex.
+      # Holiday collections. Each only exists while its schedule is active;
+      # outside it Kometa removes it from Plex until next season. Unlisted
+      # holidays use Kometa's default dates.
       - default: seasonal
         template_variables:
           use_all: false
+          use_years: true          # New Year's: Dec 26 - Jan 4
+          use_easter: true         # Mar 20 - Apr 30
+          use_independence: true   # Jun 23 - Jul 11
+          use_halloween: true      # Oct 1 - Oct 31
+          use_thanksgiving: true   # Nov 1 - Nov 30
           use_christmas: true
           schedule_christmas: range(11/15-01/06)
 
