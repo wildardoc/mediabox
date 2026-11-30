@@ -188,7 +188,7 @@ def detect_hardware_acceleration():
                 'available': True,
                 'method': 'software_optimized',
                 'encoder': 'libx264',
-                'extra_args': ['-preset', 'medium', '-threads', '0']  # 0 = auto-detect threads
+                'extra_args': ['-preset', 'medium']  # thread count set by media_update (FFMPEG_THREADS)
             })
             return hwaccel_options
 
