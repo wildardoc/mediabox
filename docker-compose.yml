@@ -244,7 +244,8 @@ services:
       - PLEX_UID=${PUID}
       - PLEX_GID=${PGID}
       - TZ=${TZ}
-      - ADVERTISE_IP=http://${IP_ADDRESS}:32402/
+      # No ADVERTISE_IP: the image rewrites Custom server access URLs from it on
+      # every start. Set the URLs in Settings → Network instead (like the main server).
       - PLEX_CLAIM=${PLEX_ANTENNA_CLAIM:-}
     volumes:
       - './plex-antenna:/config'
