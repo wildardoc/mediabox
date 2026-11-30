@@ -107,6 +107,8 @@ def main():
                 'device': device['uuid'] if device else 'device://tv.plex.grabbers.hdhomerun/Tunarr',
                 'lineup': lineup,
                 'language': 'eng',
+                # The setup wizard always sends a country; match wizard-made DVRs
+                'country': 'usa',
             })
             dvr = find_dvr(plex, tunarr_url)
 
