@@ -247,9 +247,8 @@ services:
     volumes:
       - './plex-antenna:/config'
       - './plex-antenna/transcode:/transcode'
-      # For DVR recordings
-      - '${MOVIEDIR}:/data/movies'
-      - '${TVDIR}:/data/tv'
+      # DVR recordings only; this server doesn't see the main libraries
+      - '${RECORDINGSDIR}:/data/recordings'
 
   # ----------------------------------------
   # PORTAINER - Container Management

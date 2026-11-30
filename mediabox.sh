@@ -178,6 +178,7 @@ if [ -e 1.env ]; then
     moviedirectory=$(grep MOVIEDIR 1.env | cut -d = -f2)
     musicdirectory=$(grep MUSICDIR 1.env | cut -d = -f2)
     photodirectory=$(grep PHOTODIR 1.env | cut -d = -f2)
+    recordingsdirectory=$(grep RECORDINGSDIR 1.env | cut -d = -f2)
     # Echo back the media directioies, and other info to see if changes are needed
     printf "These are the Media Directory paths currently configured.\\n"
     printf "Your DOWNLOAD Directory is: %s \\n" "$dldirectory"
@@ -472,6 +473,11 @@ if [ -z "$photodirectory" ]; then
     create_directory "content/photo"
     photodirectory="$PWD/content/photo"
 fi
+# Live TV recordings from the plex-antenna server (kept separate from the main libraries)
+if [ -z "$recordingsdirectory" ]; then
+    create_directory "content/recordings"
+    recordingsdirectory="$PWD/content/recordings"
+fi
 
 # Create application directories with error checking
 echo "📁 Creating application directories..."
@@ -545,6 +551,7 @@ echo "MISCDIR=$miscdirectory"
 echo "MOVIEDIR=$moviedirectory"
 echo "MUSICDIR=$musicdirectory"
 echo "PHOTODIR=$photodirectory"
+echo "RECORDINGSDIR=$recordingsdirectory"
 echo "CIDR_ADDRESS=$lannet"
 echo "TZ=$time_zone"
 echo "PMSTAG=$pmstag"
@@ -1053,7 +1060,7 @@ show_antenna_configuration() {
     echo "   1. Get a claim token from https://plex.tv/claim (valid 4 minutes), then:"
     echo "      PLEX_ANTENNA_CLAIM=claim-xxxx docker compose up -d plex-antenna"
     echo "   2. Open http://$locip:32401/web, name it (Settings → General), and add a"
-    echo "      recordings library (e.g. TV Shows at /data/tv)"
+    echo "      recordings library at /data/recordings (RECORDINGSDIR in .env)"
     echo "   3. Settings → Live TV & DVR → Set Up Plex DVR; add the HDHomeRun by IP"
     echo "      (\"Don't see your HDHomeRun device?\"), pick your local antenna listings"
     echo "   4. Share this server with anyone who should see the antenna channels"
