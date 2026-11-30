@@ -18,6 +18,8 @@ Your current Mediabox deployment includes:
 * **[Maintainerr Media Manager](https://maintainerr.info/)** ✅
 * **[Tautulli Plex Media Server Monitor](https://github.com/tautulli/tautulli)** ✅
 * **[Tunarr Live TV Channels](https://github.com/chrisbenincasa/tunarr)** - custom channels from your Plex libraries (port 8001) ✅
+* **[Kometa](https://kometa.wiki)** - Plex collections & playlists from curated lists (seasonal Christmas, etc.; needs a free TMDb key) ✅
+* **Plex Antenna** - optional second Plex server (port 32402) for an HDHomeRun antenna DVR, since Plex can't mix local listings and Tunarr's XMLTV guide on one server ✅
 
 ### **Optional Components** 
 * **[Plex Media Server](https://www.plex.tv/)** - *Ready for Docker deployment when needed*
@@ -162,7 +164,7 @@ Mediabox now supports Docker Compose profiles for resource-efficient deployments
 **Available Profiles:**
 - **`core`**: Essential media management services (sonarr, radarr, prowlarr, delugevpn, homer)
 - **`full`**: All services - complete mediabox experience (default behavior)
-- **`plex`**: Plex Media Server with Tautulli monitoring and Tunarr live TV channels
+- **`plex`**: Plex Media Server with Tautulli monitoring, Tunarr live TV channels and Kometa collections
 - **`monitoring`**: Plex with Tautulli for usage statistics (same as plex profile)
 - **`music`**: Lidarr for music management
 - **`usenet`**: NZBGet for Usenet downloads  
@@ -316,8 +318,8 @@ docker compose --profile full up -d                    # All services (default)
 
 **Profile Reference:**
 - **Core**: `sonarr`, `radarr`, `prowlarr`, `delugevpn`, `homer` (essential media management)
-- **Full**: All 16 services (complete functionality)  
-- **Plex**: `plex`, `tautulli`, `tunarr` (media server with monitoring and live TV channels)
+- **Full**: All 18 services (complete functionality)  
+- **Plex**: `plex`, `tautulli`, `tunarr`, `kometa` (media server with monitoring, live TV channels and collections)
 - **Monitoring**: `plex`, `tautulli` (same as plex profile)
 - **Music**: `lidarr` (music management)
 - **Usenet**: `nzbget` (Usenet downloads)

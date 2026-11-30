@@ -178,6 +178,7 @@ if [ -e 1.env ]; then
     moviedirectory=$(grep MOVIEDIR 1.env | cut -d = -f2)
     musicdirectory=$(grep MUSICDIR 1.env | cut -d = -f2)
     photodirectory=$(grep PHOTODIR 1.env | cut -d = -f2)
+    recordingsdirectory=$(grep RECORDINGSDIR 1.env | cut -d = -f2)
     # Echo back the media directioies, and other info to see if changes are needed
     printf "These are the Media Directory paths currently configured.\\n"
     printf "Your DOWNLOAD Directory is: %s \\n" "$dldirectory"
@@ -472,6 +473,11 @@ if [ -z "$photodirectory" ]; then
     create_directory "content/photo"
     photodirectory="$PWD/content/photo"
 fi
+# Live TV recordings from the plex-antenna server (kept separate from the main libraries)
+if [ -z "$recordingsdirectory" ]; then
+    create_directory "content/recordings"
+    recordingsdirectory="$PWD/content/recordings"
+fi
 
 # Create application directories with error checking
 echo "📁 Creating application directories..."
@@ -490,8 +496,17 @@ create_directory "tautulli" "$USE_ZFS_DATASETS"
 create_directory "maintainerr" "$USE_ZFS_DATASETS"
 create_directory "bazarr" "$USE_ZFS_DATASETS"
 create_directory "tunarr" "$USE_ZFS_DATASETS"
+create_directory "kometa" "$USE_ZFS_DATASETS"
+create_directory "plex-antenna" "$USE_ZFS_DATASETS"
 
 echo "✅ Directory structure created successfully"
+
+# Kometa starter config (kept if already customised)
+for kometa_file in config.yml playlists.yml; do
+    if [ ! -f "kometa/$kometa_file" ]; then
+        cp "prep/kometa/$kometa_file" "kometa/$kometa_file"
+    fi
+done
 
 # WireGuard VPN Configuration
 echo "🔒 Configuring WireGuard VPN for DelUgeVPN..."
@@ -536,9 +551,15 @@ echo "MISCDIR=$miscdirectory"
 echo "MOVIEDIR=$moviedirectory"
 echo "MUSICDIR=$musicdirectory"
 echo "PHOTODIR=$photodirectory"
+echo "RECORDINGSDIR=$recordingsdirectory"
 echo "CIDR_ADDRESS=$lannet"
 echo "TZ=$time_zone"
 echo "PMSTAG=$pmstag"
+echo ""
+echo "# TMDb v3 API key for Kometa (free: https://www.themoviedb.org/settings/api)"
+echo "TMDB_API_KEY="
+echo "# MDBList API key for Kometa (free: sign in at https://mdblist.com, Preferences → API)"
+echo "MDBLIST_API_KEY="
 } >> .env
 echo ".env file creation complete"
 printf "\\n\\n"
@@ -1022,7 +1043,8 @@ show_webhook_configuration() {
 show_tunarr_configuration() {
     echo "📡 TUNARR (Live TV channels) - http://localhost:8001"
     echo "   1. Settings → Sources → Add Plex server (http://$locip:32400)"
-    echo "   2. Settings → FFmpeg → Hardware acceleration: VAAPI (/dev/dri/renderD128)"
+    echo "   2. Only if the GPU can encode video: Settings → FFmpeg → Hardware acceleration"
+    echo "      (VAAPI, /dev/dri/renderD128). Older or display-only GPUs can't; leave it off"
     echo "   3. Channels → Add channel, then add programming from your libraries"
     echo "   4. Add Tunarr to Plex Live TV with its own guide:"
     echo "      python3 $SCRIPTS_DIR/plex_tunarr_dvr.py"
@@ -1031,12 +1053,41 @@ show_tunarr_configuration() {
     echo ""
 }
 
+# Antenna Plex server setup instructions
+show_antenna_configuration() {
+    echo "📡 PLEX ANTENNA (second Plex server for an HDHomeRun antenna) - http://$locip:32402/web"
+    echo "   Plex ties the guide to the DVR, so an antenna (Plex local listings) and Tunarr"
+    echo "   (XMLTV) can't share one server. The main server gets Tunarr; this one the antenna."
+    echo "   1. Get a claim token from https://plex.tv/claim (valid 4 minutes), then:"
+    echo "      PLEX_ANTENNA_CLAIM=claim-xxxx docker compose up -d plex-antenna"
+    echo "   2. Open http://$locip:32402/web, name it (Settings → General), and add a"
+    echo "      recordings library at /data/recordings (RECORDINGSDIR in .env)"
+    echo "   3. Settings → Live TV & DVR → Set Up Plex DVR; add the HDHomeRun by IP"
+    echo "      (\"Don't see your HDHomeRun device?\"), pick your local antenna listings"
+    echo "   4. Share this server with anyone who should see the antenna channels"
+    echo ""
+}
+
+# Kometa Setup Instructions
+show_kometa_configuration() {
+    echo "🗂️  KOMETA (Plex collections & playlists) - no web UI, runs daily at 05:00"
+    echo "   1. Get a free TMDb v3 API key: https://www.themoviedb.org/settings/api"
+    echo "   2. Add it to .env as TMDB_API_KEY=..., plus MDBLIST_API_KEY=... (free, from mdblist.com"
+    echo "      Preferences; used for the Christmas list), then: docker compose up -d kometa"
+    echo "   3. Edit kometa/config.yml and kometa/playlists.yml to taste"
+    echo "      (starts with holiday collections plus Movies/Episodes playlists per holiday"
+    echo "       and a rotating 'Holiday Season' pair for a single Tunarr holiday channel)"
+    echo "   4. Run now instead of waiting: docker compose run --rm kometa --run"
+    echo "   5. Logs: kometa/logs/meta.log"
+    echo ""
+}
+
 # Installation Validation
 validate_installation() {
     echo "🔍 INSTALLATION VALIDATION"
     
     # Check containers are running
-    local containers=("sonarr" "radarr" "lidarr" "plex" "homer" "portainer" "flaresolverr" "prowlarr" "bazarr" "tunarr")
+    local containers=("sonarr" "radarr" "lidarr" "plex" "homer" "portainer" "flaresolverr" "prowlarr" "bazarr" "tunarr" "kometa")
     echo "Checking container status..."
     for container in "${containers[@]}"; do
         if docker ps --format "table {{.Names}}" | grep -q "^$container$"; then
@@ -1166,6 +1217,8 @@ setup_media_update_alias() {
 validate_installation
 show_webhook_configuration
 show_tunarr_configuration
+show_kometa_configuration
+show_antenna_configuration
 show_troubleshooting
 setup_media_update_alias
 

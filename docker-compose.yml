@@ -218,6 +218,42 @@ services:
       - '${PHOTODIR}:/data/photos'
 
   # ----------------------------------------
+  # PLEX ANTENNA - second Plex server just for the HDHomeRun antenna DVR
+  # ----------------------------------------
+  # Plex ties the guide to the DVR, and one server's DVRs show up as a single
+  # Live TV source in some apps, so the antenna (Plex's own local listings)
+  # and Tunarr (XMLTV) can't both work on one server. The main server keeps
+  # Tunarr; this one has only the antenna, shared with whoever needs it.
+  # First start: PLEX_ANTENNA_CLAIM=claim-xxxx docker compose up -d plex-antenna
+  # (token from https://plex.tv/claim, valid 4 minutes). The HDHomeRun isn't
+  # auto-discovered in bridge mode; add it in the wizard by IP address.
+  plex-antenna:
+    container_name: plex-antenna
+    image: plexinc/pms-docker:${PMSTAG}
+    restart: unless-stopped
+    profiles: ["plex", "full"]
+    network_mode: "bridge"
+    hostname: ${HOSTNAME}-antenna
+    ports:
+      # All interfaces, so the proxy VPS can reach it over Tailscale. Not 32401:
+      # the main Plex (host network) uses 127.0.0.1:32401 internally.
+      - '32402:32400'
+    devices:
+      - /dev/dri:/dev/dri
+    environment:
+      - PLEX_UID=${PUID}
+      - PLEX_GID=${PGID}
+      - TZ=${TZ}
+      # No ADVERTISE_IP: the image rewrites Custom server access URLs from it on
+      # every start. Set the URLs in Settings → Network instead (like the main server).
+      - PLEX_CLAIM=${PLEX_ANTENNA_CLAIM:-}
+    volumes:
+      - './plex-antenna:/config'
+      - './plex-antenna/transcode:/transcode'
+      # DVR recordings only; this server doesn't see the main libraries
+      - '${RECORDINGSDIR}:/data/recordings'
+
+  # ----------------------------------------
   # PORTAINER - Container Management
   # ----------------------------------------
   portainer:
@@ -486,5 +522,30 @@ services:
       - '${MOVIEDIR}:/data/movies:ro'
       - '${MUSICDIR}:/data/music:ro'
       - '${TVDIR}:/data/tv:ro'
+    depends_on:
+      - plex
+
+  # ----------------------------------------
+  # KOMETA - Plex collections & playlists from curated lists
+  # ----------------------------------------
+  kometa:
+    image: kometateam/kometa:latest
+    container_name: kometa
+    restart: unless-stopped
+    profiles: ["plex", "full"]
+    network_mode: "bridge"
+    user: '${PUID}:${PGID}'
+    environment:
+      - TZ=${TZ}
+      - HOME=/config
+      # Daily run time (HH:MM, comma-separated for several)
+      - KOMETA_TIMES=05:00
+      # Substituted into config.yml as <<MB_PLEX_URL>> etc.
+      - KOMETA_MB_PLEX_URL=${PLEX_URL}
+      - KOMETA_MB_PLEX_TOKEN=${PLEX_TOKEN}
+      - KOMETA_MB_TMDB_KEY=${TMDB_API_KEY}
+      - KOMETA_MB_MDBLIST_KEY=${MDBLIST_API_KEY:-}
+    volumes:
+      - './kometa:/config'
     depends_on:
       - plex

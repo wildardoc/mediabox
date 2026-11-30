@@ -189,6 +189,10 @@ AUDIO_EXTS = ('.flac', '.wav', '.aiff', '.ape', '.wv', '.m4a', '.ogg', '.opus', 
 AAC_QUALITY_VBR = '2'  # Variable bitrate quality (1=highest, 5=lowest)
 AAC_BITRATE_CBR = '192k'  # Constant bitrate fallback
 
+# Cap encoder threads so a conversion can't take every core while someone is
+# watching (all encoding is CPU; see FFMPEG_THREADS in .env, 0 = all cores)
+FFMPEG_THREADS = os.getenv('FFMPEG_THREADS', '8')
+
 # Audio Filter Settings (included in track names for version tracking)
 CENTER_BOOST = '0.5'  # Center channel boost level
 FRONT_MIX = '0.35'    # Front channel mix level  
@@ -1005,6 +1009,7 @@ def build_ffmpeg_command(input_file, probe=None, force_stereo=False, downgrade_r
         *subtitle_codecs,
         *subtitle_lang_metadata,
         *video_args,
+        '-threads', FFMPEG_THREADS,
         *audio_codec_args,  # Individual codec settings per audio stream
         *channel_layout_args,  # Preserve original channel layouts
         '-y',  # Overwrite output
