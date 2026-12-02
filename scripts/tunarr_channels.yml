@@ -1,0 +1,170 @@
+## Tunarr channels managed by scripts/tunarr_channels.py
+##
+## Each channel is a slot schedule that Tunarr rebuilds every day
+## (rebuildEachCycle), so channels follow their sources without manual edits:
+##   show:     a Plex TV show (exact title). New episodes join automatically.
+##   playlist: a Plex playlist (exact title), usually built by Kometa
+##             (kometa/playlists.yml). Synced into Tunarr as a custom show.
+##
+## distribution:
+##   weighted   - each slot picks a random source; by default a source's weight
+##                is its item count, so every source moves through its run at
+##                about the same pace (no 10-episode show repeating daily)
+##   sequential - sources play one after another, each start to finish
+## order (per slot or channel default): chronological (air date - the default
+##   for shows; puts specials where they aired), next (playlist order - the
+##   default for playlists), shuffle, alphanumeric
+## pad_minutes: start programs on these boundaries (0 = back to back)
+##
+## Channels not listed here (e.g. The Good Witch) are left alone.
+## After adding a channel, run scripts/plex_tunarr_dvr.py to map it in Plex.
+
+channels:
+  - name: Marvel
+    number: 2
+    distribution: sequential
+    pad_minutes: 0
+    slots:
+      - playlist: Marvel Movies
+
+  - name: Holiday
+    number: 3
+    order: shuffle
+    slots:
+      - {playlist: Holiday Season Movies, weight: 80}
+      - {playlist: Holiday Season Episodes, weight: 20}
+
+  - name: Kids Holiday
+    number: 4
+    order: shuffle
+    slots:
+      - {playlist: Kids Holiday Season Movies, weight: 80}
+      - {playlist: Kids Holiday Season Episodes, weight: 20}
+
+  - name: Star Trek
+    number: 5
+    slots:
+      - show: Star Trek
+      - show: "Star Trek: The Next Generation"
+      - show: "Star Trek: Deep Space Nine"
+      - show: "Star Trek: Voyager"
+      - show: "Star Trek: Enterprise"
+      - show: "Star Trek: Discovery"
+      - show: "Star Trek: Picard"
+      - show: "Star Trek: Strange New Worlds"
+      - show: "Star Trek: Lower Decks"
+      - show: "Star Trek: Prodigy"
+      - show: "Star Trek: Short Treks"
+      - show: "Star Trek: Starfleet Academy"
+      - {playlist: Star Trek Movies, weight: 40}   # movies are long; keep them occasional
+
+  - name: Crime Procedurals
+    number: 6
+    slots:
+      - show: NCIS
+      - show: "NCIS: Origins"
+      - show: "NCIS: Sydney"
+      - show: "NCIS: New York"
+      - show: Hawaii Five-O
+      - show: Bones
+      - show: Castle (2009)
+      - show: The Rookie
+      - show: Tracker (2024)
+      - show: FBI
+      - show: S.W.A.T. Exiles
+      - show: High Potential
+      - show: Cross
+      - show: Lucifer
+
+  - name: Capers
+    number: 7
+    slots:
+      - show: Leverage
+      - show: "Leverage: Redemption"
+      - show: Burn Notice
+      - show: Chuck
+      - show: Person of Interest
+      - show: Scorpion
+      - show: MacGyver
+      - show: MacGyver (2016)
+      - show: Knight Rider
+      - show: Reacher
+      - show: Neagley
+
+  - name: Kids Cartoons
+    number: 8
+    slots:
+      - show: Phineas and Ferb
+      - show: Milo Murphy's Law
+      - show: Wild Kratts
+      - show: The Lion Guard
+      - show: Dragons
+      - show: Peanuts (2014)
+      - show: The Charlie Brown and Snoopy Show
+      - show: This is America, Charlie Brown
+      - show: The World of David the Gnome
+      - show: "Avatar: The Last Airbender"
+      - show: "Avatar: Seven Havens"
+      - show: Just Add Magic
+      - {playlist: Kids Animated Movies, order: shuffle, weight: 150}
+
+  - name: Science & Nature
+    number: 9
+    order: shuffle
+    slots:
+      - show: NOVA
+      - show: Nature
+      - show: Prehistoric Planet
+      - show: Prehistoric Planet 2002
+      - show: Walking With Dinosaurs (2025)
+      - show: Life on Our Planet
+      - show: The Crocodile Hunter
+      - show: The Crocodile Hunter Diaries
+      - show: The Zoo (2017)
+      - show: Vantara Sanctuary Stories
+
+  - name: Cooking
+    number: 10
+    slots:
+      - show: Good Eats
+      - show: "Good Eats: Reloaded"
+      - show: America's Test Kitchen
+
+  - name: British Mysteries
+    number: 11
+    slots:
+      - show: Death in Paradise
+      - show: Beyond Paradise
+      - show: Return to Paradise (2024)
+      - show: New Tricks
+      - show: "Shakespeare & Hathaway: Private Investigators"
+      - show: All Creatures Great and Small
+      - show: All Creatures Great & Small (2020)
+
+  - name: Doctor Who
+    number: 12
+    distribution: sequential     # broadcast order: modern era, then classic
+    slots:
+      - show: Doctor Who (2005)
+      - show: Doctor Who (2023)
+      - show: Doctor Who
+
+  - name: Movie Marathons
+    number: 13
+    distribution: sequential     # one franchise start to finish, then the next
+    pad_minutes: 0
+    slots:
+      - playlist: Marathon - Star Wars
+      - playlist: Marathon - Wizarding World
+      - playlist: Marathon - Middle-earth
+      - playlist: Marathon - Jurassic Park
+      - playlist: Marathon - Indiana Jones
+      - playlist: Marathon - Mission Impossible
+      - playlist: Marathon - Fast and Furious
+
+  - name: Halloween
+    number: 14
+    order: shuffle
+    slots:
+      - {playlist: Halloween Movies, weight: 80}
+      - {playlist: Halloween Episodes, weight: 20}
