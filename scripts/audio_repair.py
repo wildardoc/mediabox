@@ -44,6 +44,7 @@ from collections import Counter, defaultdict
 from datetime import datetime
 
 from env_config import get_env_value
+import transcode_queue
 
 MEDIABOX_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 STATE_FILE = os.path.join(MEDIABOX_DIR, 'scripts', 'audio_repair_state.json')
@@ -303,11 +304,26 @@ def in_queue(arr, item):
 def check_held(state, arrs, args):
     now = time.time()
     rescans = set()
+    try:
+        queue_index = transcode_queue.QueueIndex()
+    except OSError:
+        queue_index = None
     for path, item in state['items'].items():
         if item['status'] != 'held':
             continue
         arr = arrs[item['kind']]
         new = current_file(arr, item)
+        # The replacement may be waiting in the transcode queue as an mkv. Time
+        # spent there doesn't count toward the hold limit, and restoring the old
+        # mp4 next to it would make exactly the pair cleanup-conversions acts on.
+        last_check = item.get('last_check', now)
+        item['last_check'] = now
+        queued = transcode_queue.is_busy(path, index=queue_index) or (
+            new and transcode_queue.is_busy(new, index=queue_index))
+        if queued:
+            item['held_at'] += now - last_check
+            log(f"⏳ Replacement is in the transcode queue, hold clock paused: {new or path}")
+            continue
         age_days = (now - item['held_at']) / 86400
         if new and new.lower().endswith('.mp4') and os.path.exists(new):
             channels = audio_channels(new)

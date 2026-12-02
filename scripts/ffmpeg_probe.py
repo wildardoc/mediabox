@@ -136,6 +136,25 @@ def build_hdr_tonemap_filter(hdr_info, scale_filter=None):
     return filter_string
 
 
+def vaapi_device():
+    """Render node for VAAPI: FFMPEG_VAAPI_DEVICE if set, else the Intel GPU's
+    node (a box with an NVIDIA card too has two nodes, and the NVIDIA one
+    can't do VAAPI), else renderD128."""
+    override = os.environ.get('FFMPEG_VAAPI_DEVICE')
+    if override:
+        return override
+    try:
+        for node in sorted(os.listdir('/sys/class/drm')):
+            if not node.startswith('renderD'):
+                continue
+            with open(f'/sys/class/drm/{node}/device/vendor') as f:
+                if f.read().strip().lower() == '0x8086':  # Intel
+                    return f'/dev/dri/{node}'
+    except OSError:
+        pass
+    return '/dev/dri/renderD128'
+
+
 def detect_hardware_acceleration():
     """
     Detect available hardware acceleration methods for FFmpeg.
@@ -154,9 +173,10 @@ def detect_hardware_acceleration():
             return hwaccel_options
 
         # Test VAAPI support
+        device = vaapi_device()
         test_cmd = [
             'ffmpeg', '-hide_banner', '-f', 'lavfi', '-i', 'testsrc2=duration=0.1:size=64x64:rate=1',
-            '-vaapi_device', '/dev/dri/renderD128', '-vf', 'format=nv12,hwupload',
+            '-vaapi_device', device, '-vf', 'format=nv12,hwupload',
             '-c:v', 'h264_vaapi', '-t', '0.1', '-f', 'null', '-'
         ]
 
@@ -167,7 +187,7 @@ def detect_hardware_acceleration():
                 'available': True,
                 'method': 'vaapi',
                 'encoder': 'h264_vaapi',
-                'extra_args': ['-vaapi_device', '/dev/dri/renderD128', '-vf', 'format=nv12,hwupload']
+                'extra_args': ['-vaapi_device', device, '-vf', 'format=nv12,hwupload']
             })
             return hwaccel_options
 
