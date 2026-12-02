@@ -103,8 +103,9 @@ Rules that look arbitrary but prevent real failures. Keep them when changing the
     "library_dirs": {"tv": "/FileServer/media/tv", "movies": "/FileServer/media/movies",
                      "music": "/FileServer/media/music", "misc": "/FileServer/media/misc"}}
    ```
-4. `~/mediabox/.env` with at least `PLEX_URL=http://192.168.86.2:32400` and `PLEX_TOKEN=...`
-   (for the Plex refresh after each conversion).
+4. `~/mediabox/.env` with at least `PLEX_URL=http://192.168.86.2:32400`, `PLEX_TOKEN=...`
+   (for the Plex refresh after each conversion) and `TRANSCODE_MEDIA_ROOT=/FileServer/media`
+   (so commands like `status` find the queue; the service also sets it in its unit).
 5. Install the service: `sudo ~/mediabox/scripts/install-transcode-worker.sh`
    (picks the unit from the hostname, adds robert to render/video, removes any
    user-service copy, and restarts the worker; re-run it after unit changes).

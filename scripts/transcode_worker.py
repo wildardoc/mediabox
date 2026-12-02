@@ -550,6 +550,10 @@ class Heartbeat(threading.Thread):
 def cmd_status(_args):
     qdir = tq.queue_dir()
     now = time.time()
+    if not os.path.isdir(os.path.join(qdir, 'pending')):
+        print(f"No queue at {qdir}. On a host where the media share is mounted elsewhere, set "
+              f"TRANSCODE_MEDIA_ROOT in .env (mercury: TRANSCODE_MEDIA_ROOT=/FileServer/media).")
+        return 1
     print(f"Queue: {qdir}")
     pend = [tq.read_json(p) or {} for _, p in tq.list_dir(qdir, 'pending')]
     print(f"\nPending: {len(pend)}")
