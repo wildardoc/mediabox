@@ -117,7 +117,7 @@ def custom_show_for(tunarr, source, playlist_title, cache):
 def build_schedule(channel, tunarr, source, shows, cache):
     distribution = channel.get('distribution', 'weighted')
     default_order = channel.get('order')
-    pad = int(channel.get('pad_minutes', 30)) * 60_000
+    pad = int(channel.get('pad_minutes', 5)) * 60_000
     slots, signature = [], []
     for spec in channel['slots']:
         # Shows default to air-date order: Tunarr's "next" starts with the
@@ -176,6 +176,29 @@ def find_or_create_channel(tunarr, channel, existing):
     return created, True
 
 
+def offline_logo(tunarr, ch):
+    """Show the channel's logo during gaps instead of Tunarr's "Channel Offline"
+    card. Tunarr draws that screen itself, so use its own copy of the upload
+    (not the public proxy address the Plex guide needs)."""
+    if not ch.get('id'):
+        return
+    full = tunarr.call('GET', f"/api/channels/{ch['id']}")
+    icon = (full.get('icon') or {}).get('path') or ''
+    if not icon:
+        return
+    if '/tunarr-logos/' in icon or '/images/uploads/' in icon:
+        icon = f"{tunarr.url}/images/uploads/{icon.rsplit('/', 1)[-1]}"
+    offline = full.get('offline') or {}
+    if offline.get('mode') == 'pic' and offline.get('picture') == icon:
+        return
+    if tunarr.dry_run:
+        print("   [DRY RUN] would show the channel logo while off air")
+        return
+    full['offline'] = {**offline, 'mode': 'pic', 'picture': icon}
+    tunarr.call('PUT', f"/api/channels/{ch['id']}", full, write=True)
+    print("   🖼️  off-air screen now shows the channel logo")
+
+
 def apply_schedule(tunarr, channel_id, schedule):
     # Tunarr carries each slot's position over when a schedule is edited, so
     # e.g. changing a show's order would keep its old place. Start clean.
@@ -227,6 +250,7 @@ def main():
                 print("   ⚠️  no non-empty sources - skipped")
                 continue
             ch, created = find_or_create_channel(tunarr, channel, existing)
+            offline_logo(tunarr, ch)
             if not created and not args.force and state.get(ch['id']) == signature:
                 print("   unchanged")
                 continue

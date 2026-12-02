@@ -14,7 +14,9 @@
 ## order (per slot or channel default): chronological (air date - the default
 ##   for shows; puts specials where they aired), next (playlist order - the
 ##   default for playlists), shuffle, alphanumeric
-## pad_minutes: start programs on these boundaries (0 = back to back)
+## pad_minutes: start programs on these boundaries (default 5; 0 = back to back).
+##   Gaps show the channel logo. 30 made guide-friendly half hours but left
+##   up to 30 min of off-air screen after each episode.
 ##
 ## Channels not listed here (e.g. The Good Witch) are left alone.
 ## After adding a channel, run scripts/plex_tunarr_dvr.py to map it in Plex.
