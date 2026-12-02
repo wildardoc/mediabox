@@ -98,6 +98,7 @@ REQUIREMENTS:
 
 import sys
 import os
+import errno
 import atexit
 import signal
 import json
@@ -312,6 +313,35 @@ def update_filename_resolution(filepath, target_resolution='1080p'):
     
     logging.info(f"Resolution filename update: {filename} -> {new_filename}")
     return new_filepath
+
+def move_into_place(src, dst):
+    """Move a finished temp file to its final name without a partial dst ever existing.
+
+    Same filesystem: os.replace() (atomic, overwrites dst).
+    Different filesystem (EXDEV, e.g. local /tmp -> NFS share on a remote worker):
+    copy to "<dst stem>.tmp<ext>" beside dst, then os.replace() it into place,
+    so cleanup scripts never see a half-copied x.mp4 next to its source.
+    Returns True if a cross-filesystem copy was needed.
+    """
+    try:
+        os.replace(src, dst)
+        return False
+    except OSError as e:
+        if e.errno != errno.EXDEV:
+            raise
+    stem, ext = os.path.splitext(dst)
+    staging = f"{stem}.tmp{ext}"
+    try:
+        shutil.copy2(src, staging)
+        os.replace(staging, dst)
+    except BaseException:
+        try:
+            os.remove(staging)
+        except OSError:
+            pass
+        raise
+    os.remove(src)
+    return True
 
 def find_and_rename_supporting_files(original_path, new_path):
     """
@@ -1425,22 +1455,12 @@ def transcode_file(input_file, force_stereo=False, downgrade_resolution=False):
                 # Atomically move temp file to final location (always required now)
                 if output_file != final_output_file:
                     try:
-                        if os.path.exists(final_output_file):
-                            os.remove(final_output_file)  # Remove existing file before atomic rename
-                        
-                        # Check if this is a cross-drive move (local temp to network drive)
-                        output_drive = os.path.splitdrive(output_file)[0]
-                        final_drive = os.path.splitdrive(final_output_file)[0]
-                        
-                        if output_drive.lower() != final_drive.lower():
-                            # Cross-drive copy required (can't use os.rename across drives)
-                            shutil.copy2(output_file, final_output_file)
-                            os.remove(output_file)  # Clean up temp file
+                        # os.replace overwrites atomically; removing the old file first
+                        # would leave a moment with no file at all
+                        if move_into_place(output_file, final_output_file):
                             logging.info(f"🌐 Copied temp file from local to network drive: {final_output_file}")
                             print(f"🌐 Copied temp file from local to network drive: {final_output_file}")
                         else:
-                            # Same drive - use atomic rename
-                            os.rename(output_file, final_output_file)
                             logging.info(f"Atomically moved temp file to final location: {final_output_file}")
                             print(f"Atomically moved temp file to final location: {final_output_file}")
                     
