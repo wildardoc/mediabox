@@ -74,6 +74,7 @@ Logs: `scripts/logs/transcode-worker-<host>.log` (rotated at 10 MB, 5 kept).
    ```
 4. `~/mediabox/.env` with at least `PLEX_URL=http://192.168.86.2:32400` and `PLEX_TOKEN=...`
    (for the Plex refresh after each conversion).
-5. Install the unit: `sudo cp scripts/systemd/mediabox-transcode-worker@mercury.service
-   /etc/systemd/system/mediabox-transcode-worker.service && sudo systemctl daemon-reload &&
-   sudo systemctl enable --now mediabox-transcode-worker`
+5. Install the service: `sudo ~/mediabox/scripts/install-transcode-worker.sh`
+   (picks the unit from the hostname, adds robert to render/video, removes any
+   user-service copy, and restarts the worker; re-run it after unit changes).
+   The same script installs media's worker.
