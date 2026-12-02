@@ -114,6 +114,59 @@ def custom_show_for(tunarr, source, playlist_title, cache):
     return show['id'], show.get('contentCount') or 0
 
 
+def _prefixes(value):
+    return [value] if isinstance(value, str) else list(value or [])
+
+
+def search_filter(spec):
+    """Tunarr search filter for a 'search' slot: episodes of shows whose title
+    starts with any `episodes_of` prefix, plus movies whose title starts with
+    any `movies` prefix. A raw Tunarr `filter` can be given instead."""
+    if spec.get('filter'):
+        return spec['filter']
+
+    def value(key, op, val):
+        return {'type': 'value', 'fieldSpec': {'key': key, 'type': 'string', 'op': op, 'value': val}}
+    parts = []
+    for p in _prefixes(spec.get('episodes_of')):
+        parts.append({'type': 'op', 'op': 'and', 'children': [
+            value('type', '=', ['episode']), value('grandparent.title', 'starts with', [p])]})
+    for p in _prefixes(spec.get('movies')):
+        parts.append({'type': 'op', 'op': 'and', 'children': [
+            value('type', '=', ['movie']), value('title', 'starts with', [p])]})
+    if not parts:
+        raise ValueError(f"search slot '{spec['search']}' needs episodes_of and/or movies")
+    return parts[0] if len(parts) == 1 else {'type': 'op', 'op': 'or', 'children': parts}
+
+
+def smart_collection_for(tunarr, spec, cache):
+    """Return (smart collection id, item count), creating or updating the
+    Tunarr smart collection named by the slot. It's a saved search, so new
+    episodes and films that match join automatically."""
+    name, filt = spec['search'], search_filter(spec)
+    if 'smart' not in cache:
+        cache['smart'] = {s['name']: s for s in tunarr.call('GET', '/api/smart_collections') or []}
+    found = tunarr.call('POST', '/api/programs/search', {
+        'query': {'query': None, 'filter': filt}, 'limit': 1, 'page': 1})
+    count = found.get('totalHits', 0)
+    existing = cache['smart'].get(name)
+    body = {'name': name, 'keywords': '', 'filter': filt}
+    if existing:
+        sid = existing.get('uuid') or existing.get('id')
+        if existing.get('filter') != filt:
+            print(f"   ~ updating search '{name}'")
+            tunarr.call('PUT', f"/api/smart_collections/{sid}", body, write=True)
+        return sid, count
+    print(f"   + search '{name}' ({count} matches)")
+    if tunarr.dry_run:
+        return f'dry-run:{name}', count
+    created = tunarr.call('POST', '/api/smart_collections', body, write=True) or {}
+    if not (created.get('uuid') or created.get('id')):
+        created = {s['name']: s for s in tunarr.call('GET', '/api/smart_collections')}[name]
+    cache['smart'][name] = created
+    return created.get('uuid') or created.get('id'), count
+
+
 def build_schedule(channel, tunarr, source, shows, cache):
     distribution = channel.get('distribution', 'weighted')
     default_order = channel.get('order')
@@ -122,7 +175,8 @@ def build_schedule(channel, tunarr, source, shows, cache):
     for spec in channel['slots']:
         # Shows default to air-date order: Tunarr's "next" starts with the
         # Specials season in a jumbled order. Playlists keep their own order.
-        order = spec.get('order', default_order or ('chronological' if 'show' in spec else 'next'))
+        order = spec.get('order', default_order or (
+            'chronological' if 'show' in spec or 'search' in spec else 'next'))
         if order not in ORDERS:
             raise ValueError(f"{channel['name']}: unknown order '{order}'")
         if 'show' in spec:
@@ -130,11 +184,14 @@ def build_schedule(channel, tunarr, source, shows, cache):
                 raise LookupError(f"{channel['name']}: show '{spec['show']}' isn't in Tunarr's library index")
             sid, count = shows[spec['show']]
             slot = {'type': 'show', 'showId': sid}
+        elif 'search' in spec:
+            sid, count = smart_collection_for(tunarr, spec, cache)
+            slot = {'type': 'smart-collection', 'smartCollectionId': sid}
         else:
             sid, count = custom_show_for(tunarr, source, spec['playlist'], cache)
             slot = {'type': 'custom-show', 'customShowId': sid}
         if count == 0:
-            print(f"   ⚠️  {spec.get('show') or spec.get('playlist')} is empty - skipped")
+            print(f"   ⚠️  {spec.get('show') or spec.get('playlist') or spec.get('search')} is empty - skipped")
             continue
         weight = spec.get('weight', count if distribution == 'weighted' else 1)
         # Sequential: play the whole source before moving to the next slot

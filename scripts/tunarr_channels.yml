@@ -5,6 +5,10 @@
 ##   show:     a Plex TV show (exact title). New episodes join automatically.
 ##   playlist: a Plex playlist (exact title), usually built by Kometa
 ##             (kometa/playlists.yml). Synced into Tunarr as a custom show.
+##   search:   a Tunarr smart collection (saved search) with this name, matching
+##             episodes_of: shows whose title starts with ..., and/or
+##             movies: films whose title starts with ... Default order is
+##             chronological, so episodes and films interleave by release date.
 ##
 ## distribution:
 ##   weighted   - each slot picks a random source; by default a source's weight
@@ -50,20 +54,11 @@ channels:
 
   - name: Star Trek
     number: 5
+    distribution: sequential     # one timeline: every series and film in release order
     slots:
-      - show: Star Trek
-      - show: "Star Trek: The Next Generation"
-      - show: "Star Trek: Deep Space Nine"
-      - show: "Star Trek: Voyager"
-      - show: "Star Trek: Enterprise"
-      - show: "Star Trek: Discovery"
-      - show: "Star Trek: Picard"
-      - show: "Star Trek: Strange New Worlds"
-      - show: "Star Trek: Lower Decks"
-      - show: "Star Trek: Prodigy"
-      - show: "Star Trek: Short Treks"
-      - show: "Star Trek: Starfleet Academy"
-      - {playlist: Star Trek Movies, weight: 40}   # movies are long; keep them occasional
+      - search: Star Trek (release order)
+        episodes_of: Star Trek     # every show whose title starts with "Star Trek"
+        movies: Star Trek          # every film whose title starts with "Star Trek"
 
   - name: Crime Procedurals
     number: 6
