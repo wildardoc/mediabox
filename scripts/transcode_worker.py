@@ -437,8 +437,11 @@ class Worker:
             hb.stop()
 
         if status in ('converted', 'skipped'):
-            if status == 'converted':
-                self.notify_plex()
+            if status == 'skipped' and os.path.exists(src) and src not in self.mu.processed_files:
+                # Already fine (e.g. an H.264/AAC import): media_update only queues
+                # these for Plex inside a container, but the new file still needs a scan
+                self.mu.processed_files.append(src)
+            self.notify_plex()
             # Required order: delete the job file, then release the lock
             self._remove(running_path)
             self._remove(self.probe_path(jid))
