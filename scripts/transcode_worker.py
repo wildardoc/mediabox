@@ -1,0 +1,655 @@
+#!/usr/bin/env python3
+"""
+Transcode worker for the shared queue (see TRANSCODE_QUEUE_PLAN.md).
+
+Runs as a systemd service on media and on mercury. import.sh drops jobs into
+<media root>/.transcode-queue/pending/; each worker claims one at a time
+(atomic rename into running/), converts it with media_update.transcode_file(),
+and keeps a heartbeat in the job file while it runs.
+
+  - media (TRANSCODE_WORKER_PREFER=hdr): prefers HDR/4K jobs (16 threads suit
+    software x264), never claims while busy_guard says viewers are busy, and
+    pauses its running job during playback.
+  - mercury (TRANSCODE_WORKER_PREFER=gpu, CONVERSION_BUSY_GUARD=false):
+    prefers <=1080p SDR jobs, takes HDR/4K when nothing else is waiting, and
+    when idle asks media to hand over a job that has been paused for
+    TRANSCODE_TAKEOVER_AFTER minutes.
+
+Crash recovery: on start a worker requeues its own leftover running jobs. A
+job from another host is requeued only after this worker has itself watched
+its heartbeat stay unchanged for TRANSCODE_STALE_AFTER seconds (never by
+comparing timestamps with another machine's clock).
+
+Commands:
+  transcode_worker.py run                 the service loop (default)
+  transcode_worker.py status              queue overview
+  transcode_worker.py cancel <id>         stop a running job and drop it
+  transcode_worker.py requeue <id>        stop a running job and put it back
+  transcode_worker.py retry <id>          move a failed job back to pending
+  transcode_worker.py once                claim and run at most one job, then exit (testing)
+
+Settings (.env or environment):
+  TRANSCODE_WORKER_PREFER   hdr (media) | gpu (mercury)          default hdr
+  TRANSCODE_TAKEOVER        request takeovers of paused jobs      default: on when PREFER=gpu
+  TRANSCODE_TAKEOVER_AFTER  minutes a job must sit paused first   default 15
+  TRANSCODE_STALE_AFTER     seconds of unchanged heartbeat        default 600
+  TRANSCODE_POLL            seconds between queue checks          default 45
+  TRANSCODE_PLEX_MEDIA_ROOT media root as media sees it, for Plex default /Storage/media
+  TRANSCODE_TEMP_DIR        encode to this local dir (mercury)
+  TRANSCODE_MEDIA_ROOT / TRANSCODE_QUEUE_DIR   see transcode_queue.py
+"""
+
+import argparse
+import json
+import logging
+import logging.handlers
+import os
+import signal
+import subprocess
+import sys
+import threading
+import time
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE)
+
+import env_config  # noqa: E402
+env_config.load_env_file()
+
+import transcode_queue as tq  # noqa: E402
+
+HEARTBEAT = 30
+PROBES_PER_PASS = 25
+LOCK_RETRY_DELAY = 600   # a source someone else has locked: look again in 10 min
+HDR_TRANSFERS = ('smpte2084', 'arib-std-b67')
+
+
+def setting(key, default):
+    return os.environ.get(key) or default
+
+
+def truthy(value):
+    return str(value).lower() in ('1', 'true', 'yes', 'on')
+
+
+# ------------------------------------------------------------------ logging
+
+def setup_logging(host):
+    log_dir = setting('TRANSCODE_WORKER_LOG_DIR', os.path.join(HERE, 'logs'))
+    os.makedirs(log_dir, exist_ok=True)
+    handler = logging.handlers.RotatingFileHandler(
+        os.path.join(log_dir, f'transcode-worker-{host}.log'), maxBytes=10 * 1024 * 1024, backupCount=5)
+    handler.setFormatter(logging.Formatter('%(asctime)s %(levelname)s: %(message)s'))
+    console = logging.StreamHandler(sys.stdout)
+    console.setFormatter(logging.Formatter('%(levelname)s: %(message)s'))
+    logging.basicConfig(level=logging.INFO, handlers=[handler, console], force=True)
+
+
+def import_media_update():
+    """media_update configures logging and signal handlers when imported;
+    undo both so the worker keeps its own."""
+    before = set(os.listdir('.'))
+    import media_update
+    for name in set(os.listdir('.')) - before:
+        if name.startswith('media_update_') and name.endswith('.log'):
+            try:
+                if os.path.getsize(name) == 0:
+                    os.remove(name)
+            except OSError:
+                pass
+    if media_update.DATABASE_AVAILABLE and not hasattr(media_update.transcode_file, 'db'):
+        try:
+            media_update.transcode_file.db = media_update.MediaDatabase()
+        except Exception as e:  # cache is an optimisation only
+            logging.warning(f"Conversion cache unavailable: {e}")
+    return media_update
+
+
+# -------------------------------------------------------------------- probe
+
+def probe_video(path):
+    """{'height', 'width', 'hdr', 'codec'} for the first video stream."""
+    cmd = ['ffprobe', '-v', 'error', '-select_streams', 'v:0', '-show_entries',
+           'stream=codec_name,width,height,color_transfer,color_primaries', '-of', 'json', path]
+    out = subprocess.run(cmd, capture_output=True, text=True, timeout=120)
+    if out.returncode != 0:
+        raise RuntimeError(out.stderr.strip()[:300] or f"ffprobe exited {out.returncode}")
+    streams = json.loads(out.stdout).get('streams') or [{}]
+    s = streams[0]
+    hdr = s.get('color_transfer') in HDR_TRANSFERS
+    return {'height': int(s.get('height') or 0), 'width': int(s.get('width') or 0),
+            'hdr': hdr, 'codec': s.get('codec_name')}
+
+
+def is_heavy(probe):
+    """HDR or above 1080p: forced to software x264 (slow on mercury)."""
+    if not probe or probe.get('audio') or probe.get('error'):
+        return False
+    return bool(probe.get('hdr')) or probe.get('height', 0) > 1080 or probe.get('width', 0) > 1920
+
+
+# ------------------------------------------------------------------- worker
+
+class Worker:
+    def __init__(self):
+        self.host = tq.hostname()
+        self.root = tq.media_root()
+        self.qdir = tq.queue_dir(self.root)
+        self.prefer = setting('TRANSCODE_WORKER_PREFER', 'hdr').lower()
+        self.takeover_enabled = truthy(setting('TRANSCODE_TAKEOVER', 'true' if self.prefer == 'gpu' else 'false'))
+        self.takeover_after = float(setting('TRANSCODE_TAKEOVER_AFTER', '15')) * 60
+        self.stale_after = float(setting('TRANSCODE_STALE_AFTER', '600'))
+        self.poll = float(setting('TRANSCODE_POLL', '45'))
+        self.plex_root = os.path.normpath(setting('TRANSCODE_PLEX_MEDIA_ROOT', '/Storage/media'))
+        self.stop = threading.Event()
+        self.shutting_down = False
+        self.seen_beats = {}    # running filename -> (heartbeat signature, first time I saw it)
+        self.seen_paused = {}   # running filename -> (paused_since value, first time I saw it)
+        self.was_busy = False
+        self.mu = None
+
+    # ---- lifecycle
+
+    def install_signals(self):
+        def handler(signum, frame):
+            logging.info(f"Received signal {signum}: finishing up")
+            self.shutting_down = True
+            self.stop.set()
+        signal.signal(signal.SIGTERM, handler)
+        signal.signal(signal.SIGINT, handler)
+
+    def startup(self):
+        tq.ensure_dirs(self.qdir)
+        tq.finish_staging_leftovers(self.qdir)
+        self.mu = import_media_update()
+        logging.info(f"Worker {self.host} starting: root={self.root} queue={self.qdir} prefer={self.prefer} "
+                     f"takeover={'on' if self.takeover_enabled else 'off'} "
+                     f"busy_guard={'on' if self.mu.busy_guard.enabled() else 'off'}")
+        # Path 1: only this host could have claimed running/<host>__*, so its
+        # leftovers are from a crash or reboot of this worker
+        for name, path in tq.list_dir(self.qdir, 'running'):
+            host, jid = tq.split_running_name(name)
+            if host == self.host:
+                result = tq.requeue(self.qdir, path, 'worker restarted', root=self.root, local_temp_ok=True)
+                if result:
+                    logging.info(f"Recovered {jid} from before restart -> {result[0]}")
+
+    def run_forever(self):
+        self.install_signals()
+        self.startup()
+        while not self.stop.is_set():
+            try:
+                self.tick()
+            except Exception:
+                logging.exception("Worker loop error")
+            self.stop.wait(self.poll)
+        logging.info("Worker stopped")
+
+    def tick(self, once=False):
+        """One pass. Returns True if a job ran."""
+        self.expand_dirs()
+        self.probe_pending()
+        handed = self.handed_over_job()
+        if handed:
+            self.run_job(*handed)
+            return True
+        candidate = self.pick()
+        if candidate and self.may_claim():
+            path = tq.claim(self.qdir, candidate['id'], self.host)
+            if path:
+                self.run_job(path, candidate)
+                return True
+        if not once:
+            self.watch_others()
+            if self.takeover_enabled and candidate is None:
+                self.request_takeover()
+        return False
+
+    def may_claim(self):
+        if not self.mu.busy_guard.enabled():
+            return True
+        reasons = self.mu.busy_guard.busy_reasons()
+        if reasons and not self.was_busy:
+            logging.info(f"Not claiming new jobs while busy: {reasons[0]}")
+        elif not reasons and self.was_busy:
+            logging.info("No longer busy: claiming jobs again")
+        self.was_busy = bool(reasons)
+        return not reasons
+
+    # ---- queue housekeeping
+
+    def pending_jobs(self):
+        jobs = []
+        for name, path in tq.list_dir(self.qdir, 'pending'):
+            job = tq.read_json(path)
+            if job and job.get('id') and job.get('rel_path'):
+                job['_path'] = path
+                jobs.append(job)
+        jobs.sort(key=lambda j: j.get('created_at', 0))
+        return jobs
+
+    def expand_dirs(self):
+        """Replace a directory job with one job per media file in it."""
+        for job in self.pending_jobs():
+            if job.get('kind') != 'dir':
+                continue
+            path = tq.claim(self.qdir, job['id'], self.host)
+            if not path:
+                continue
+            directory = tq.to_abs(job['rel_path'], self.root)
+            files = self.mu.get_media_files(directory, job.get('media_type', 'both')) if os.path.isdir(directory) else []
+            added = 0
+            for f in files:
+                if job.get('media_type') == 'audio' and f.lower().endswith('.mp3'):
+                    continue  # already the target format
+                rel = tq.to_rel(f, self.root)
+                if rel:
+                    status, _ = tq.enqueue(rel, kind='file', media_type=job.get('media_type', 'both'),
+                                           force_stereo=job.get('force_stereo'),
+                                           downgrade_resolution=job.get('downgrade_resolution'),
+                                           source=job.get('source', 'dir'), qdir=self.qdir,
+                                           extra={'from_dir': job['rel_path']})
+                    added += status == 'queued'
+            os.remove(path)
+            logging.info(f"Expanded directory job {job['rel_path']} into {added} file job(s)")
+
+    def probe_path(self, jid):
+        return os.path.join(self.qdir, 'probe', f"{jid}.json")
+
+    def probe_pending(self):
+        done = 0
+        for job in self.pending_jobs():
+            if job.get('kind', 'file') != 'file' or os.path.exists(self.probe_path(job['id'])):
+                continue
+            if done >= PROBES_PER_PASS:
+                break
+            src = tq.to_abs(job['rel_path'], self.root)
+            if job.get('media_type') == 'audio' or not src.lower().endswith(self.mu.VIDEO_EXTS):
+                info = {'audio': True}
+            else:
+                try:
+                    info = probe_video(src)
+                except Exception as e:
+                    info = {'error': str(e)[:300]}
+            info.update(probed_by=self.host, probed_at=time.time())
+            try:
+                tq.write_json_atomic(self.probe_path(job['id']), info)
+            except OSError:
+                pass
+            done += 1
+
+    def pick(self):
+        """The pending job this worker should take next, or None."""
+        now = time.time()
+        light, heavy = [], []
+        for job in self.pending_jobs():
+            if job.get('kind', 'file') != 'file' or job.get('not_before', 0) > now:
+                continue
+            probe = tq.read_json(self.probe_path(job['id']))
+            if probe is None:
+                continue  # not probed yet: next pass
+            job['_probe'] = probe
+            (heavy if is_heavy(probe) else light).append(job)
+        order = (light, heavy) if self.prefer == 'gpu' else (heavy, light)
+        for group in order:
+            if group:
+                return group[0]
+        return None
+
+    def handed_over_job(self):
+        """A job another worker handed to this host (running/<me>__<id>, state handed_over)."""
+        for name, path in tq.list_dir(self.qdir, 'running'):
+            host, jid = tq.split_running_name(name)
+            if host != self.host:
+                continue
+            job = tq.read_json(path)
+            if job and job.get('state') == 'handed_over':
+                logging.info(f"Taking over {job.get('rel_path')} from {job.get('handed_from')}")
+                return path, job
+        return None
+
+    # ---- watching other hosts
+
+    def other_running(self):
+        for name, path in tq.list_dir(self.qdir, 'running'):
+            host, jid = tq.split_running_name(name)
+            if host != self.host:
+                job = tq.read_json(path)
+                if job:
+                    yield name, path, host, jid, job
+
+    def watch_others(self):
+        """Path 2: requeue another host's job only after watching its heartbeat
+        stay unchanged for stale_after seconds (my own observation, my clock)."""
+        now = time.time()
+        present = set()
+        for name, path, host, jid, job in self.other_running():
+            present.add(name)
+            sig = (job.get('beat'), job.get('updated_at'), job.get('state'))
+            seen = self.seen_beats.get(name)
+            if not seen or seen[0] != sig:
+                self.seen_beats[name] = (sig, now)
+            elif now - seen[1] >= self.stale_after:
+                result = tq.requeue(self.qdir, path, f"heartbeat from {host} stopped", root=self.root)
+                if result:
+                    logging.warning(f"Requeued {job.get('rel_path')}: {host}'s heartbeat unchanged for "
+                                    f"{(now - seen[1]) / 60:.0f} min -> {result[0]}")
+                self.seen_beats.pop(name, None)
+        for name in list(self.seen_beats):
+            if name not in present:
+                del self.seen_beats[name]
+
+    def request_takeover(self):
+        """Idle: ask for a job another host has had paused for takeover_after."""
+        now = time.time()
+        mine = {}
+        for name, path in tq.list_dir(self.qdir, 'takeover'):
+            req = tq.read_json(path) or {}
+            if req.get('requester') == self.host:
+                mine[name[:-5]] = path
+        paused = {}
+        for name, path, host, jid, job in self.other_running():
+            if job.get('state') == 'paused':
+                paused[jid] = (name, job)
+                sig = job.get('paused_since')
+                seen = self.seen_paused.get(name)
+                if not seen or seen[0] != sig:
+                    self.seen_paused[name] = (sig, now)
+        # Withdraw requests for jobs that resumed, finished or moved
+        for jid, path in mine.items():
+            if jid not in paused:
+                try:
+                    os.remove(path)
+                except FileNotFoundError:
+                    pass
+        if any(jid in paused for jid in mine):
+            return  # one outstanding request at a time
+        for jid, (name, job) in sorted(paused.items(), key=lambda kv: kv[1][1].get('paused_since') or 0):
+            first_seen = self.seen_paused.get(name, (None, now))[1]
+            if now - first_seen >= self.takeover_after:
+                req = {'action': 'handover', 'requester': self.host, 'requested_at': now, 'job': jid}
+                tq.write_json_atomic(os.path.join(self.qdir, 'takeover', f"{jid}.json"), req)
+                logging.info(f"Requested takeover of {job.get('rel_path')} (paused on {job.get('host')} "
+                             f"for {(now - first_seen) / 60:.0f}+ min)")
+                return
+        for name in list(self.seen_paused):
+            if name not in {n for n, _ in paused.values()}:
+                del self.seen_paused[name]
+
+    # ---- running a job
+
+    def run_job(self, running_path, job):
+        jid, rel = job['id'], job['rel_path']
+        src = tq.to_abs(rel, self.root)
+        if not os.path.exists(src):
+            logging.warning(f"Dropping {rel}: source no longer exists")
+            self._remove(running_path)
+            self._remove(self.probe_path(jid))
+            return
+        lock = self.mu.FileLock(src, timeout=1800)
+        if not lock.acquire(wait=False):
+            info = lock.get_lock_info() or {}
+            logging.info(f"{rel} is locked by {info.get('hostname', '?')}: trying again in "
+                         f"{LOCK_RETRY_DELAY // 60} min")
+            tq.requeue(self.qdir, running_path, 'source locked by another process', root=self.root,
+                       count_attempt=False, cleanup=False, not_before=time.time() + LOCK_RETRY_DELAY)
+            return
+
+        state = {'state': 'running', 'paused_since': None, 'takeover': None}
+        record = {k: v for k, v in job.items() if not k.startswith('_')}
+        record.update(host=self.host, pid=os.getpid(), state='running', started_at=time.time(),
+                      beat=0, updated_at=time.time())
+        record.pop('handed_from', None)
+        hb = Heartbeat(running_path, record, state)
+        hb.write_now()
+        hb.start()
+        kind = 'heavy' if is_heavy(job.get('_probe')) else 'light'
+        logging.info(f"▶ {rel} ({kind}, attempt {int(job.get('attempts', 0)) + 1})")
+
+        def on_poll(paused, paused_since):
+            state['state'] = 'paused' if paused else 'running'
+            state['paused_since'] = paused_since
+            state['local_temp'] = self.mu.transcode_file.current_temp
+            if self.shutting_down:
+                state['takeover'] = {'action': 'requeue', 'requester': self.host, 'reason': 'worker stopped'}
+                return 'abort'
+            req_path = os.path.join(self.qdir, 'takeover', f"{jid}.json")
+            req = tq.read_json(req_path) if os.path.exists(req_path) else None
+            if not req:
+                return None
+            if req.get('action', 'handover') == 'handover' and not paused:
+                logging.info(f"Declining takeover of {rel}: it is running, not paused")
+                self._remove(req_path)
+                return None
+            state['takeover'] = req
+            return 'abort'
+
+        status, error = 'failed', None
+        try:
+            status = self.mu.transcode_file(src, job.get('force_stereo', False),
+                                            job.get('downgrade_resolution', False),
+                                            file_lock=lock, on_poll=on_poll)
+            error = self.mu.transcode_file.last_error
+        except Exception as e:
+            status, error = 'failed', f"{type(e).__name__}: {e}"
+            logging.exception(f"Conversion of {rel} raised")
+        finally:
+            hb.stop()
+
+        if status in ('converted', 'skipped'):
+            if status == 'skipped' and os.path.exists(src) and src not in self.mu.processed_files:
+                # Already fine (e.g. an H.264/AAC import): media_update only queues
+                # these for Plex inside a container, but the new file still needs a scan
+                self.mu.processed_files.append(src)
+            self.notify_plex()
+            # Required order: delete the job file, then release the lock
+            self._remove(running_path)
+            self._remove(self.probe_path(jid))
+            lock.release()
+            logging.info(f"✔ {rel}: {status}")
+        elif status == 'aborted':
+            self.finish_aborted(running_path, hb.record, state.get('takeover') or {}, lock)
+        else:
+            if status == 'locked':
+                error = error or 'lock lost during conversion'
+            failed = dict(hb.record, state='failed', error=error or status, failed_at=time.time(),
+                          failed_on=self.host)
+            tq.write_json_atomic(running_path, failed)
+            os.rename(running_path, os.path.join(self.qdir, 'failed', f"{jid}.json"))
+            self._remove(self.probe_path(jid))
+            lock.release()
+            logging.error(f"✘ {rel}: {error or status}")
+
+    def finish_aborted(self, running_path, record, req, lock):
+        jid, rel = record['id'], record['rel_path']
+        action = req.get('action', 'requeue')
+        req_path = os.path.join(self.qdir, 'takeover', f"{jid}.json")
+        if action == 'handover' and req.get('requester') and req['requester'] != self.host:
+            to = req['requester']
+            handed = {k: v for k, v in record.items() if k not in ('pid', 'paused_since', 'local_temp')}
+            handed.update(state='handed_over', handed_from=self.host, host=to, updated_at=time.time())
+            handed.setdefault('history', []).append({'at': time.time(), 'host': self.host, 'event': f'handed to {to}'})
+            tq.write_json_atomic(running_path, handed)
+            os.rename(running_path, os.path.join(self.qdir, 'running', tq.running_name(to, jid)))
+            lock.release()
+            self._remove(req_path)
+            logging.info(f"⇄ {rel}: handed over to {to}")
+        elif action == 'cancel':
+            self._remove(running_path)
+            self._remove(self.probe_path(jid))
+            lock.release()
+            self._remove(req_path)
+            logging.info(f"✖ {rel}: cancelled")
+        else:
+            tq.requeue(self.qdir, running_path, req.get('reason', 'requeued on request'), root=self.root,
+                       local_temp_ok=True, count_attempt=False)
+            lock.release()
+            self._remove(req_path)
+            logging.info(f"↺ {rel}: back in pending ({req.get('reason', 'requeued on request')})")
+
+    def notify_plex(self):
+        """media_update queued the finished file for Plex; Plex knows the media
+        host's paths, so translate this host's root first."""
+        files = self.mu.processed_files
+        if self.root != self.plex_root:
+            files[:] = [self.plex_root + f[len(self.root):] if f.startswith(self.root + os.sep) else f for f in files]
+        if files:
+            try:
+                self.mu.batch_notify_plex()
+            except Exception as e:
+                logging.warning(f"Plex notification failed: {e}")
+                files.clear()
+
+    @staticmethod
+    def _remove(path):
+        try:
+            os.remove(path)
+        except FileNotFoundError:
+            pass
+
+
+class Heartbeat(threading.Thread):
+    """Updates the running job file every HEARTBEAT seconds from its own thread,
+    so an NFS write that freezes (hard mount, media rebooting) can't stall the
+    conversion loop. stop() is called before the job file is moved; the lock
+    keeps a write from recreating a file that was just renamed away."""
+
+    def __init__(self, path, record, state):
+        super().__init__(daemon=True)
+        self.path, self.record, self.state = path, record, state
+        self.mu = threading.Lock()
+        self.done = threading.Event()
+
+    def write_now(self):
+        with self.mu:
+            if self.done.is_set():
+                return
+            self.record.update(beat=int(self.record.get('beat', 0)) + 1, updated_at=time.time(),
+                               state=self.state.get('state', 'running'),
+                               paused_since=self.state.get('paused_since'))
+            if self.state.get('local_temp'):
+                self.record['local_temp'] = self.state['local_temp']
+            if os.path.exists(self.path):
+                try:
+                    tq.write_json_atomic(self.path, self.record)
+                except OSError as e:
+                    logging.warning(f"Heartbeat write failed: {e}")
+
+    def run(self):
+        while not self.done.wait(HEARTBEAT):
+            self.write_now()
+
+    def stop(self):
+        with self.mu:
+            self.done.set()
+        self.join(timeout=5)
+
+
+# --------------------------------------------------------------------- CLI
+
+def cmd_status(_args):
+    qdir = tq.queue_dir()
+    now = time.time()
+    print(f"Queue: {qdir}")
+    pend = [tq.read_json(p) or {} for _, p in tq.list_dir(qdir, 'pending')]
+    print(f"\nPending: {len(pend)}")
+    for job in sorted(pend, key=lambda j: j.get('created_at', 0))[:25]:
+        probe = tq.read_json(os.path.join(qdir, 'probe', f"{job.get('id')}.json")) or {}
+        kind = 'dir' if job.get('kind') == 'dir' else ('heavy' if is_heavy(probe) else ('?' if not probe else 'light'))
+        wait = f", retry in {(job['not_before'] - now) / 60:.0f}m" if job.get('not_before', 0) > now else ''
+        print(f"  {job.get('id')}  {kind:5}  {(now - job.get('created_at', now)) / 3600:5.1f}h  "
+              f"try {int(job.get('attempts', 0)) + 1}{wait}  {job.get('rel_path')}")
+    if len(pend) > 25:
+        print(f"  ... and {len(pend) - 25} more")
+    run = tq.list_dir(qdir, 'running')
+    print(f"\nRunning: {len(run)}")
+    for name, path in run:
+        job = tq.read_json(path) or {}
+        host, jid = tq.split_running_name(name)
+        extra = ''
+        if job.get('state') == 'paused' and job.get('paused_since'):
+            extra = f" for {(now - job['paused_since']) / 60:.0f} min (that host's clock)"
+        print(f"  {jid}  {host:8} {job.get('state', '?')}{extra}, beat {job.get('beat')}  {job.get('rel_path')}")
+    for name, path in tq.list_dir(qdir, 'takeover'):
+        req = tq.read_json(path) or {}
+        print(f"  takeover request: {name[:-5]} {req.get('action')} by {req.get('requester')}")
+    failed = tq.list_dir(qdir, 'failed')
+    print(f"\nFailed: {len(failed)}")
+    for name, path in failed[-10:]:
+        job = tq.read_json(path) or {}
+        print(f"  {name[:-5]}  {job.get('rel_path')}\n      {str(job.get('error'))[:200]}")
+    return 0
+
+
+def _find_running(qdir, jid):
+    for name, path in tq.list_dir(qdir, 'running'):
+        if tq.split_running_name(name)[1] == jid:
+            return path
+    return None
+
+
+def cmd_request(action):
+    def run(args):
+        qdir = tq.queue_dir()
+        if not _find_running(qdir, args.id):
+            if action == 'cancel' and os.path.exists(os.path.join(qdir, 'pending', f"{args.id}.json")):
+                os.remove(os.path.join(qdir, 'pending', f"{args.id}.json"))
+                print(f"Removed pending job {args.id}")
+                return 0
+            print(f"No running job {args.id}")
+            return 1
+        tq.write_json_atomic(os.path.join(qdir, 'takeover', f"{args.id}.json"),
+                             {'action': action, 'requester': tq.hostname(), 'requested_at': time.time(),
+                              'reason': f'{action} from command line'})
+        print(f"Asked the worker to {action} {args.id}; it acts within one poll (~30 s)")
+        return 0
+    return run
+
+
+def cmd_retry(args):
+    qdir = tq.queue_dir()
+    src = os.path.join(qdir, 'failed', f"{args.id}.json")
+    job = tq.read_json(src)
+    if not job:
+        print(f"No failed job {args.id}")
+        return 1
+    for k in ('error', 'failed_at', 'failed_on', 'state', 'host', 'pid', 'beat', 'paused_since', 'local_temp'):
+        job.pop(k, None)
+    job['attempts'] = 0
+    tq.write_json_atomic(src, job)
+    os.rename(src, os.path.join(qdir, 'pending', f"{args.id}.json"))
+    print(f"Moved {args.id} back to pending")
+    return 0
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__.strip().splitlines()[0])
+    sub = parser.add_subparsers(dest='cmd')
+    sub.add_parser('run')
+    sub.add_parser('once')
+    sub.add_parser('status')
+    for name in ('cancel', 'requeue', 'retry'):
+        p = sub.add_parser(name)
+        p.add_argument('id')
+    args = parser.parse_args()
+    cmd = args.cmd or 'run'
+    if cmd == 'status':
+        return cmd_status(args)
+    if cmd in ('cancel', 'requeue'):
+        return cmd_request(cmd)(args)
+    if cmd == 'retry':
+        return cmd_retry(args)
+    worker = Worker()
+    setup_logging(worker.host)
+    if cmd == 'once':
+        worker.install_signals()
+        worker.startup()
+        ran = worker.tick(once=True)
+        logging.info("Ran one job" if ran else "No job to run")
+        return 0
+    worker.run_forever()
+    return 0
+
+
+if __name__ == '__main__':
+    sys.exit(main())

@@ -1,0 +1,32 @@
+# Transcode worker for the shared queue - media (the server with the files).
+# Install: sudo cp scripts/systemd/mediabox-transcode-worker@media.service \
+#              /etc/systemd/system/mediabox-transcode-worker.service
+#          sudo systemctl daemon-reload && sudo systemctl enable --now mediabox-transcode-worker
+[Unit]
+Description=Mediabox transcode worker (shared queue, media)
+Wants=network-online.target
+After=network-online.target remote-fs.target zfs-mount.service
+RequiresMountsFor=/Storage/media
+
+[Service]
+Type=simple
+User=robert
+Group=robert
+WorkingDirectory=/Storage/docker/mediabox/scripts
+ExecStart=/Storage/docker/mediabox/scripts/.venv/bin/python /Storage/docker/mediabox/scripts/transcode_worker.py run
+Environment=PYTHONUNBUFFERED=1
+# Prefer HDR/4K (16 threads suit software x264); busy_guard stays on (.env)
+Environment=TRANSCODE_WORKER_PREFER=hdr
+# Same priority the in-container conversions had: never compete with playback
+Nice=19
+IOSchedulingClass=best-effort
+IOSchedulingPriority=7
+# SIGTERM only the worker: it hands its running job back to the queue at the
+# next poll (<=30 s). Killing ffmpeg directly would mark the job failed.
+KillMode=mixed
+TimeoutStopSec=120
+Restart=on-failure
+RestartSec=30
+
+[Install]
+WantedBy=multi-user.target

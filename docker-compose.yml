@@ -126,6 +126,8 @@ services:
       - '${MUSICDIR}:/music'
       - '/etc/localtime:/etc/localtime:ro'
       - './scripts:/scripts'
+      # Shared transcode queue: import.sh drops jobs here (TRANSCODE_QUEUE=true in .env)
+      - '${TRANSCODE_QUEUE_HOST_DIR:-/Storage/media/.transcode-queue}:/transcode-queue'
       - './scripts/install-python-packages.sh:/custom-cont-init.d/install-python-packages'
       - '.env:/.env'
     healthcheck:
@@ -388,6 +390,8 @@ services:
       - '${DLDIR}/incomplete:/data/incomplete'
       - '${MOVIEDIR}:/movies'
       - './scripts:/scripts'
+      # Shared transcode queue: import.sh drops jobs here (TRANSCODE_QUEUE=true in .env)
+      - '${TRANSCODE_QUEUE_HOST_DIR:-/Storage/media/.transcode-queue}:/transcode-queue'
       - './scripts/install-python-packages.sh:/custom-cont-init.d/install-python-packages'
       - '.env:/.env'
     healthcheck:
@@ -428,6 +432,8 @@ services:
       - '${DLDIR}/incomplete:/data/incomplete'
       - '${TVDIR}:/tv'
       - './scripts:/scripts'
+      # Shared transcode queue: import.sh drops jobs here (TRANSCODE_QUEUE=true in .env)
+      - '${TRANSCODE_QUEUE_HOST_DIR:-/Storage/media/.transcode-queue}:/transcode-queue'
       - './scripts/install-python-packages.sh:/custom-cont-init.d/install-python-packages'
       - '.env:/.env'
     healthcheck:

@@ -98,6 +98,7 @@ REQUIREMENTS:
 
 import sys
 import os
+import errno
 import atexit
 import signal
 import json
@@ -110,7 +111,8 @@ from pathlib import Path
 
 import env_config
 import busy_guard
-from ffmpeg_probe import detect_hdr_video, build_hdr_tonemap_filter, detect_hardware_acceleration, is_network_drive
+import transcode_queue
+from ffmpeg_probe import detect_hdr_video, build_hdr_tonemap_filter, detect_hardware_acceleration, is_network_drive, vaapi_device
 from plex_notify import processed_files, batch_notify_plex
 
 # Import media database for caching
@@ -312,6 +314,35 @@ def update_filename_resolution(filepath, target_resolution='1080p'):
     
     logging.info(f"Resolution filename update: {filename} -> {new_filename}")
     return new_filepath
+
+def move_into_place(src, dst):
+    """Move a finished temp file to its final name without a partial dst ever existing.
+
+    Same filesystem: os.replace() (atomic, overwrites dst).
+    Different filesystem (EXDEV, e.g. local /tmp -> NFS share on a remote worker):
+    copy to "<dst stem>.tmp<ext>" beside dst, then os.replace() it into place,
+    so cleanup scripts never see a half-copied x.mp4 next to its source.
+    Returns True if a cross-filesystem copy was needed.
+    """
+    try:
+        os.replace(src, dst)
+        return False
+    except OSError as e:
+        if e.errno != errno.EXDEV:
+            raise
+    stem, ext = os.path.splitext(dst)
+    staging = f"{stem}.tmp{ext}"
+    try:
+        shutil.copy2(src, staging)
+        os.replace(staging, dst)
+    except BaseException:
+        try:
+            os.remove(staging)
+        except OSError:
+            pass
+        raise
+    os.remove(src)
+    return True
 
 def find_and_rename_supporting_files(original_path, new_path):
     """
@@ -903,7 +934,7 @@ def build_ffmpeg_command(input_file, probe=None, force_stereo=False, downgrade_r
     elif hwaccel['method'] == 'vaapi':
         if needs_scaling:
             # VAAPI scaling - insert scale before hwupload
-            vaapi_extra_args = ['-vaapi_device', '/dev/dri/renderD128', '-vf', f'{scale_filter},format=nv12,hwupload']
+            vaapi_extra_args = ['-vaapi_device', vaapi_device(), '-vf', f'{scale_filter},format=nv12,hwupload']
         else:
             vaapi_extra_args = hwaccel['extra_args']
         video_args = ['-c:v', hwaccel['encoder']] + vaapi_extra_args + ['-qp', '23',
@@ -1056,12 +1087,23 @@ def build_audio_ffmpeg_command(input_file, probe=None):
     
     return args
 
-def transcode_file(input_file, force_stereo=False, downgrade_resolution=False):
+def transcode_file(input_file, force_stereo=False, downgrade_resolution=False,
+                   file_lock=None, on_poll=None):
+    """Convert one file. Returns a status string:
+    'converted', 'skipped' (nothing to do), 'locked' (another process has it),
+    'failed' (see transcode_file.last_error) or 'aborted' (on_poll asked to stop).
+
+    file_lock: a FileLock the caller already holds (the transcode worker owns the
+    lock so it can delete its job file before releasing it). When given, this
+    function neither takes nor releases a lock.
+    on_poll: passed to busy_guard.run_guarded (worker heartbeat / takeover).
+    """
+    transcode_file.last_error = None
+    owns_lock = file_lock is None
     # Step 1: Try to acquire lock file
-    file_lock = None
-    if FILELOCK_AVAILABLE:
+    if owns_lock and FILELOCK_AVAILABLE:
         file_lock = FileLock(input_file, timeout=1800)  # 30 minute timeout
-        
+
         if not file_lock.acquire(wait=False):
             # Lock exists - skip this file
             lock_info = file_lock.get_lock_info()
@@ -1072,8 +1114,8 @@ def transcode_file(input_file, force_stereo=False, downgrade_resolution=False):
             else:
                 logging.info(f"⏭️  Skipping {os.path.basename(input_file)} - lock exists")
                 print(f"⏭️  Skipping {os.path.basename(input_file)} - already being processed")
-            return
-        
+            return 'locked'
+
         logging.info(f"🔒 Lock acquired for: {os.path.basename(input_file)}")
     
     try:
@@ -1107,14 +1149,14 @@ def transcode_file(input_file, force_stereo=False, downgrade_resolution=False):
             # Someone else took over our lock - abort
             logging.info(f"⏭️  Lock no longer ours for {os.path.basename(input_file)} - aborting")
             print(f"⏭️  Lock changed ownership - skipping {os.path.basename(input_file)}")
-            return
+            return 'locked'
         
         # Step 4: Take action based on conversion need and lock ownership
         if not conversion_needed:
             # File doesn't need conversion - remove lock and skip
             logging.info(f"⏭️  No conversion needed for {os.path.basename(input_file)}")
             print(f"⏭️  Skipping {os.path.basename(input_file)} - already converted")
-            return
+            return 'skipped'
         
         # File needs conversion and we own the lock - proceed
         logging.info(f"� Processing {os.path.basename(input_file)} - conversion needed")
@@ -1127,8 +1169,8 @@ def transcode_file(input_file, force_stereo=False, downgrade_resolution=False):
         if not is_video and not is_audio:
             logging.warning(f"Unsupported file format: {input_file}")
             print(f"Unsupported file format: {input_file}")
-            return
-        
+            return 'skipped'
+
         # Determine target format and extension
         if is_video:
             target_ext = '.mp4'
@@ -1151,8 +1193,16 @@ def transcode_file(input_file, force_stereo=False, downgrade_resolution=False):
         # Always use temp file for atomic operations to prevent corrupted files
         # This addresses Issue #30 - incomplete output files after interruption
         
+        # TRANSCODE_TEMP_DIR: encode to local disk (the mercury worker sets it so
+        # the share only ever sees the finished file, copied in by move_into_place)
+        forced_temp_dir = os.environ.get('TRANSCODE_TEMP_DIR')
+        if forced_temp_dir:
+            os.makedirs(forced_temp_dir, exist_ok=True)
+            temp_filename = os.path.basename(base)
+            output_file = os.path.join(forced_temp_dir, f"{temp_filename}.tmp{target_ext}")
+            logging.info(f"Using local temp dir: {output_file}")
         # Windows network drive fix: Use local temp dir for large transcoding operations
-        if is_network_drive(input_file):
+        elif is_network_drive(input_file):
             # Network drive detected - use local temp directory to avoid SMB/CIFS muxing issues
             temp_dir = tempfile.gettempdir()
             temp_filename = os.path.basename(input_file)
@@ -1290,7 +1340,11 @@ def transcode_file(input_file, force_stereo=False, downgrade_resolution=False):
                                 # Update final output filename to reflect new resolution
                                 final_output_file = base_for_resolution_downgrade + target_ext
                                 temp_output_file = base_for_resolution_downgrade + '.tmp' + target_ext
+                                if forced_temp_dir:
+                                    temp_output_file = os.path.join(
+                                        forced_temp_dir, os.path.basename(temp_output_file))
                                 output_file = temp_output_file
+                                unfinished_output_file = output_file
                                 logging.info(f"Output filename updated for resolution downgrade: {os.path.basename(final_output_file)}")
                             break
             
@@ -1332,7 +1386,7 @@ def transcode_file(input_file, force_stereo=False, downgrade_resolution=False):
                     is_container, _ = env_config.detect_container_environment()
                     if is_container:
                         processed_files.append(input_file)
-                    return
+                    return 'skipped'
                 elif not is_already_mp4 and vcodec == 'h264' and all_aac:
                     print(f"Remuxing: {input_file} - converting container from MKV to MP4 (no re-encoding needed).")
                     logging.info(f"Remuxing: {input_file} - converting container from MKV to MP4 (no re-encoding needed).")
@@ -1372,8 +1426,8 @@ def transcode_file(input_file, force_stereo=False, downgrade_resolution=False):
                     is_container, _ = env_config.detect_container_environment()
                     if is_container:
                         processed_files.append(input_file)
-                    return
-                
+                    return 'skipped'
+
                 print(f"Converting: {input_file} ({acodec}) -> MP3")
                 logging.info(f"Converting: {input_file} ({acodec}) -> MP3")
             
@@ -1401,7 +1455,7 @@ def transcode_file(input_file, force_stereo=False, downgrade_resolution=False):
             if not has_audio:
                 logging.warning(f"Skipping {input_file}: No English or unlabeled audio streams found")
                 print(f"Skipping {input_file}: No English or unlabeled audio streams found")
-                return
+                return 'skipped'
         else:  # is_audio
             args = build_audio_ffmpeg_command(input_file, probe)
             has_audio = True  # Audio files always have audio to process
@@ -1411,36 +1465,25 @@ def transcode_file(input_file, force_stereo=False, downgrade_resolution=False):
         if output_file != final_output_file:
             logging.info(f"Using temporary file: {output_file}")
         logging.info("Command: " + " ".join(cmd))
+        transcode_file.current_temp = output_file  # the worker records it for crash cleanup
         try:
             # Pauses ffmpeg while Plex/Tunarr are transcoding for viewers (see busy_guard.py)
-            result = busy_guard.run_guarded(cmd, file_lock=file_lock)
+            result = busy_guard.run_guarded(cmd, file_lock=file_lock, on_poll=on_poll)
             # Decode with error handling for non-UTF8 metadata (e.g., Windows-1252 smart quotes)
             stdout_text = result.stdout.decode('utf-8', errors='replace')
             stderr_text = result.stderr.decode('utf-8', errors='replace')
             logging.info("ffmpeg output:\n" + stdout_text)
             logging.info("ffmpeg errors:\n" + stderr_text)
             if result.returncode == 0:
-                unfinished_output_file = None
-            
                 # Atomically move temp file to final location (always required now)
                 if output_file != final_output_file:
                     try:
-                        if os.path.exists(final_output_file):
-                            os.remove(final_output_file)  # Remove existing file before atomic rename
-                        
-                        # Check if this is a cross-drive move (local temp to network drive)
-                        output_drive = os.path.splitdrive(output_file)[0]
-                        final_drive = os.path.splitdrive(final_output_file)[0]
-                        
-                        if output_drive.lower() != final_drive.lower():
-                            # Cross-drive copy required (can't use os.rename across drives)
-                            shutil.copy2(output_file, final_output_file)
-                            os.remove(output_file)  # Clean up temp file
+                        # os.replace overwrites atomically; removing the old file first
+                        # would leave a moment with no file at all
+                        if move_into_place(output_file, final_output_file):
                             logging.info(f"🌐 Copied temp file from local to network drive: {final_output_file}")
                             print(f"🌐 Copied temp file from local to network drive: {final_output_file}")
                         else:
-                            # Same drive - use atomic rename
-                            os.rename(output_file, final_output_file)
                             logging.info(f"Atomically moved temp file to final location: {final_output_file}")
                             print(f"Atomically moved temp file to final location: {final_output_file}")
                     
@@ -1456,11 +1499,14 @@ def transcode_file(input_file, force_stereo=False, downgrade_resolution=False):
                     except Exception as e:
                         logging.error(f"Failed to atomically move temp file to final location: {e}")
                         print(f"Failed to atomically move temp file to final location: {e}")
-                        return
+                        _remove_partial(output_file, input_file)
+                        transcode_file.last_error = f"moving output into place failed: {e}"
+                        return 'failed'
                 else:
                     # This should not happen with always-temp logic, but handle gracefully
                     logging.warning(f"Unexpected: temp file same as final file: {final_output_file}")
-            
+                unfinished_output_file = None
+
                 logging.info(f"Success: {final_output_file}")
                 print(f"Success: {final_output_file}")
             
@@ -1526,22 +1572,55 @@ def transcode_file(input_file, force_stereo=False, downgrade_resolution=False):
                     except Exception as e:
                         logging.error(f"Could not remove source file: {e}")
                         print(f"Could not remove source file: {e}")
+                return 'converted'
             else:
                 logging.error(f"Failed: {input_file}")
                 print(f"Failed: {input_file}")
+                _remove_partial(output_file, input_file)
+                tail = stderr_text.strip().splitlines()[-3:]
+                transcode_file.last_error = f"ffmpeg exited {result.returncode}: {' | '.join(tail)}"
+                return 'failed'
+        except busy_guard.Aborted:
+            _remove_partial(output_file, input_file)
+            transcode_file.last_error = 'stopped on request'
+            return 'aborted'
         except Exception as e:
             logging.error(f"Exception during transcoding: {e}")
             print(f"Exception during transcoding: {e}")
+            _remove_partial(output_file, input_file)
+            transcode_file.last_error = f"exception during transcoding: {e}"
+            return 'failed'
     finally:
-        # Always release the file lock
-        if file_lock and FILELOCK_AVAILABLE:
+        transcode_file.current_temp = None
+        # Release the file lock (unless the caller owns it)
+        if owns_lock and file_lock and FILELOCK_AVAILABLE:
             file_lock.release()
             logging.info(f"🔓 Lock released for: {os.path.basename(input_file)}")
+
+
+transcode_file.last_error = None
+transcode_file.current_temp = None
+
+
+def _remove_partial(output_file, input_file):
+    """Delete a temp output left by a failed/stopped conversion (never the source)."""
+    global unfinished_output_file
+    if output_file and output_file != input_file and os.path.exists(output_file):
+        try:
+            os.remove(output_file)
+            logging.info(f"Removed partial output: {output_file}")
+        except OSError as e:
+            logging.warning(f"Could not remove partial output {output_file}: {e}")
+    unfinished_output_file = None
 
 def cleanup_orphaned_temp_files():
     """Clean up any orphaned .tmp.mp4 or .tmp.mp3 files from previous interrupted runs."""
     temp_files_cleaned = 0
-    
+    try:
+        queue_index = transcode_queue.QueueIndex()
+    except OSError:
+        queue_index = None  # is_busy() then reads the queue itself (or assumes busy)
+
     # Search all library directories for orphaned temp files
     for lib_dir in MEDIA_LIBRARY_DIRS:
         if not os.path.exists(lib_dir):
@@ -1551,6 +1630,10 @@ def cleanup_orphaned_temp_files():
             for file in files:
                 if file.endswith(('.tmp.mp4', '.tmp.mp3')):
                     temp_file_path = os.path.join(root, file)
+                    # A paused conversion stops writing, so its temp file can look
+                    # an hour old while its job is still alive: ask the lock/queue
+                    if transcode_queue.is_busy(temp_file_path, index=queue_index):
+                        continue
                     try:
                         # Check if temp file is old (more than 1 hour) to avoid removing active conversions
                         file_age = time.time() - os.path.getmtime(temp_file_path)

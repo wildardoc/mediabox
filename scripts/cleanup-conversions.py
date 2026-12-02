@@ -25,6 +25,9 @@ from pathlib import Path
 from typing import Dict, List, Tuple, Optional
 from datetime import datetime
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import transcode_queue  # noqa: E402
+
 # Configure logging
 def setup_logging(log_level: str = "INFO") -> None:
     """Setup logging configuration"""
@@ -294,10 +297,24 @@ class ConversionCleanup:
             return
         
         logging.info(f"Found {len(pairs)} conversion pairs to process")
-        
+
+        # Files that are locked or in the transcode queue belong to a conversion
+        # that is still going (possibly on another host, possibly mid-copy of
+        # x.mp4 after a reboot). Leave them alone.
+        try:
+            queue_index = transcode_queue.QueueIndex()
+        except OSError as e:
+            logging.warning(f"Could not read the transcode queue ({e}); skipping all pairs to be safe")
+            return
+
         # Process each pair
         for i, (source_path, converted_path) in enumerate(pairs, 1):
             logging.info(f"\n--- Processing pair {i}/{len(pairs)} ---")
+            if (transcode_queue.is_busy(source_path, index=queue_index)
+                    or transcode_queue.is_busy(converted_path, index=queue_index)):
+                logging.info(f"  ⏭️  In use by a conversion (lock or queued job), skipping: {source_path}")
+                self.stats['skipped_busy'] = self.stats.get('skipped_busy', 0) + 1
+                continue
             try:
                 self.process_conversion_pair(source_path, converted_path)
             except Exception as e:
@@ -318,6 +335,7 @@ class ConversionCleanup:
         logging.info(f"Invalid conversions: {self.stats['invalid_conversions']}")
         logging.info(f"Source files removed: {self.stats['source_files_removed']}")
         logging.info(f"Converted files removed: {self.stats['converted_files_removed']}")
+        logging.info(f"Skipped (conversion in progress): {self.stats.get('skipped_busy', 0)}")
         logging.info(f"Errors encountered: {self.stats['errors']}")
         logging.info("="*50)
 

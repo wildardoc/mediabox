@@ -85,14 +85,26 @@ def enabled():
     return os.getenv('CONVERSION_BUSY_GUARD', 'true').lower() not in ('false', '0', 'no', 'off')
 
 
-def run_guarded(cmd, file_lock=None, check=busy_reasons, poll=POLL, quiet=QUIET):
+class Aborted(Exception):
+    """The on_poll callback asked for the conversion to stop (e.g. a takeover)."""
+
+
+def run_guarded(cmd, file_lock=None, check=busy_reasons, poll=POLL, quiet=QUIET, on_poll=None):
     """Run cmd like subprocess.run(..., stdout=PIPE, stderr=PIPE), pausing it while busy.
 
     Returns a subprocess.CompletedProcess with bytes stdout/stderr. Output goes
     to temp files rather than pipes so a paused ffmpeg can't block on a full pipe.
+
+    on_poll(paused, paused_since) is called every poll (the transcode worker
+    uses it for its heartbeat). If it returns "abort", ffmpeg is killed and
+    Aborted is raised. With the guard disabled the loop still runs when on_poll
+    is given; it just never pauses.
     """
-    if not enabled():
-        return subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    guard = enabled()
+    if not guard:
+        if on_poll is None:
+            return subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        check = lambda: []
 
     with tempfile.TemporaryFile() as out, tempfile.TemporaryFile() as err:
         proc = subprocess.Popen(cmd, stdout=out, stderr=err)
@@ -125,6 +137,11 @@ def run_guarded(cmd, file_lock=None, check=busy_reasons, poll=POLL, quiet=QUIET)
                         logging.info(f"▶️  Conversion resumed after {mins:.0f} min paused")
                         print(f"▶️  Conversion resumed after {mins:.0f} min paused")
                         paused_since = quiet_since = None
+                if on_poll is not None and on_poll(paused_since is not None, paused_since) == 'abort':
+                    proc.kill()  # SIGKILL works on a stopped process
+                    proc.wait()
+                    logging.info("⏹️  Conversion stopped on request")
+                    raise Aborted("conversion stopped on request")
         except BaseException:
             # Never leave a frozen ffmpeg behind
             if proc.poll() is None:

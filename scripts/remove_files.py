@@ -5,6 +5,7 @@ import re
 import json
 
 from env_config import get_env_value
+import transcode_queue
 
 def validate_config(config):
     """Validate mediabox configuration structure"""
@@ -220,6 +221,11 @@ def _init_deluge():
 
 def delete_download_file(file_path, dry_run=False):
     file_path = os.path.normpath(file_path)
+    # Never delete something a conversion has locked or queued (e.g. an import
+    # that pointed at the download)
+    if transcode_queue.is_busy(file_path):
+        logging.info(f"Skipping {file_path}: in use by a conversion")
+        return
     torrent_id = _DELUGE_FILE_MAP.get(file_path)
     if torrent_id and _DELUGE_CLIENT:
         # Decided in remove_approved_torrents() once the whole scan is done
