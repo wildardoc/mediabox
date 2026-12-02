@@ -48,6 +48,37 @@ Logs: `scripts/logs/transcode-worker-<host>.log` (rotated at 10 MB, 5 kept).
 - After 3 attempts a job goes to `failed/`.
 - cleanup-conversions, audio_repair and remove_files skip files that are locked or queued.
 
+## Why it works this way
+
+Rules that look arbitrary but prevent real failures. Keep them when changing the code.
+
+- **The worker owns the file lock and deletes the job file before releasing it.**
+  At no moment is a file both unlocked and unqueued while its conversion is unfinished,
+  so the cleanup scripts' `is_busy()` check can't miss it.
+- **Paused jobs keep their lock fresh** (busy_guard refreshes it while ffmpeg is stopped),
+  so a long pause never looks abandoned. That is why takeover is a request the running
+  worker honours (it kills ffmpeg, cleans up and hands the job over) rather than another
+  worker breaking the lock.
+- **Never decide another host is dead by comparing timestamps.** Mercury's NFS mount is
+  `hard`: while media reboots, mercury's writes freeze and resume afterwards, so its
+  heartbeat looks minutes old even though its conversion is fine. Clocks can also differ.
+  A worker only requeues another host's job after watching that heartbeat stay unchanged
+  itself, and that observation restarts whenever the worker starts.
+- **Don't switch mercury's mount to `soft` or add NFS timeouts.** A soft mount turns a
+  reboot of media into corrupted reads and failed jobs; with `hard`, ffmpeg just waits.
+- **A partial `x.mp4` must never sit next to `x.mkv`.** cleanup-conversions pairs files by
+  name and deletes the source if the mp4 looks valid, or the mp4 if it doesn't. Finished
+  output is therefore copied to `x.tmp.mp4` and renamed into place, and `x.tmp.mp4` has a
+  different stem so it is never paired.
+- **Requeueing renames first, then edits.** The rename out of `running/` is the commit
+  point; if two workers race, the loser's rename fails and it does nothing. Editing the
+  file in place first could recreate a job the other host had just moved.
+- **`systemd` stops only the worker (`KillMode=mixed`).** The worker hands its job back at
+  the next poll; if systemd killed ffmpeg directly the job would be recorded as failed.
+- **Facts confirmed at cutover (2026-12-01):** the lock file is `<file>.lock`; mercury's
+  Intel GPU is `renderD129` (`renderD128` is the NVIDIA card, which has no VAAPI), and
+  robert must be in `render`/`video` for the service to use it.
+
 ## Settings
 
 | Setting | Default | |
