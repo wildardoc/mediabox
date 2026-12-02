@@ -1,0 +1,254 @@
+#!/usr/bin/env python3
+"""
+Create and update Tunarr channels from scripts/tunarr_channels.yml.
+
+Each channel becomes a slot schedule that Tunarr rebuilds every day
+(rebuildEachCycle), built from Plex TV shows and Plex playlists (synced into
+Tunarr as custom shows). Run it after editing the YAML; it is safe to re-run:
+
+  - missing custom shows (one per playlist) and channels are created
+  - a channel's schedule is only re-applied when its definition changed,
+    because applying a schedule restarts the channel's lineup
+  - channels not in the YAML are never touched
+
+Then run scripts/plex_tunarr_dvr.py so Plex maps any new channels.
+
+Reads IP_ADDRESS from the mediabox .env (Tunarr at http://IP_ADDRESS:8001).
+"""
+
+import argparse
+import hashlib
+import json
+import os
+import sys
+import time
+import urllib.error
+import urllib.request
+import uuid
+
+import yaml
+
+from env_config import get_env_value
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+DAY_MS = 86_400_000
+ORDERS = {'next', 'shuffle', 'ordered_shuffle', 'alphanumeric', 'chronological'}
+
+
+class Tunarr:
+    def __init__(self, url, dry_run=False):
+        self.url = url.rstrip('/')
+        self.dry_run = dry_run
+
+    def call(self, method, path, body=None, write=False):
+        if write and self.dry_run:
+            return None
+        data = json.dumps(body).encode() if body is not None else None
+        req = urllib.request.Request(self.url + path, data=data, method=method,
+                                     headers={'Content-Type': 'application/json'})
+        try:
+            with urllib.request.urlopen(req, timeout=300) as resp:
+                raw = resp.read()
+        except urllib.error.HTTPError as e:
+            detail = e.read()[:500].decode('utf-8', 'replace')
+            # Tunarr's custom-show sync works but fails to serialize its reply
+            if e.code == 500 and 'FST_ERR_RESPONSE_SERIALIZATION' in detail:
+                return None
+            raise RuntimeError(f"Tunarr {method} {path} -> {e.code}: {detail}") from None
+        return json.loads(raw) if raw else None
+
+
+def plex_media_source(tunarr):
+    sources = [s for s in tunarr.call('GET', '/api/media-sources') if s.get('type') == 'plex']
+    if not sources:
+        sys.exit("❌ Tunarr has no Plex media source")
+    return sources[0]
+
+
+def load_shows(tunarr, source):
+    """Map Plex show title -> (Tunarr show id, episode count) from Tunarr's index."""
+    shows = {}
+    for lib in source.get('libraries', []):
+        if lib.get('mediaType') != 'shows':
+            continue
+        offset = 0
+        while True:
+            page = tunarr.call('GET', f"/api/media-libraries/{lib['id']}/programs?limit=1000&offset={offset}")
+            for item in page['result']:
+                prog = item['program']
+                show = prog.get('show') or {}
+                if isinstance(show, str):
+                    show = json.loads(show)
+                title, sid = show.get('title'), prog.get('showId')
+                if title and sid:
+                    entry = shows.setdefault(title, [sid, 0])
+                    entry[1] += 1
+            offset += len(page['result'])
+            if not page['result'] or offset >= page['total']:
+                break
+    return shows
+
+
+def custom_show_for(tunarr, source, playlist_title, cache):
+    """Return (custom show id, item count) synced to the named Plex playlist,
+    creating the custom show if needed."""
+    if 'playlists' not in cache:
+        listing = tunarr.call('GET', f"/api/plex/{source['id']}/playlists")
+        listing = listing.get('result', []) if isinstance(listing, dict) else listing
+        cache['playlists'] = {p['title']: p['externalId'] for p in listing}
+        cache['custom'] = {s.get('syncExternalPlaylistId'): s for s in tunarr.call('GET', '/api/custom-shows')}
+    pid = cache['playlists'].get(playlist_title)
+    if not pid:
+        raise LookupError(f"Plex playlist '{playlist_title}' not found (has Kometa created it?)")
+    show = cache['custom'].get(pid)
+    if show:
+        return show['id'], show.get('contentCount') or 0
+    print(f"   + custom show '{playlist_title}' (synced to Plex playlist {pid})")
+    if tunarr.dry_run:
+        return f'dry-run:{pid}', 1
+    show = tunarr.call('POST', '/api/custom-shows', {
+        'name': playlist_title, 'programs': [],
+        'syncMediaSourceId': source['id'], 'syncMediaSourceType': 'plex',
+        'syncExternalPlaylistId': pid}, write=True)
+    cache['custom'][pid] = show
+    return show['id'], show.get('contentCount') or 0
+
+
+def build_schedule(channel, tunarr, source, shows, cache):
+    distribution = channel.get('distribution', 'weighted')
+    default_order = channel.get('order')
+    pad = int(channel.get('pad_minutes', 30)) * 60_000
+    slots, signature = [], []
+    for spec in channel['slots']:
+        # Shows default to air-date order: Tunarr's "next" starts with the
+        # Specials season in a jumbled order. Playlists keep their own order.
+        order = spec.get('order', default_order or ('chronological' if 'show' in spec else 'next'))
+        if order not in ORDERS:
+            raise ValueError(f"{channel['name']}: unknown order '{order}'")
+        if 'show' in spec:
+            if spec['show'] not in shows:
+                raise LookupError(f"{channel['name']}: show '{spec['show']}' isn't in Tunarr's library index")
+            sid, count = shows[spec['show']]
+            slot = {'type': 'show', 'showId': sid}
+        else:
+            sid, count = custom_show_for(tunarr, source, spec['playlist'], cache)
+            slot = {'type': 'custom-show', 'customShowId': sid}
+        if count == 0:
+            print(f"   ⚠️  {spec.get('show') or spec.get('playlist')} is empty - skipped")
+            continue
+        weight = spec.get('weight', count if distribution == 'weighted' else 1)
+        # Sequential: play the whole source before moving to the next slot
+        program_count = count if distribution == 'sequential' and len(channel['slots']) > 1 else 1
+        slot.update(id=str(uuid.uuid4()), order=order, weight=weight, cooldownMs=0,
+                    durationSpec={'type': 'dynamic', 'programCount': program_count})
+        slots.append(slot)
+        # Item counts change as libraries grow; only explicit weights are part
+        # of the definition, so new episodes don't force a schedule reset
+        signature.append([slot['type'], sid, order, spec.get('weight'), distribution == 'sequential'])
+    schedule = {
+        'type': 'random', 'flexPreference': 'end', 'maxDays': 1, 'periodMs': DAY_MS,
+        'padMs': pad, 'padStyle': 'episode', 'slots': slots,
+        'randomDistribution': 'none' if distribution == 'sequential' else 'weighted',
+    }
+    signature.append([distribution, pad])
+    return schedule, hashlib.sha1(json.dumps(signature).encode()).hexdigest()[:12]
+
+
+def find_or_create_channel(tunarr, channel, existing):
+    for ch in existing:
+        if ch['name'].strip() == channel['name']:
+            return ch, False
+    taken = {c['number'] for c in existing}
+    number = channel.get('number')
+    if number in taken or number is None:
+        number = max(taken | {0}) + 1
+    print(f"   + channel {number} {channel['name']}")
+    if tunarr.dry_run:
+        return {'id': None, 'name': channel['name'], 'number': number}, True
+    template = tunarr.call('GET', f"/api/channels/{existing[0]['id']}") if existing else {}
+    new = {k: v for k, v in template.items() if k not in ('programs', 'sessions', 'programCount')}
+    new.update(id=str(uuid.uuid4()), name=channel['name'], number=number, duration=0,
+               startTime=int(time.time() // 1800 * 1800 * 1000),
+               icon={'path': '', 'width': 0, 'duration': 0, 'position': 'bottom-right',
+                     'useDefaultIconFallback': True})
+    created = tunarr.call('POST', '/api/channels', {'type': 'new', 'channel': new}, write=True)
+    existing.append(created)
+    return created, True
+
+
+def apply_schedule(tunarr, channel_id, schedule):
+    # Tunarr carries each slot's position over when a schedule is edited, so
+    # e.g. changing a show's order would keep its old place. Start clean.
+    tunarr.call('DELETE', f"/api/channels/{channel_id}/schedule", write=True)
+    preview =tunarr.call('POST', f"/api/channels/{channel_id}/schedule-slots", {'schedule': schedule})
+    ids = [item['id'] for item in preview['lineup'] if item.get('id')]
+    tunarr.call('POST', f"/api/channels/{channel_id}/programming", {
+        'type': 'random', 'programs': ids, 'schedule': schedule,
+        'seed': preview['seed'], 'discardCount': preview['discardCount'],
+        'rebuildEachCycle': True}, write=True)
+    return len(ids)
+
+
+def main():
+    ip = get_env_value('IP_ADDRESS', '127.0.0.1')
+    parser = argparse.ArgumentParser(description=__doc__.strip().splitlines()[0])
+    parser.add_argument('--config', default=os.path.join(HERE, 'tunarr_channels.yml'))
+    parser.add_argument('--tunarr-url', default=f'http://{ip}:8001')
+    parser.add_argument('--state', default=os.path.join(HERE, '..', 'tunarr', 'managed_channels.json'),
+                        help='Where applied schedule signatures are kept')
+    parser.add_argument('--only', action='append', help='Only process this channel (repeatable)')
+    parser.add_argument('--force', action='store_true', help='Re-apply schedules even if unchanged (restarts lineups)')
+    parser.add_argument('--dry-run', action='store_true', help='Show what would change without changing Tunarr')
+    args = parser.parse_args()
+
+    config = yaml.safe_load(open(args.config))
+    tunarr = Tunarr(args.tunarr_url, args.dry_run)
+    try:
+        state = json.load(open(args.state))
+    except (OSError, ValueError):
+        state = {}
+
+    try:
+        source = plex_media_source(tunarr)
+        print("📚 Reading Tunarr's TV show index...")
+        shows = load_shows(tunarr, source)
+        existing = tunarr.call('GET', '/api/channels')
+    except (RuntimeError, urllib.error.URLError) as e:
+        sys.exit(f"❌ Can't talk to Tunarr at {args.tunarr_url}: {e}")
+
+    cache, failures = {}, 0
+    for channel in config['channels']:
+        if args.only and channel['name'] not in args.only:
+            continue
+        print(f"📺 {channel['name']}")
+        try:
+            schedule, signature = build_schedule(channel, tunarr, source, shows, cache)
+            if not schedule['slots']:
+                print("   ⚠️  no non-empty sources - skipped")
+                continue
+            ch, created = find_or_create_channel(tunarr, channel, existing)
+            if not created and not args.force and state.get(ch['id']) == signature:
+                print("   unchanged")
+                continue
+            if args.dry_run:
+                print(f"   [DRY RUN] would apply a {len(schedule['slots'])}-slot schedule")
+                continue
+            count = apply_schedule(tunarr, ch['id'], schedule)
+            state[ch['id']] = signature
+            print(f"   ✅ {len(schedule['slots'])} slots, {count} programs scheduled (rebuilt daily)")
+        except (LookupError, ValueError, RuntimeError) as e:
+            failures += 1
+            print(f"   ❌ {e}")
+
+    if not args.dry_run:
+        with open(args.state, 'w') as f:
+            json.dump(state, f, indent=1)
+    if failures:
+        print(f"⚠️  {failures} channel(s) had problems - see above")
+        return 1
+    print("✅ Done. Run scripts/plex_tunarr_dvr.py to map new channels in Plex.")
+    return 0
+
+
+if __name__ == '__main__':
+    sys.exit(main())
