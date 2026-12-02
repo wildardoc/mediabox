@@ -10,7 +10,16 @@ would make for an XMLTV DVR:
   1. Register the Tunarr tuner with Plex (if Plex hasn't detected it yet)
   2. Create a DVR for it using Tunarr's /api/xmltv.xml as the guide
   3. Map every Tunarr channel to its matching guide channel and enable it
-  4. Reload the guide
+  4. Point Tunarr channel logos at TUNARR_LOGO_URL (see below)
+  5. Reload the guide
+
+Plex refuses to fetch images from LAN addresses ("not a permitted
+destination for a caller-supplied URL"), so logos uploaded in Tunarr
+(http://IP_ADDRESS:8001/images/uploads/<file>) show as a generic icon.
+If TUNARR_LOGO_URL is set in .env (e.g. https://host/tunarr-logos/), each
+channel icon under /images/uploads/ is rewritten to TUNARR_LOGO_URL<file>.
+That URL must be a public proxy to Tunarr's /images/uploads/ (the VPS Caddy
+does this). Re-run after uploading a new logo in Tunarr.
 
 Safe to re-run: an existing Tunarr DVR is reused, and channels added in
 Tunarr since the last run get mapped. Other DVRs (e.g. a real HDHomeRun)
@@ -22,6 +31,7 @@ Reads PLEX_URL, PLEX_TOKEN and IP_ADDRESS from the mediabox .env.
 import argparse
 import json
 import sys
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -65,13 +75,62 @@ def find_dvr(plex, tunarr_url):
     return None
 
 
+def tunarr_call(tunarr_url, method, path, body=None):
+    data = json.dumps(body).encode() if body is not None else None
+    req = urllib.request.Request(f"{tunarr_url}{path}", data=data, method=method,
+                                 headers={'Content-Type': 'application/json'})
+    with urllib.request.urlopen(req, timeout=30) as resp:
+        return json.loads(resp.read() or b'null')
+
+
+def publish_logos(tunarr_url, logo_url, dry_run):
+    """Rewrite Tunarr channel icons from the LAN upload URL to the public proxy.
+
+    Returns (old, new) icon URL pairs for the channels that changed.
+    """
+    local_prefix = f'{tunarr_url}/images/uploads/'
+    wanted = []
+    for ch in tunarr_call(tunarr_url, 'GET', '/api/channels'):
+        icon = ch.get('icon') or {}
+        path = icon.get('path') or ''
+        if path.startswith(logo_url):
+            continue
+        if not path.startswith(local_prefix):
+            if path:
+                print(f"   Logo for {ch['number']} {ch['name'].strip()} isn't a Tunarr upload - left as {path}")
+            continue
+        icon['path'] = logo_url + path[len(local_prefix):]
+        wanted.append((path, icon['path']))
+        if dry_run:
+            print(f"   [DRY RUN] logo {ch['number']} {ch['name'].strip()} → {icon['path']}")
+            continue
+        tunarr_call(tunarr_url, 'PUT', f"/api/channels/{ch['id']}", ch)
+        print(f"   Logo {ch['number']} {ch['name'].strip()} → {icon['path']}")
+    return wanted
+
+
+def wait_for_guide(tunarr_url, changes, timeout=90):
+    """Tunarr rewrites xmltv.xml shortly after a channel changes; wait for it
+    so Plex's reload doesn't pick up the old icon URLs."""
+    deadline = time.time() + timeout
+    while time.time() < deadline:
+        with urllib.request.urlopen(f'{tunarr_url}/api/xmltv.xml', timeout=30) as resp:
+            xml = resp.read().decode('utf-8', 'replace')
+        if all(new in xml and old not in xml for old, new in changes):
+            return True
+        time.sleep(5)
+    return False
+
+
 def main():
     ip = get_env_value('IP_ADDRESS', '127.0.0.1')
     parser = argparse.ArgumentParser(description=__doc__.strip().splitlines()[0])
     parser.add_argument('--plex-url', default=get_env_value('PLEX_URL', f'http://{ip}:32400'))
     parser.add_argument('--tunarr-url', default=f'http://{ip}:8001',
                         help='Tunarr address as Plex should reach it (default: http://IP_ADDRESS:8001)')
-    parser.add_argument('--dry-run', action='store_true', help='Show what would change without changing Plex')
+    parser.add_argument('--logo-url', default=get_env_value('TUNARR_LOGO_URL', ''),
+                        help='Public base URL proxying Tunarr /images/uploads/ (default: TUNARR_LOGO_URL from .env)')
+    parser.add_argument('--dry-run', action='store_true', help='Show what would change without changing Plex or Tunarr')
     args = parser.parse_args()
 
     token = get_env_value('PLEX_TOKEN')
@@ -137,6 +196,16 @@ def main():
             return 0
         params['channelsEnabled'] = ','.join(enabled)
         plex.call('PUT', f"/media/grabbers/devices/{device['key']}/channelmap", params)
+
+        if args.logo_url:
+            logo_url = args.logo_url.rstrip('/') + '/'
+            print(f"🖼️  Channel logos via {logo_url}")
+            changed = publish_logos(tunarr_url, logo_url, args.dry_run)
+            if changed and not args.dry_run and not wait_for_guide(tunarr_url, changed):
+                print("⚠️  Tunarr hasn't rewritten its guide with the new logos yet;"
+                      " re-run in a minute so Plex picks them up")
+        else:
+            print("ℹ️  TUNARR_LOGO_URL not set - channel logos left as-is (Plex won't load LAN logo URLs)")
         plex.call('POST', f"/livetv/dvrs/{dvr['key']}/reloadGuide")
         done = 'Would map {} channel(s) and reload' if args.dry_run else 'Mapped {} channel(s) and reloaded'
         print(f"✅ {done.format(len(enabled))} the guide for DVR {dvr['key']}")
