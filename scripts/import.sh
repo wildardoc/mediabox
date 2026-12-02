@@ -386,6 +386,50 @@ detect_media_info() {
     echo "$result_output"
 }
 
+# Read one KEY from the environment or .env (default if unset)
+env_value() {
+    local key="$1" default="${2:-}" value="${!1:-}"
+    if [[ -z "$value" && -f "$ENV_FILE" ]]; then
+        value=$(grep "^${key}=" "$ENV_FILE" | tail -1 | cut -d= -f2- | sed 's/^"\(.*\)"$/\1/' || true)
+    fi
+    echo "${value:-$default}"
+}
+
+# Which *arr called us (recorded in the job)
+arr_source() {
+    if [[ -n "${Sonarr_EventType:-${sonarr_eventtype:-}}" ]]; then echo sonarr
+    elif [[ -n "${Radarr_EventType:-${radarr_eventtype:-}}" ]]; then echo radarr
+    elif [[ -n "${Lidarr_EventType:-${lidarr_eventtype:-}}" ]]; then echo lidarr
+    else echo manual; fi
+}
+
+# Add a job to the shared transcode queue. Args: path, then media_update args
+# (only --type and --force-stereo/--downgrade-resolution are used).
+enqueue_job() {
+    local path="$1"; shift
+    local q_args=(enqueue --path "$path" --source "$(arr_source)")
+    while [[ $# -gt 0 ]]; do
+        case "$1" in
+            --type) q_args+=(--type "$2"); shift 2 ;;
+            --force-stereo|--downgrade-resolution) q_args+=("$1"); shift ;;
+            *) shift ;;
+        esac
+    done
+    if [[ "$SCRIPT_DIR" == "/scripts" ]]; then
+        # In an *arr container: /tv/... is relative to /, and the queue is
+        # mounted at /transcode-queue (see docker-compose.yml)
+        q_args+=(--container-root / --queue "$(env_value TRANSCODE_QUEUE_CONTAINER_DIR /transcode-queue)")
+    fi
+    log_message "INFO" "Queueing for the transcode workers: $path"
+    local out
+    if out=$(python3 "$SCRIPT_DIR/transcode_queue.py" "${q_args[@]}" 2>&1); then
+        log_message "INFO" "Transcode queue: $out"
+        return 0
+    fi
+    log_message "ERROR" "Transcode queue failed: $out"
+    return 1
+}
+
 # Execute media conversion
 execute_conversion() {
     local media_type="$1"
@@ -464,6 +508,16 @@ execute_conversion() {
 
     # Always force stereo creation when called from import.sh (webhook processing)
     cmd_args+=(--force-stereo)
+
+    # Shared transcode queue (TRANSCODE_QUEUE=true in .env): hand the job to the
+    # media/mercury workers and return at once instead of converting here.
+    # Falls back to converting in place if the job can't be written.
+    if [[ "$(env_value TRANSCODE_QUEUE false)" == "true" ]]; then
+        if enqueue_job "$processing_path" "${cmd_args[@]}"; then
+            return 0
+        fi
+        log_message "WARNING" "Could not add to the transcode queue - converting here instead"
+    fi
 
     # Log conversion parameters
     log_message "INFO" "Conversion parameters:"

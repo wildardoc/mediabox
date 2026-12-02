@@ -1,0 +1,37 @@
+# Transcode worker for the shared queue - mercury (helper over NFS).
+# Install: sudo cp scripts/systemd/mediabox-transcode-worker@mercury.service \
+#              /etc/systemd/system/mediabox-transcode-worker.service
+#          sudo systemctl daemon-reload && sudo systemctl enable --now mediabox-transcode-worker
+# Needs in /home/robert/mediabox: a venv at scripts/.venv, scripts/mediabox_config.json
+# with /FileServer/media library paths, and a .env with PLEX_URL and PLEX_TOKEN
+# (see docs/transcode-queue.md).
+[Unit]
+Description=Mediabox transcode worker (shared queue, mercury)
+Wants=network-online.target
+After=network-online.target remote-fs.target
+# Wait for the share when mercury boots before media
+RequiresMountsFor=/FileServer/media
+
+[Service]
+Type=simple
+User=robert
+Group=robert
+WorkingDirectory=/home/robert/mediabox/scripts
+ExecStart=/home/robert/mediabox/scripts/.venv/bin/python /home/robert/mediabox/scripts/transcode_worker.py run
+Environment=PYTHONUNBUFFERED=1
+Environment=TRANSCODE_WORKER_PREFER=gpu
+# busy_guard watches media's viewers; mercury converts regardless
+Environment=CONVERSION_BUSY_GUARD=false
+Environment=TRANSCODE_MEDIA_ROOT=/FileServer/media
+# Encode on mercury's root disk; only the finished file goes to the share
+Environment=TRANSCODE_TEMP_DIR=/tmp/mediabox-transcode
+Environment=FFMPEG_THREADS=4
+# Plex knows the media server's paths
+Environment=TRANSCODE_PLEX_MEDIA_ROOT=/Storage/media
+KillMode=mixed
+TimeoutStopSec=120
+Restart=on-failure
+RestartSec=30
+
+[Install]
+WantedBy=multi-user.target
