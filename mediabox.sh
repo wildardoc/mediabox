@@ -502,11 +502,18 @@ create_directory "plex-antenna" "$USE_ZFS_DATASETS"
 echo "✅ Directory structure created successfully"
 
 # Kometa starter config (kept if already customised)
-for kometa_file in config.yml playlists.yml holiday_labels_movies.yml holiday_labels_tv.yml; do
+for kometa_file in config.yml playlists.yml holiday_labels_movies.yml holiday_labels_tv.yml \
+                   manual_labels_movies.yml manual_labels_tv.yml manual_playlists.yml; do
     if [ ! -f "kometa/$kometa_file" ]; then
         cp "prep/kometa/$kometa_file" "kometa/$kometa_file"
     fi
 done
+# Older configs: load the Kometa Labels app's files right after the holiday rules
+if ! grep -q "manual_labels_movies" kometa/config.yml; then
+    perl -0pi -e 's{^(\s*- file: config/)holiday_labels_movies\.yml\n}{$&$1manual_labels_movies.yml\n}m;
+                  s{^(\s*- file: config/)holiday_labels_tv\.yml\n}{$&$1manual_labels_tv.yml\n}m;
+                  s{^(\s*- file: config/)playlists\.yml\n}{$&$1manual_playlists.yml\n}m' kometa/config.yml
+fi
 
 # Tunarr channel logos (upload them in Tunarr: Channels -> Edit -> Logo)
 mkdir -p tunarr/channel-logos
@@ -1085,7 +1092,8 @@ show_kometa_configuration() {
     echo "   3. Edit kometa/config.yml, playlists.yml and holiday_labels_*.yml to taste"
     echo "      (holiday rules add Holiday-<name> labels in Plex; the per-holiday, rotating"
     echo "       'Holiday Season' and kids' playlists for the Tunarr channels are built from them)"
-    echo "   4. To add a title the rules miss, label it in Plex. See 'Holiday Tagging' on Homer"
+    echo "   4. To add or remove titles, or make a new label: Kometa Labels, http://$locip:8383"
+    echo "      (saves them as Kometa rules, and can run Kometa). See 'Holiday Tagging' on Homer"
     echo "   5. Run now instead of waiting: docker compose run --rm kometa --run"
     echo "   6. Logs: kometa/logs/meta.log"
     echo ""

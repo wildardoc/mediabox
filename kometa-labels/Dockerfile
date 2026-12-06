@@ -1,0 +1,11 @@
+# Kometa Labels runs inside the Kometa image: plexapi and PyYAML are already
+# there, and it can run kometa.py itself for "Update playlists".
+# After Kometa updates: docker compose build --pull kometa-labels
+FROM kometateam/kometa:latest
+
+COPY app.py /labeler/app.py
+COPY static /labeler/static
+
+EXPOSE 8383
+ENTRYPOINT ["/tini", "-s", "--"]
+CMD ["/.venv/bin/python3", "/labeler/app.py"]

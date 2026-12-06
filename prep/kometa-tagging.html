@@ -38,14 +38,63 @@ add the label to it yourself in Plex.</p>
 playlists play that holiday.</p>
 
 <h2>Adding a label in Plex</h2>
+<div class="note">
+Easiest: use <b>Kometa Labels</b> (the card on Homer, port 8383). It lists everything with a label,
+adds or removes movies, whole shows and single episodes, makes new labels, and runs Kometa. It saves
+each change as a Kometa rule, so the daily run keeps it, even for labels the rules added.
+</div>
+<h3>Movies</h3>
 <ol>
-<li>In Plex Web, find the movie, or the <b>individual episode</b> for TV.
-  Episode playlists read labels on episodes, not on the show or season.</li>
+<li>In Plex Web, find the movie.</li>
 <li>Hover over it, click the <b>pencil (Edit)</b> icon, and open the <b>Tags</b> tab.</li>
 <li>In <b>Labels</b>, type the label (for example <code>Holiday-Christmas</code>) and press Enter.</li>
 <li>Click <b>Save Changes</b>.</li>
 </ol>
 <p>A title can have more than one holiday label.</p>
+
+<h3>Episodes</h3>
+<div class="note">
+Plex Web can't add labels to episodes: an episode's <b>Tags</b> tab only shows Writers and Directors.
+Plex still keeps labels on episodes, and episode playlists read labels on the
+<b>individual episode</b>, not on the show or season.
+</div>
+<p>Add the episode with a Kometa rule, so the label stays on every run. In
+<code>kometa/holiday_labels_tv.yml</code>, add a rule under that holiday's section, using the
+show's title and the episode's title exactly as Plex shows them:</p>
+<pre>  Tag Christmas Episodes (by hand):
+    template: {name: Holiday Episode Tag, holiday: Christmas}
+    plex_search:
+      type: episode
+      any:
+        episode_title.is:
+          - Some Episode Title
+          - Another Episode Title
+    filters:
+      show_title: Some Show</pre>
+<p>For episodes from different shows, add one rule per show (each with its own name, for example
+<code>Tag Christmas Episodes (Some Show)</code>). The label is added on the next Kometa run
+(see <i>When it shows up</i> below).</p>
+<p>To add a label right away, without a rule, run this on the media server. Replace
+<code>12345</code> with the episode's ID (in Plex Web, open the episode: it's the number after
+<code>%2Flibrary%2Fmetadata%2F</code> in the address bar) and the label with yours. It adds the
+label and keeps the episode's other labels:</p>
+<pre>docker exec kometa /.venv/bin/python3 -c '
+import os; from plexapi.server import PlexServer
+p = PlexServer(os.environ["KOMETA_MB_PLEX_URL"], os.environ["KOMETA_MB_PLEX_TOKEN"])
+e = p.fetchItem(12345).addLabel("Holiday-Christmas").reload()
+print(e.grandparentTitle, e.seasonEpisode, e.title, [l.tag for l in e.labels])'</pre>
+
+<h3>Checking an episode's labels</h3>
+<p>Since Plex Web doesn't show them, run this on the media server (with the episode's ID as above):</p>
+<pre>docker exec kometa /.venv/bin/python3 -c '
+import os; from plexapi.server import PlexServer
+p = PlexServer(os.environ["KOMETA_MB_PLEX_URL"], os.environ["KOMETA_MB_PLEX_TOKEN"])
+e = p.fetchItem(12345)
+print(e.grandparentTitle, e.seasonEpisode, e.title, [l.tag for l in e.labels])'</pre>
+<p>For example, ID <code>23155</code> prints
+<code>Good Eats s00e01 Romancing the Bird (A Good Eats Thanksgiving) ['Holiday-Thanksgiving']</code>.
+You can also open the episode in Plex Web, choose <b>&hellip; &gt; Get Info &gt; View XML</b>,
+and look for <code>&lt;Label tag="Holiday-..."&gt;</code>.</p>
 
 <h2>When it shows up</h2>
 <p>Kometa runs every day at <b>5:00 AM</b>, so the title joins its playlists on the next run.

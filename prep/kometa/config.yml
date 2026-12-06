@@ -22,13 +22,18 @@ libraries:
           schedule_christmas: range(11/15-01/06)   # Christmas uses an MDBList list (needs the mdblist key below)
       # Holiday tagging rules: add Holiday-<name> labels, build no collections
       - file: config/holiday_labels_movies.yml
+      # Rules from the Kometa Labels web app (port 8383). Keep them LAST:
+      # their 'remove' rules must run after the rules that add labels
+      - file: config/manual_labels_movies.yml
   TV Shows:
     collection_files:
       # Holiday tagging rules: add Holiday-<name> labels to episodes
       - file: config/holiday_labels_tv.yml
+      - file: config/manual_labels_tv.yml          # Kometa Labels app; keep last
 
 playlist_files:
   - file: config/playlists.yml
+  - file: config/manual_playlists.yml            # playlists for labels made in Kometa Labels
 
 settings:
   cache: true

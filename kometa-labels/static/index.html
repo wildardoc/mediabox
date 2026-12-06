@@ -1,0 +1,258 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Kometa Labels</title>
+<style>
+body { font-family: "Open Sans", sans-serif; background-color: lightblue; max-width: 1000px; margin: 0 auto; padding: 1em 1.5em 3em; line-height: 1.45; }
+h1 { margin-bottom: 0.2em; }
+h2 { margin-top: 1.4em; border-bottom: 1px solid #6a9fb5; padding-bottom: 0.2em; }
+h3 { margin: 1em 0 0.3em; }
+code { background: #e8f4f8; padding: 1px 5px; border-radius: 3px; font-size: 0.95em; }
+table { border-collapse: collapse; background: #f4fbfd; margin: 0.4em 0; width: 100%; }
+th, td { border: 1px solid #6a9fb5; padding: 3px 10px; text-align: left; vertical-align: top; }
+th { background: #cfe8f0; }
+td.act { width: 1%; white-space: nowrap; }
+.note { background: #fff8d6; border-left: 4px solid #e0b400; padding: 0.5em 1em; margin: 1em 0; }
+.err { background: #fde2e2; border-left: 4px solid #c0392b; padding: 0.5em 1em; margin: 1em 0; }
+.bar { display: flex; flex-wrap: wrap; gap: 0.5em; align-items: center; }
+button, select, input { font: inherit; padding: 3px 10px; border: 1px solid #6a9fb5; border-radius: 4px; background: #f4fbfd; }
+button { cursor: pointer; }
+button:hover { background: #cfe8f0; }
+button.del { border-color: #c0392b; color: #a12b1f; }
+button:disabled { opacity: 0.5; cursor: default; }
+.tag { font-size: 0.8em; padding: 0 6px; border-radius: 3px; background: #cfe8f0; margin-left: 0.4em; white-space: nowrap; }
+.tag.add { background: #d7f0d2; }
+.tag.rm { background: #fde2e2; }
+.show-row td { background: #e3f1f6; font-weight: bold; }
+.muted { color: #4a6a78; font-size: 0.9em; }
+pre { background: #e8f4f8; padding: 0.7em 1em; border-radius: 4px; overflow: auto; max-height: 22em; font-size: 0.85em; }
+dialog { border: 1px solid #6a9fb5; border-radius: 6px; background: #f4fbfd; }
+dialog label { display: block; margin: 0.5em 0; }
+@media print {
+  body { background: white; max-width: none; }
+  .noprint, button, td.act { display: none !important; }
+  table { background: white; }
+}
+</style>
+</head>
+<body>
+<h1>Kometa Labels</h1>
+<p class="noprint">Adds and removes the Plex labels that Kometa's playlists read. Every change is
+saved as a Kometa rule (in <code>kometa/manual_labels_*.yml</code>), so the daily run keeps it,
+and it's applied in Plex straight away. Run <b>Update playlists</b> to see it in the playlists now.</p>
+
+<div class="bar noprint">
+  <label>Label <select id="label"></select></label>
+  <button id="newLabel">New label…</button>
+  <button onclick="window.print()">Print list</button>
+  <span style="flex:1"></span>
+  <button id="runPl" title="kometa --run --playlists-only">Update playlists</button>
+  <button id="runAll" title="Holiday and manual label rules, then playlists">Re-run rules + playlists</button>
+</div>
+<div id="runBox" class="noprint" hidden>
+  <p id="runStatus" class="muted"></p>
+  <pre id="runLog"></pre>
+</div>
+<div id="msg"></div>
+
+<h2 id="title">Items</h2>
+<p id="summary" class="muted"></p>
+<div id="items"></div>
+
+<div class="noprint">
+<h2>Add to this label</h2>
+<div class="bar">
+  <input id="q" type="search" placeholder="Search movies and shows" size="34">
+  <button id="go">Search</button>
+</div>
+<div id="results"></div>
+
+<h2>Rules made here</h2>
+<p class="muted">Adds and removes for this label. <b>Undo</b> deletes the rule: undoing an add also
+takes the label off now; undoing a remove lets the holiday rules label it again on the next rules run.</p>
+<div id="rules"></div>
+</div>
+
+<dialog id="dlg">
+  <form method="dialog" id="dlgForm">
+    <h3>New label</h3>
+    <label>Label<br><input id="nlLabel" placeholder="Holiday-Hanukkah" size="30" required></label>
+    <label>Playlist name<br><input id="nlName" placeholder="Hanukkah" size="30"></label>
+    <p class="muted">Creates the playlists <i>&lt;name&gt; Movies</i> and <i>&lt;name&gt; Episodes</i>
+    (in <code>kometa/manual_playlists.yml</code>). A playlist appears once something has the label
+    and the playlists are updated.</p>
+    <div class="bar"><button value="ok">Create</button><button value="cancel" formnovalidate>Cancel</button></div>
+  </form>
+</dialog>
+
+<script>
+const $ = id => document.getElementById(id);
+const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const ep = e => `S${String(e.season ?? 0).padStart(2,"0")}E${String(e.episode ?? 0).padStart(2,"0")}`;
+let label = new URLSearchParams(location.search).get("label") || "";
+let rules = [];
+const names = {};   // ratingKey -> display name, for confirm prompts
+
+async function api(path, body) {
+  const r = await fetch(path, body ? {method: "POST", headers: {"Content-Type": "application/json"},
+                                      body: JSON.stringify(body)} : {});
+  const j = await r.json().catch(() => ({error: r.statusText}));
+  if (!r.ok) throw new Error(j.error || r.statusText);
+  return j;
+}
+function msg(text, cls = "note") { $("msg").innerHTML = text ? `<div class="${cls}">${text}</div>` : ""; }
+async function guarded(fn) {
+  try { msg(""); await fn(); } catch (e) { msg(esc(e.message), "err"); }
+}
+const ruleFor = key => rules.find(r => r.key === key);
+function ruleTag(key) {
+  const r = ruleFor(key);
+  if (!r) return "";
+  return r.action === "add" ? `<span class="tag add">added here</span>` : `<span class="tag rm">kept out</span>`;
+}
+
+async function loadLabels() {
+  const j = await api("/api/labels");
+  const sel = $("label");
+  sel.innerHTML = j.labels.map(l => `<option${l === label ? " selected" : ""}>${esc(l)}</option>`).join("");
+  if (!j.labels.includes(label)) label = j.labels[0] || "";
+  sel.value = label;
+}
+
+async function loadItems() {
+  if (!label) { $("items").innerHTML = "<p>No labels yet.</p>"; return; }
+  history.replaceState(null, "", "?label=" + encodeURIComponent(label));
+  $("title").textContent = label;
+  $("items").innerHTML = "<p class='muted'>Loading…</p>";
+  const j = await api("/api/items?label=" + encodeURIComponent(label));
+  rules = j.rules;
+  const nEps = j.shows.reduce((n, s) => n + s.episodes.length, 0);
+  $("summary").textContent = `${j.movies.length} movies, ${nEps} episodes from ${j.shows.length} shows (as of ${new Date().toLocaleString()})`;
+  j.movies.forEach(m => names[m.key] = `${m.title} (${m.year ?? "?"})`);
+  j.shows.forEach(s => { names[s.showKey] = `${s.show} (all episodes)`;
+                         s.episodes.forEach(e => names[e.key] = `${s.show} ${ep(e)} ${e.title}`); });
+  let h = "<h3>Movies</h3>";
+  h += j.movies.length ? "<table><tr><th>Title</th><th>Year</th><th class='noprint'></th></tr>" + j.movies.map(m =>
+    `<tr><td>${esc(m.title)}${ruleTag(m.key)}</td><td>${m.year ?? ""}</td>
+     <td class="act"><button class="del" onclick="setRule('remove','movie',${m.key})">Remove</button></td></tr>`
+  ).join("") + "</table>" : "<p class='muted'>None.</p>";
+  h += "<h3>Episodes</h3>";
+  h += j.shows.length ? "<table><tr><th>Episode</th><th>Title</th><th class='noprint'></th></tr>" + j.shows.map(s =>
+    `<tr class="show-row"><td colspan="2">${esc(s.show)} <span class="muted">(${s.episodes.length})</span>${ruleTag(s.showKey)}</td>
+     <td class="act"><button class="del" onclick="setRule('remove','show',${s.showKey})">Remove show</button></td></tr>` +
+    s.episodes.map(e => `<tr><td>${ep(e)}</td><td>${esc(e.title)}${ruleTag(e.key)}</td>
+     <td class="act"><button class="del" onclick="setRule('remove','episode',${e.key})">Remove</button></td></tr>`).join("")
+  ).join("") + "</table>" : "<p class='muted'>None.</p>";
+  $("items").innerHTML = h;
+  showRules();
+}
+
+function showRules() {
+  if (!rules.length) { $("rules").innerHTML = "<p class='muted'>None for this label.</p>"; return; }
+  const what = r => r.kind === "movie" ? `${esc(r.title)} (${r.year ?? "?"})`
+    : r.kind === "show" ? `${esc(r.show)} <span class="muted">(all episodes)</span>`
+    : `${esc(r.show)} ${ep(r)} ${esc(r.title)}`;
+  $("rules").innerHTML = "<table><tr><th>Rule</th><th>Item</th><th></th></tr>" + rules.map(r =>
+    `<tr><td>${r.action === "add" ? "<span class='tag add'>add</span>" : "<span class='tag rm'>keep out</span>"}</td>
+     <td>${what(r)}</td><td class="act"><button onclick="undo(${r.key})">Undo</button></td></tr>`).join("") + "</table>";
+}
+
+async function setRule(action, kind, key) {
+  if (action === "remove" && !confirm(`Remove ${label} from ${names[key] ?? "this item"}?\n\nA "keep out" rule stops Kometa's rules from adding it back.`)) return;
+  await guarded(async () => {
+    const j = await api("/api/rule", {label, action, kind, key});
+    await loadItems();
+    msg(`${action === "add" ? "Added" : "Removed"} (${j.changed} item${j.changed === 1 ? "" : "s"} changed in Plex). Update playlists to see it there.`);
+  });
+}
+async function undo(key) {
+  await guarded(async () => { await api("/api/rule/delete", {label, key}); await loadItems(); msg("Rule removed."); });
+}
+
+async function doSearch() {
+  const q = $("q").value.trim();
+  if (!q) return;
+  await guarded(async () => {
+    $("results").innerHTML = "<p class='muted'>Searching…</p>";
+    const j = await api("/api/search?q=" + encodeURIComponent(q));
+    let h = "";
+    if (j.movies.length) h += "<h3>Movies</h3><table>" + j.movies.map(m =>
+      `<tr><td>${esc(m.title)} <span class="muted">(${m.year ?? "?"})</span></td>
+       <td class="act"><button onclick="setRule('add','movie',${m.key})">Add</button></td></tr>`).join("") + "</table>";
+    if (j.shows.length) h += "<h3>Shows</h3><table>" + j.shows.map(s =>
+      `<tr><td>${esc(s.title)} <span class="muted">(${s.year ?? "?"})</span><div id="eps${s.key}"></div></td>
+       <td class="act"><button onclick="setRule('add','show',${s.key})">Add whole show</button>
+       <button onclick="episodes(${s.key})">Pick episodes…</button></td></tr>`).join("") + "</table>";
+    $("results").innerHTML = h || "<p class='muted'>Nothing found.</p>";
+  });
+}
+async function episodes(key) {
+  const box = $("eps" + key);
+  if (box.innerHTML) { box.innerHTML = ""; return; }
+  await guarded(async () => {
+    box.innerHTML = "<p class='muted'>Loading…</p>";
+    const j = await api(`/api/episodes?key=${key}`);
+    box.innerHTML = "<table>" + j.episodes.map(e => {
+      const has = e.labels.includes(label);
+      return `<tr><td>${ep(e)}</td><td>${esc(e.title)}${has ? "<span class='tag'>has label</span>" : ""}</td>
+        <td class="act">${has ? "" : `<button onclick="setRule('add','episode',${e.key})">Add</button>`}</td></tr>`;
+    }).join("") + "</table>";
+  });
+}
+
+async function startRun(mode, force = false) {
+  await guarded(async () => {
+    try { await api("/api/run", {mode, force}); }
+    catch (e) {
+      if (!force && /may be running/.test(e.message) && confirm(e.message + "\n\nRun anyway?")) return startRun(mode, true);
+      throw e;
+    }
+    pollRun();
+  });
+}
+let polling = false;
+async function pollRun() {
+  if (polling) return;
+  polling = true;
+  try {
+    for (;;) {
+      const j = await api("/api/run");
+      if (!j.started) break;
+      $("runBox").hidden = false;
+      const mode = j.mode === "rules" ? "Rules + playlists" : "Playlists";
+      $("runStatus").textContent = j.running ? `${mode}: running since ${new Date(j.started * 1000).toLocaleTimeString()}…`
+        : `${mode}: ${j.code === 0 ? "finished" : "FAILED (exit " + j.code + ")"} at ${new Date(j.finished * 1000).toLocaleTimeString()}`;
+      const log = $("runLog"), atEnd = log.scrollTop + log.clientHeight >= log.scrollHeight - 20;
+      log.textContent = j.log.join("\n");
+      if (atEnd) log.scrollTop = log.scrollHeight;
+      $("runPl").disabled = $("runAll").disabled = j.running;
+      if (!j.running) { loadItems().catch(() => {}); break; }
+      await new Promise(r => setTimeout(r, 2000));
+    }
+  } finally { polling = false; }
+}
+
+$("label").onchange = () => { label = $("label").value; $("results").innerHTML = ""; guarded(loadItems); };
+$("go").onclick = doSearch;
+$("q").onkeydown = e => { if (e.key === "Enter") doSearch(); };
+$("runPl").onclick = () => startRun("playlists");
+$("runAll").onclick = () => startRun("rules");
+$("newLabel").onclick = () => { $("dlgForm").reset(); $("dlg").showModal(); };
+$("nlLabel").oninput = () => { $("nlName").placeholder = $("nlLabel").value.replace(/^Holiday-/, "") || "Hanukkah"; };
+$("dlg").onclose = () => {
+  if ($("dlg").returnValue !== "ok") return;
+  guarded(async () => {
+    const l = $("nlLabel").value.trim(), name = $("nlName").value.trim() || $("nlLabel").value.replace(/^Holiday-/, "").trim();
+    await api("/api/labels", {label: l, playlist: name});
+    label = l;
+    await loadLabels(); await loadItems();
+    msg(`Created ${esc(l)}. Add movies or shows below, then update playlists.`);
+  });
+};
+
+guarded(async () => { await loadLabels(); await loadItems(); pollRun(); });
+</script>
+</body>
+</html>

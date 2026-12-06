@@ -582,3 +582,36 @@ services:
       - './kometa:/config'
     depends_on:
       - plex
+
+  # ----------------------------------------
+  # KOMETA LABELS - Web UI for the holiday labels Kometa's playlists read
+  # ----------------------------------------
+  # Writes its rules into kometa/ (manual_labels_*.yml, manual_playlists.yml)
+  # and runs Kometa on demand from the same image.
+  kometa-labels:
+    build: ./kometa-labels
+    container_name: kometa-labels
+    logging: *default-logging
+    restart: unless-stopped
+    profiles: ["plex", "full"]
+    network_mode: "bridge"
+    user: '${PUID}:${PGID}'
+    ports:
+      - '${IP_ADDRESS}:8383:8383'
+    environment:
+      - TZ=${TZ}
+      - HOME=/config
+      - KOMETA_MB_PLEX_URL=${PLEX_URL}
+      - KOMETA_MB_PLEX_TOKEN=${PLEX_TOKEN}
+      - KOMETA_MB_TMDB_KEY=${TMDB_API_KEY}
+      - KOMETA_MB_MDBLIST_KEY=${MDBLIST_API_KEY:-}
+    volumes:
+      - './kometa:/config'
+    depends_on:
+      - plex
+    healthcheck:
+      test: ["CMD", "/.venv/bin/python3", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8383/health')"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 20s
