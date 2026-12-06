@@ -20,7 +20,9 @@ import argparse
 import hashlib
 import json
 import os
+import subprocess
 import sys
+import tempfile
 import time
 import urllib.error
 import urllib.request
@@ -233,10 +235,50 @@ def find_or_create_channel(tunarr, channel, existing):
     return created, True
 
 
-def offline_logo(tunarr, ch):
+# The off-air screen is encoded at the picture's own size and pixel format, so
+# a 512x512 RGBA logo became a 512x512 High 4:4:4 stream in the middle of a
+# 1080p channel: Plex's live session died at every hand-over between a show
+# and the logo ("live session has ended"). A 1920x1080 JPEG encodes as plain
+# High 4:2:0 1080p like the shows.
+OFFLINE_SIZE = (1920, 1080)
+
+
+def _multipart_upload(tunarr, filename, data, mime):
+    boundary = uuid.uuid4().hex
+    body = (f'--{boundary}\r\nContent-Disposition: form-data; name="file"; filename="{filename}"\r\n'
+            f'Content-Type: {mime}\r\n\r\n').encode() + data + f'\r\n--{boundary}--\r\n'.encode()
+    req = urllib.request.Request(f"{tunarr.url}/api/upload/image", data=body, method='POST',
+                                 headers={'Content-Type': f'multipart/form-data; boundary={boundary}'})
+    with urllib.request.urlopen(req, timeout=120) as resp:
+        return json.loads(resp.read())
+
+
+def offline_frame(tunarr, logo_url, frames):
+    """URL of a full-frame 1080p JPEG of the logo (centered on black, half the
+    frame tall), uploaded to Tunarr once and remembered in `frames`."""
+    key = logo_url.rsplit('/', 1)[-1]
+    if frames.get(key):
+        return frames[key]
+    w, h = OFFLINE_SIZE
+    with tempfile.TemporaryDirectory() as tmp:
+        src, out = os.path.join(tmp, 'logo'), os.path.join(tmp, 'offline.jpg')
+        with urllib.request.urlopen(logo_url, timeout=60) as resp, open(src, 'wb') as f:
+            f.write(resp.read())
+        # Flatten any transparency onto black, then 4:2:0 JPEG
+        subprocess.run(['ffmpeg', '-v', 'error', '-y', '-i', src, '-f', 'lavfi', '-i', f'color=black:s={w}x{h}',
+                        '-filter_complex', f'[0:v]scale=-1:{h // 2}[l];[1:v][l]overlay=(W-w)/2:(H-h)/2:format=auto,'
+                        f'format=yuvj420p', '-frames:v', '1', '-q:v', '2', out], check=True)
+        with open(out, 'rb') as f:
+            uploaded = _multipart_upload(tunarr, f"offline-{os.path.splitext(key)[0]}.jpg", f.read(), 'image/jpeg')
+    frames[key] = f"{tunarr.url}/images/uploads/{uploaded['name']}"
+    return frames[key]
+
+
+def offline_logo(tunarr, ch, frames):
     """Show the channel's logo during gaps instead of Tunarr's "Channel Offline"
-    card. Tunarr draws that screen itself, so use its own copy of the upload
-    (not the public proxy address the Plex guide needs)."""
+    card, as a full-frame 1080p picture (see OFFLINE_SIZE). Tunarr draws that
+    screen itself, so use its own copy of the upload (not the public proxy
+    address the Plex guide needs)."""
     if not ch.get('id'):
         return
     full = tunarr.call('GET', f"/api/channels/{ch['id']}")
@@ -245,15 +287,20 @@ def offline_logo(tunarr, ch):
         return
     if '/tunarr-logos/' in icon or '/images/uploads/' in icon:
         icon = f"{tunarr.url}/images/uploads/{icon.rsplit('/', 1)[-1]}"
-    offline = full.get('offline') or {}
-    if offline.get('mode') == 'pic' and offline.get('picture') == icon:
-        return
     if tunarr.dry_run:
-        print("   [DRY RUN] would show the channel logo while off air")
+        print("   [DRY RUN] would show the channel logo (1080p) while off air")
         return
-    full['offline'] = {**offline, 'mode': 'pic', 'picture': icon}
+    try:
+        picture = offline_frame(tunarr, icon, frames)
+    except (OSError, subprocess.CalledProcessError, ValueError, KeyError) as e:
+        print(f"   ⚠️  couldn't make a 1080p off-air picture ({e}); leaving it as it is")
+        return
+    offline = full.get('offline') or {}
+    if offline.get('mode') == 'pic' and offline.get('picture') == picture:
+        return
+    full['offline'] = {**offline, 'mode': 'pic', 'picture': picture}
     tunarr.call('PUT', f"/api/channels/{ch['id']}", full, write=True)
-    print("   🖼️  off-air screen now shows the channel logo")
+    print("   🖼️  off-air screen now shows the channel logo (1080p)")
 
 
 def apply_schedule(tunarr, channel_id, schedule):
@@ -276,6 +323,8 @@ def main():
     parser.add_argument('--tunarr-url', default=f'http://{ip}:8001')
     parser.add_argument('--state', default=os.path.join(HERE, '..', 'tunarr', 'managed_channels.json'),
                         help='Where applied schedule signatures are kept')
+    parser.add_argument('--frames', default=os.path.join(HERE, '..', 'tunarr', 'offline_frames.json'),
+                        help='Which 1080p off-air pictures were made for which logos')
     parser.add_argument('--only', action='append', help='Only process this channel (repeatable)')
     parser.add_argument('--force', action='store_true', help='Re-apply schedules even if unchanged (restarts lineups)')
     parser.add_argument('--dry-run', action='store_true', help='Show what would change without changing Tunarr')
@@ -287,6 +336,10 @@ def main():
         state = json.load(open(args.state))
     except (OSError, ValueError):
         state = {}
+    try:
+        frames = json.load(open(args.frames))
+    except (OSError, ValueError):
+        frames = {}
 
     try:
         source = plex_media_source(tunarr)
@@ -307,7 +360,7 @@ def main():
                 print("   ⚠️  no non-empty sources - skipped")
                 continue
             ch, created = find_or_create_channel(tunarr, channel, existing)
-            offline_logo(tunarr, ch)
+            offline_logo(tunarr, ch, frames)
             if not created and not args.force and state.get(ch['id']) == signature:
                 print("   unchanged")
                 continue
@@ -324,6 +377,8 @@ def main():
     if not args.dry_run:
         with open(args.state, 'w') as f:
             json.dump(state, f, indent=1)
+        with open(args.frames, 'w') as f:
+            json.dump(frames, f, indent=1)
     if failures:
         print(f"⚠️  {failures} channel(s) had problems - see above")
         return 1
