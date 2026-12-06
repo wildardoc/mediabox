@@ -269,6 +269,156 @@ class WorkerDecisionTests(unittest.TestCase):
         self.assertFalse(os.path.exists(req))
 
 
+DV5_PROBE = {'streams': [{'codec_type': 'video', 'pix_fmt': 'yuv420p10le', 'side_data_list': [
+    {'side_data_type': 'DOVI configuration record', 'dv_profile': 5, 'dv_bl_signal_compatibility_id': 0}]}]}
+
+
+class RejectionTests(unittest.TestCase):
+    """Unconvertible sources and import loops end up as *arr requests."""
+
+    def setUp(self):
+        self.root, self.qdir = make_root()
+        import transcode_worker
+        import arr_client
+        self.tw, self.arr = transcode_worker, arr_client
+
+    def tearDown(self):
+        shutil.rmtree(self.root, ignore_errors=True)
+
+    def test_dolby_vision_profile_5_is_unconvertible(self):
+        from ffmpeg_probe import unconvertible_reason
+        self.assertIn('profile 5', unconvertible_reason(DV5_PROBE))
+        p8 = json.loads(json.dumps(DV5_PROBE))
+        p8['streams'][0]['color_transfer'] = 'smpte2084'
+        p8['streams'][0]['side_data_list'][0].update(dv_profile=8, dv_bl_signal_compatibility_id=1)
+        self.assertIsNone(unconvertible_reason(p8))
+        self.assertIsNone(unconvertible_reason({'streams': [{'codec_type': 'video', 'pix_fmt': 'yuv420p'}]}))
+
+    def test_loop_detection(self):
+        rel, t = 'music/A/B/01 - x.flac', 1000.0
+        self.assertEqual(tq.record_conversion(self.qdir, rel, now=t), 0)
+        self.assertEqual(tq.record_conversion(self.qdir, rel, now=t + 60), 0)
+        self.assertEqual(tq.record_conversion(self.qdir, rel, now=t + 120), 3)
+        self.assertEqual(tq.record_conversion(self.qdir, rel, now=t + 180), 0)  # counting starts again
+        # Old conversions fall out of the window
+        other = 'tv/S/x.mkv'
+        tq.record_conversion(self.qdir, other, now=t)
+        tq.record_conversion(self.qdir, other, now=t + 1)
+        self.assertEqual(tq.record_conversion(self.qdir, other, now=t + tq.LOOP_WINDOW + 10), 0)
+
+    def fake_mu(self, status, error=None):
+        class Lock:
+            def __init__(self, *a, **k): pass
+            def acquire(self, wait=False): return True
+            def release(self): pass
+
+        def transcode_file(*a, **k):
+            transcode_file.last_error = error
+            return status
+        transcode_file.current_temp = None
+        return type('MU', (), {'busy_guard': FakeGuard(), 'VIDEO_EXTS': ('.mkv',), 'FileLock': Lock,
+                               'transcode_file': staticmethod(transcode_file), 'processed_files': [],
+                               'batch_notify_plex': staticmethod(lambda: None)})()
+
+    def worker(self, mu):
+        w = self.tw.Worker()
+        w.host, w.mu, w.reject_delete = 'media-test', mu, True
+        return w
+
+    def run_one(self, rel, mu, source='sonarr'):
+        touch(os.path.join(self.root, rel))
+        _, p = tq.enqueue(rel, source=source, qdir=self.qdir)
+        job = tq.read_json(p)
+        run = tq.claim(self.qdir, job['id'], 'media-test')
+        self.worker(mu).run_job(run, job)
+        return job['id']
+
+    def test_rejected_job_files_an_arr_request(self):
+        jid = self.run_one('tv/NCIS/S24/e06.mkv', self.fake_mu('rejected', 'Dolby Vision profile 5 ...'))
+        failed = tq.read_json(os.path.join(self.qdir, 'failed', f"{jid}.json"))
+        self.assertTrue(failed['rejected'])
+        req = tq.read_json(os.path.join(self.qdir, 'arr', f"{jid}.json"))
+        self.assertEqual((req['kind'], req['delete'], req['source']), ('unconvertible', True, 'sonarr'))
+
+    def test_third_conversion_of_same_file_files_a_loop_request(self):
+        rel = 'music/T/rep/07 - day.flac'
+        for _ in range(2):
+            jid = self.run_one(rel, self.fake_mu('converted'), source='lidarr')
+            self.assertEqual(tq.list_dir(self.qdir, 'arr'), [])
+        self.run_one(rel, self.fake_mu('converted'), source='lidarr')
+        req = tq.read_json(os.path.join(self.qdir, 'arr', f"{jid}.json"))
+        self.assertEqual((req['kind'], req['delete']), ('loop', False))
+
+    def test_processing_arr_requests(self):
+        ok = tq.request_arr(self.qdir, {'id': 'aaaa', 'rel_path': 'tv/a.mkv'}, 'r', 'unconvertible', delete=True)
+        touch(os.path.join(self.qdir, 'failed', 'aaaa.json'), b'{}')
+        perm = tq.request_arr(self.qdir, {'id': 'bbbb', 'rel_path': 'tv/b.mkv'}, 'r', 'loop')
+        temp = tq.request_arr(self.qdir, {'id': 'cccc', 'rel_path': 'tv/c.mkv'}, 'r', 'loop')
+        calls = []
+
+        def fake_reject(rel, reason, delete=False, search=False, prefer=None):
+            calls.append((rel, delete))
+            if rel == 'tv/b.mkv':
+                raise self.arr.ArrError('no grab found', permanent=True)
+            if rel == 'tv/c.mkv':
+                raise self.arr.ArrError('connection refused')
+            return 'sonarr: blocklisted'
+        saved = self.arr.reject
+        self.arr.reject = fake_reject
+        try:
+            w = self.worker(self.fake_mu('converted'))
+            w.process_arr_requests()
+            w.process_arr_requests()  # nothing is due again yet
+        finally:
+            self.arr.reject = saved
+        self.assertEqual(sorted(calls), [('tv/a.mkv', True), ('tv/b.mkv', False), ('tv/c.mkv', False)])
+        self.assertTrue(tq.read_json(ok)['ok'])
+        self.assertFalse(os.path.exists(os.path.join(self.qdir, 'failed', 'aaaa.json')))
+        self.assertFalse(tq.read_json(perm)['ok'])
+        self.assertGreater(tq.read_json(temp)['not_before'], time.time())
+
+    def test_arr_reject_follows_import_to_grab(self):
+        """Delete happens before the grab is marked failed; nothing is done without a grab."""
+        calls = []
+        hist = [
+            {'id': 9, 'eventType': 'grabbed', 'downloadId': 'D1', 'sourceTitle': 'Bad.DV.Release', 'date': '2'},
+            {'id': 10, 'eventType': 'downloadFolderImported', 'downloadId': 'D1', 'date': '3',
+             'data': {'importedPath': '/tv/Show/S01/e1.mkv'}},
+            {'id': 5, 'eventType': 'downloadFolderImported', 'downloadId': 'D0', 'date': '1',
+             'data': {'importedPath': '/tv/Show/S01/e2.mkv'}},
+        ]
+
+        class FakeArr:
+            app, parent, parent_param, files, import_event = 'sonarr', 'series', 'seriesId', 'episodefile', \
+                'downloadFolderImported'
+
+            def owns(self, p):
+                return p.startswith('/tv/')
+
+            def call(self, method, path, body=None, **q):
+                calls.append((method, path))
+                return {'series': [{'id': 1, 'path': '/tv/Show', 'title': 'Show'}],
+                        'episodefile': [{'id': 77, 'path': '/tv/Show/S01/e1.mkv'},
+                                        {'id': 78, 'path': '/tv/Show/S01/e2.mkv'}],
+                        'history/series': list(hist),
+                        'episode': [{'id': 500, 'episodeFileId': 77}],
+                        'config/downloadclient': {'autoRedownloadFailed': True}}.get(path)
+        saved = self.arr.app_for
+        self.arr.app_for = lambda p, prefer=None: FakeArr()
+        try:
+            msg = self.arr.reject('tv/Show/S01/e1.mkv', 'test', delete=True)
+            self.assertIn('Bad.DV.Release', msg)
+            writes = [c for c in calls if c[0] != 'GET']
+            self.assertEqual(writes, [('DELETE', 'episodefile/77'), ('POST', 'history/failed/9')])
+            calls.clear()
+            with self.assertRaises(self.arr.ArrError) as cm:
+                self.arr.reject('tv/Show/S01/e2.mkv', 'test', delete=True)  # import has no grab
+            self.assertTrue(cm.exception.permanent)
+            self.assertEqual([c for c in calls if c[0] != 'GET'], [])
+        finally:
+            self.arr.app_for = saved
+
+
 @unittest.skipUnless(shutil.which('ffmpeg'), 'needs ffmpeg')
 class EndToEndTests(unittest.TestCase):
     """Real conversions through media_update, with busy_guard polling every 2 s."""

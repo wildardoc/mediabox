@@ -34,6 +34,8 @@ scripts/.venv/bin/python scripts/transcode_worker.py status         # what's que
 scripts/.venv/bin/python scripts/transcode_worker.py cancel <id>    # stop a running job and drop it
 scripts/.venv/bin/python scripts/transcode_worker.py requeue <id>   # stop a running job, put it back
 scripts/.venv/bin/python scripts/transcode_worker.py retry <id>     # failed -> pending
+scripts/.venv/bin/python scripts/transcode_worker.py reject <id>    # blocklist a failed job's release (+ delete file)
+python3 scripts/arr_client.py reject <path> [--delete] [--dry-run]  # same, for any library file
 python3 scripts/transcode_queue.py enqueue --path <file or dir> --type video --force-stereo
 ```
 
@@ -47,6 +49,29 @@ Logs: `scripts/logs/transcode-worker-<host>.log` (rotated at 10 MB, 5 kept).
   clocks: mercury's NFS mount is `hard`, so its writes freeze while media reboots.
 - After 3 attempts a job goes to `failed/`.
 - cleanup-conversions, audio_repair and remove_files skip files that are locked or queued.
+
+## Bad releases
+
+Some releases can't be fixed by converting them, so the worker hands them back to the
+*arr app that grabbed them:
+
+- **Unconvertible sources.** media_update rejects Dolby Vision profile 5 (no HDR10/SDR
+  base layer: zscale fails with "no path between colorspaces"). The job goes to
+  `failed/` marked `rejected`.
+- **Import loops.** A file converted 3 times within 7 days (`history/`) means the app
+  keeps re-importing it, e.g. Lidarr matching a karaoke release to the real album and
+  grabbing it again from RSS every few minutes.
+
+Either way the worker writes `arr/<id>.json`. The worker on media (the only host with
+the apps' `config.xml`) follows the file's import in the app's history to its grab,
+marks the grab failed (blocklisting the release; the app then searches again) and, for
+unconvertible files, deletes the file through the app first so the replacement isn't
+refused as "not an upgrade". Results show under "*arr requests" in `status`; failed
+lookups are retried every 30 min, and a file with no grab (imported by hand) is left alone.
+
+Sonarr and Radarr also score DV releases without HDR in the name at -10000 (custom
+format "DV without HDR fallback (unconvertible)"), so they aren't grabbed in the first
+place; Lidarr ignores releases containing "karaoke".
 
 ## Why it works this way
 

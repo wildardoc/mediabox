@@ -8,6 +8,9 @@ Layout under <media root>/.transcode-queue/:
   takeover/<id>.json         a request for the running worker to give the job up
   failed/<id>.json           jobs that errored (with the error)
   probe/<id>.json            cached resolution/HDR for a pending job
+  arr/<id>.json              a request for media's worker to blocklist the
+                             release behind a file in Sonarr/Radarr/Lidarr
+  history/<id>.json          when each file was last converted (loop detection)
 
 Paths inside jobs are relative to the media root (e.g. "tv/Show/x.mkv"), so
 each host maps them to its own root (/Storage/media on media,
@@ -34,9 +37,11 @@ import sys
 import time
 import uuid
 
-STATES = ('pending', 'running', 'takeover', 'failed', 'probe')
+STATES = ('pending', 'running', 'takeover', 'failed', 'probe', 'arr', 'history')
 ACTIVE_STATES = ('pending', 'running', 'takeover')
 MAX_ATTEMPTS = 3
+LOOP_LIMIT = 3          # conversions of the same file ...
+LOOP_WINDOW = 7 * 86400  # ... within this long = the *arr app keeps re-importing it
 LOCK_SUFFIXES = ('.lock', '.mediabox.lock')
 TEMP_EXTS = ('.mp4', '.mp3')
 
@@ -310,6 +315,52 @@ def finish_staging_leftovers(qdir, older_than=600):
                     jid = n[:-5].split('-', 2)[2]
                     os.rename(p, os.path.join(d, f"{jid}.json"))
             except (OSError, IndexError):
+                pass
+
+
+# ------------------------------------------------- *arr requests and loops
+
+def request_arr(qdir, job, reason, kind, delete=False, search=False):
+    """Ask the worker on a host with the *arr apps (media) to blocklist the
+    release that imported this job's file. kind: 'unconvertible' or 'loop'."""
+    ensure_dirs(qdir)
+    req = {'id': job['id'], 'rel_path': job['rel_path'], 'source': job.get('source'), 'kind': kind,
+           'reason': reason, 'delete': bool(delete), 'search': bool(search),
+           'requested_by': hostname(), 'requested_at': time.time(), 'attempts': 0}
+    path = os.path.join(qdir, 'arr', f"{job['id']}.json")
+    write_json_atomic(path, req)
+    return path
+
+
+def record_conversion(qdir, rel, now=None, limit=LOOP_LIMIT, window=LOOP_WINDOW):
+    """Note that `rel` was just converted. Returns the number of conversions in
+    the window when that reaches `limit` (and starts counting again), else 0.
+
+    Converting the same path again means its source came back after we deleted
+    it: an *arr app is re-importing it (e.g. Lidarr matching a release to the
+    wrong album and grabbing it again from RSS every few minutes)."""
+    now = now or time.time()
+    path = os.path.join(qdir, 'history', f"{job_id(rel)}.json")
+    data = read_json(path) or {}
+    times = [t for t in data.get('converted', []) if now - t < window] + [now]
+    hit = len(times) if len(times) >= limit else 0
+    data.update(rel_path=rel, converted=[] if hit else times, last=now)
+    if hit:
+        data['loops_flagged'] = int(data.get('loops_flagged', 0)) + 1
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    write_json_atomic(path, data)
+    return hit
+
+
+def prune_history(qdir, window=LOOP_WINDOW, now=None):
+    """Drop history files not touched within the window."""
+    now = now or time.time()
+    for name, path in list_dir(qdir, 'history'):
+        data = read_json(path) or {}
+        if now - float(data.get('last', 0)) > window:
+            try:
+                os.remove(path)
+            except FileNotFoundError:
                 pass
 
 

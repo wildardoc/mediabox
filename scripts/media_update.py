@@ -112,7 +112,8 @@ from pathlib import Path
 import env_config
 import busy_guard
 import transcode_queue
-from ffmpeg_probe import detect_hdr_video, build_hdr_tonemap_filter, detect_hardware_acceleration, is_network_drive, vaapi_device
+from ffmpeg_probe import (detect_hdr_video, build_hdr_tonemap_filter, detect_hardware_acceleration, is_network_drive,
+                          vaapi_device, unconvertible_reason)
 from plex_notify import processed_files, batch_notify_plex
 
 # Import media database for caching
@@ -1091,7 +1092,9 @@ def transcode_file(input_file, force_stereo=False, downgrade_resolution=False,
                    file_lock=None, on_poll=None):
     """Convert one file. Returns a status string:
     'converted', 'skipped' (nothing to do), 'locked' (another process has it),
-    'failed' (see transcode_file.last_error) or 'aborted' (on_poll asked to stop).
+    'failed' (see transcode_file.last_error), 'rejected' (the source can't be
+    converted at all, e.g. Dolby Vision profile 5; reason in last_error) or
+    'aborted' (on_poll asked to stop).
 
     file_lock: a FileLock the caller already holds (the transcode worker owns the
     lock so it can delete its job file before releasing it). When given, this
@@ -1256,6 +1259,13 @@ def transcode_file(input_file, force_stereo=False, downgrade_resolution=False,
                         logging.warning(f"Failed to cache probe data: {e}")
         
             if is_video:
+                # A source no conversion can fix: the worker asks the *arr app for another release
+                reject = unconvertible_reason(probe)
+                if reject:
+                    logging.warning(f"Rejecting {input_file}: {reject}")
+                    transcode_file.last_error = reject
+                    return 'rejected'
+
                 # Video file logic (existing)
                 vcodec = next((s['codec_name'] for s in probe['streams'] if s['codec_type'] == 'video'), None)
                 audio_codecs = [s['codec_name'] for s in probe['streams'] if s['codec_type'] == 'audio']
@@ -1577,8 +1587,7 @@ def transcode_file(input_file, force_stereo=False, downgrade_resolution=False,
                 logging.error(f"Failed: {input_file}")
                 print(f"Failed: {input_file}")
                 _remove_partial(output_file, input_file)
-                tail = stderr_text.strip().splitlines()[-3:]
-                transcode_file.last_error = f"ffmpeg exited {result.returncode}: {' | '.join(tail)}"
+                transcode_file.last_error = f"ffmpeg exited {result.returncode}: {ffmpeg_error_summary(stderr_text)}"
                 return 'failed'
         except busy_guard.Aborted:
             _remove_partial(output_file, input_file)
@@ -1600,6 +1609,16 @@ def transcode_file(input_file, force_stereo=False, downgrade_resolution=False,
 
 transcode_file.last_error = None
 transcode_file.current_temp = None
+
+
+def ffmpeg_error_summary(stderr_text, lines=3):
+    """The last few meaningful lines of ffmpeg's stderr. Skips the encoder's
+    end-of-run statistics (e.g. "[aac @ 0x..] Qavg: 236.000"), which ffmpeg
+    prints even after a failure and which used to hide the real error."""
+    noise = ('Qavg:', 'Last message repeated', 'frame=', 'size=', 'video:', 'kb/s:', '[libx264 @')
+    keep = [l.strip() for l in stderr_text.splitlines()
+            if l.strip() and not any(n in l for n in noise)]
+    return ' | '.join(keep[-lines:]) or stderr_text.strip()[-300:]
 
 
 def _remove_partial(output_file, input_file):

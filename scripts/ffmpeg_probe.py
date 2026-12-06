@@ -92,6 +92,32 @@ def detect_hdr_video(probe):
         return hdr_info
 
 
+def unconvertible_reason(probe):
+    """Why this source can't be converted to SDR here, or None.
+
+    Dolby Vision profile 5 (dv_bl_signal_compatibility_id 0) has no HDR10/SDR
+    base layer: the picture is in Dolby's IPTPQc2 color space and ffmpeg
+    reports no color tags, so the zscale tone mapping fails with "no path
+    between colorspaces" (and forcing tags gives purple/green output). Only
+    libplacebo with Vulkan can map it, and neither host has that.
+    """
+    video = next((s for s in (probe or {}).get('streams', []) if s.get('codec_type') == 'video'), None)
+    if not video:
+        return None
+    for sd in video.get('side_data_list') or []:
+        if sd.get('side_data_type') != 'DOVI configuration record':
+            continue
+        try:
+            compat = int(sd.get('dv_bl_signal_compatibility_id', -1))
+        except (TypeError, ValueError):
+            compat = -1
+        has_base_layer_tags = video.get('color_transfer') in ('smpte2084', 'arib-std-b67', 'bt709')
+        if compat == 0 and not has_base_layer_tags:
+            return (f"Dolby Vision profile {sd.get('dv_profile', '?')} with no HDR10/SDR base layer "
+                    f"can't be tone-mapped to SDR here")
+    return None
+
+
 def build_hdr_tonemap_filter(hdr_info, scale_filter=None):
     """
     Build FFmpeg filter for HDR to SDR tone mapping.

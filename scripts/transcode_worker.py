@@ -15,6 +15,14 @@ and keeps a heartbeat in the job file while it runs.
     when idle asks media to hand over a job that has been paused for
     TRANSCODE_TAKEOVER_AFTER minutes.
 
+Unusable releases: when media_update rejects a source it can't convert
+(Dolby Vision profile 5), or the same file is converted LOOP_LIMIT times in a
+week (the *arr app keeps re-importing it), the worker files a request in
+arr/. The worker on a host with the apps' config (media) then marks the grab
+failed in Sonarr/Radarr/Lidarr, which blocklists the release and searches for
+another (see arr_client.py). Unconvertible files are deleted through the app
+first so the replacement isn't refused as "not an upgrade".
+
 Crash recovery: on start a worker requeues its own leftover running jobs. A
 job from another host is requeued only after this worker has itself watched
 its heartbeat stay unchanged for TRANSCODE_STALE_AFTER seconds (never by
@@ -26,6 +34,8 @@ Commands:
   transcode_worker.py cancel <id>         stop a running job and drop it
   transcode_worker.py requeue <id>        stop a running job and put it back
   transcode_worker.py retry <id>          move a failed job back to pending
+  transcode_worker.py reject <id>         blocklist the release behind a failed job
+                                          (and delete the file) via its *arr app
   transcode_worker.py once                claim and run at most one job, then exit (testing)
 
 Settings (.env or environment):
@@ -36,6 +46,9 @@ Settings (.env or environment):
   TRANSCODE_POLL            seconds between queue checks          default 45
   TRANSCODE_PLEX_MEDIA_ROOT media root as media sees it, for Plex default /Storage/media
   TRANSCODE_TEMP_DIR        encode to this local dir (mercury)
+  TRANSCODE_ARR_ACTIONS     act on arr/ requests here             default: on where the
+                                                                  *arr config.xml files exist
+  TRANSCODE_REJECT_DELETE   delete unconvertible files via the app default true
   TRANSCODE_MEDIA_ROOT / TRANSCODE_QUEUE_DIR   see transcode_queue.py
 """
 
@@ -57,10 +70,14 @@ import env_config  # noqa: E402
 env_config.load_env_file()
 
 import transcode_queue as tq  # noqa: E402
+import arr_client  # noqa: E402
 
 HEARTBEAT = 30
 PROBES_PER_PASS = 25
 LOCK_RETRY_DELAY = 600   # a source someone else has locked: look again in 10 min
+ARR_RETRY_DELAY = 1800   # an *arr request that failed (app down?): try again in 30 min
+ARR_MAX_ATTEMPTS = 6
+ARR_KEEP_DONE = 7 * 86400
 HDR_TRANSFERS = ('smpte2084', 'arib-std-b67')
 
 
@@ -147,6 +164,9 @@ class Worker:
         self.seen_paused = {}   # running filename -> (paused_since value, first time I saw it)
         self.was_busy = False
         self.mu = None
+        self.arr_enabled = truthy(setting('TRANSCODE_ARR_ACTIONS', 'true')) and arr_client.can_act()
+        self.reject_delete = truthy(setting('TRANSCODE_REJECT_DELETE', 'true'))
+        self.last_prune = 0
 
     # ---- lifecycle
 
@@ -164,7 +184,8 @@ class Worker:
         self.mu = import_media_update()
         logging.info(f"Worker {self.host} starting: root={self.root} queue={self.qdir} prefer={self.prefer} "
                      f"takeover={'on' if self.takeover_enabled else 'off'} "
-                     f"busy_guard={'on' if self.mu.busy_guard.enabled() else 'off'}")
+                     f"busy_guard={'on' if self.mu.busy_guard.enabled() else 'off'} "
+                     f"arr_actions={'on' if self.arr_enabled else 'off'}")
         # Path 1: only this host could have claimed running/<host>__*, so its
         # leftovers are from a crash or reboot of this worker
         for name, path in tq.list_dir(self.qdir, 'running'):
@@ -187,6 +208,8 @@ class Worker:
 
     def tick(self, once=False):
         """One pass. Returns True if a job ran."""
+        if self.arr_enabled:
+            self.process_arr_requests()
         self.expand_dirs()
         self.probe_pending()
         handed = self.handed_over_job()
@@ -447,6 +470,18 @@ class Worker:
             self._remove(self.probe_path(jid))
             lock.release()
             logging.info(f"✔ {rel}: {status}")
+            if status == 'converted':
+                self.check_loop(job)
+        elif status == 'rejected':
+            reason = error or 'source rejected'
+            failed = dict(hb.record, state='failed', error=f"rejected: {reason}", rejected=True,
+                          failed_at=time.time(), failed_on=self.host)
+            tq.write_json_atomic(running_path, failed)
+            os.rename(running_path, os.path.join(self.qdir, 'failed', f"{jid}.json"))
+            self._remove(self.probe_path(jid))
+            lock.release()
+            tq.request_arr(self.qdir, job, reason, 'unconvertible', delete=self.reject_delete)
+            logging.warning(f"⊘ {rel}: rejected ({reason}); asked the *arr app for another release")
         elif status == 'aborted':
             self.finish_aborted(running_path, hb.record, state.get('takeover') or {}, lock)
         else:
@@ -459,6 +494,56 @@ class Worker:
             self._remove(self.probe_path(jid))
             lock.release()
             logging.error(f"✘ {rel}: {error or status}")
+
+    def check_loop(self, job):
+        try:
+            count = tq.record_conversion(self.qdir, job['rel_path'])
+        except OSError as e:
+            logging.warning(f"Could not record conversion of {job['rel_path']}: {e}")
+            return
+        if count:
+            reason = (f"converted {count} times in {tq.LOOP_WINDOW // 86400} days: "
+                      f"the app keeps re-importing this release")
+            tq.request_arr(self.qdir, job, reason, 'loop')
+            logging.warning(f"↻ {job['rel_path']}: {reason}; asked the *arr app to blocklist it")
+
+    # ---- *arr requests (only where the apps' config is readable: media)
+
+    def process_arr_requests(self):
+        now = time.time()
+        for name, path in tq.list_dir(self.qdir, 'arr'):
+            req = tq.read_json(path)
+            if not req:
+                continue
+            if req.get('done_at'):
+                if now - req['done_at'] > ARR_KEEP_DONE:
+                    self._remove(path)
+                continue
+            if req.get('not_before', 0) > now:
+                continue
+            rel = req['rel_path']
+            try:
+                result = arr_client.reject(rel, req.get('reason', ''), delete=req.get('delete', False),
+                                           search=req.get('search', False), prefer=req.get('source'))
+                req.update(done_at=now, result=result, ok=True)
+                logging.info(f"⊘ {rel}: {result}")
+                if req.get('kind') == 'unconvertible':
+                    # Resolved: the app has the problem now, so it leaves the failed list
+                    self._remove(os.path.join(self.qdir, 'failed', f"{req['id']}.json"))
+            except Exception as e:  # ArrError, or anything unexpected from an app
+                req['attempts'] = int(req.get('attempts', 0)) + 1
+                req['last_error'] = str(e)[:300]
+                if getattr(e, 'permanent', False) or req['attempts'] >= ARR_MAX_ATTEMPTS:
+                    req.update(done_at=now, result=f"gave up: {e}", ok=False)
+                    logging.warning(f"⊘ {rel}: could not blocklist ({e}); needs a look")
+                else:
+                    req['not_before'] = now + ARR_RETRY_DELAY
+                    logging.warning(f"⊘ {rel}: *arr request failed ({e}); retrying in "
+                                    f"{ARR_RETRY_DELAY // 60} min")
+            tq.write_json_atomic(path, req)
+        if now - self.last_prune > 86400:
+            self.last_prune = now
+            tq.prune_history(self.qdir)
 
     def finish_aborted(self, running_path, record, req, lock):
         jid, rel = record['id'], record['rel_path']
@@ -577,6 +662,18 @@ def cmd_status(_args):
     for name, path in tq.list_dir(qdir, 'takeover'):
         req = tq.read_json(path) or {}
         print(f"  takeover request: {name[:-5]} {req.get('action')} by {req.get('requester')}")
+    arr = [tq.read_json(p) or {} for _, p in tq.list_dir(qdir, 'arr')]
+    if arr:
+        waiting = [r for r in arr if not r.get('done_at')]
+        print(f"\n*arr requests: {len(waiting)} waiting, {len(arr) - len(waiting)} done in the last week")
+        for r in sorted(arr, key=lambda r: r.get('requested_at', 0))[-10:]:
+            if r.get('done_at'):
+                state = 'done' if r.get('ok') else 'GAVE UP'
+                detail = r.get('result')
+            else:
+                state = f"waiting (try {int(r.get('attempts', 0)) + 1})"
+                detail = r.get('last_error') or r.get('reason')
+            print(f"  {r.get('id')}  {r.get('kind', '?'):13} {state}  {r.get('rel_path')}\n      {str(detail)[:200]}")
     failed = tq.list_dir(qdir, 'failed')
     print(f"\nFailed: {len(failed)}")
     for name, path in failed[-10:]:
@@ -617,12 +714,28 @@ def cmd_retry(args):
     if not job:
         print(f"No failed job {args.id}")
         return 1
-    for k in ('error', 'failed_at', 'failed_on', 'state', 'host', 'pid', 'beat', 'paused_since', 'local_temp'):
+    for k in ('error', 'failed_at', 'failed_on', 'state', 'host', 'pid', 'beat', 'paused_since', 'local_temp',
+              'rejected'):
         job.pop(k, None)
     job['attempts'] = 0
     tq.write_json_atomic(src, job)
     os.rename(src, os.path.join(qdir, 'pending', f"{args.id}.json"))
     print(f"Moved {args.id} back to pending")
+    return 0
+
+
+def cmd_reject(args):
+    """Blocklist the release behind a failed job (e.g. one that failed before
+    rejection existed). Queued for media's worker, which acts within a poll."""
+    qdir = tq.queue_dir()
+    job = tq.read_json(os.path.join(qdir, 'failed', f"{args.id}.json"))
+    if not job:
+        print(f"No failed job {args.id}")
+        return 1
+    reason = args.reason or f"rejected by hand ({str(job.get('error', ''))[:120]})"
+    tq.request_arr(qdir, job, reason, 'unconvertible', delete=not args.keep_file)
+    print(f"Asked for {job['rel_path']} to be blocklisted{'' if args.keep_file else ' and deleted'} "
+          f"via its *arr app; media's worker acts within one poll")
     return 0
 
 
@@ -635,6 +748,10 @@ def main():
     for name in ('cancel', 'requeue', 'retry'):
         p = sub.add_parser(name)
         p.add_argument('id')
+    p = sub.add_parser('reject')
+    p.add_argument('id')
+    p.add_argument('--reason')
+    p.add_argument('--keep-file', action='store_true', help="blocklist only; don't delete the file")
     args = parser.parse_args()
     cmd = args.cmd or 'run'
     if cmd == 'status':
@@ -643,6 +760,8 @@ def main():
         return cmd_request(cmd)(args)
     if cmd == 'retry':
         return cmd_retry(args)
+    if cmd == 'reject':
+        return cmd_reject(args)
     worker = Worker()
     setup_logging(worker.host)
     if cmd == 'once':
