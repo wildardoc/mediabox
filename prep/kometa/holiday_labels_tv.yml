@@ -1,0 +1,89 @@
+## Holiday tagging rules for the TV Shows library
+##
+## These build no collections: they only add a Plex label (Holiday-<name>)
+## to individual EPISODES. The holiday episode playlists in playlists.yml
+## are built from those labels, so to add an episode the rules miss, add the
+## label to the episode in Plex. Rules only ever ADD labels; to keep an
+## episode out, add a filter to the rule (removing the label by hand gets
+## undone on the next run).
+##
+## Each holiday has two rules: IMDb episode keywords, and words in the
+## episode's title (IMDb keywords miss most episodes).
+
+templates:
+  Holiday Episode Tag:
+    builder_level: episode
+    build_collection: false
+    sync_mode: append            # required with build_collection: false
+    ignore_blank_results: true   # a rule that finds nothing is fine
+    item_label: Holiday-<<holiday>>
+  Holiday Keyword Tag:
+    builder_level: episode
+    build_collection: false
+    sync_mode: append
+    ignore_blank_results: true   # a rule that finds nothing is fine
+    item_label: Holiday-<<holiday>>
+    imdb_search:
+      type: tv_episode
+      keyword.any: <<keywords>>
+      limit: 1000
+  Holiday Episode Title Tag:
+    builder_level: episode
+    build_collection: false
+    sync_mode: append
+    ignore_blank_results: true   # a rule that finds nothing is fine
+    item_label: Holiday-<<holiday>>
+    plex_search:
+      type: episode
+      any:
+        episode_title: <<words>>
+
+collections:
+  # ---- New Year's ----
+  Tag New Years Episodes (IMDb keyword):
+    template: {name: Holiday Keyword Tag, holiday: NewYears, keywords: "new year's eve, new year's day, new year"}
+  Tag New Years Episodes (titles):
+    template: {name: Holiday Episode Title Tag, holiday: NewYears, words: [new year, auld lang syne]}
+
+  # ---- Valentine's Day ----
+  Tag Valentines Episodes (IMDb keyword):
+    template: {name: Holiday Keyword Tag, holiday: Valentines, keywords: "valentine's day, valentine"}
+  Tag Valentines Episodes (titles):
+    template: {name: Holiday Episode Title Tag, holiday: Valentines, words: [valentine]}
+
+  # ---- Easter ----
+  Tag Easter Episodes (IMDb keyword):
+    template: {name: Holiday Keyword Tag, holiday: Easter, keywords: easter}
+    filters:
+      show_title.not: The Santa Clauses   # IMDb tags S02E04 "easter"; it's a Christmas show
+
+  # ---- Fourth of July ----
+  Tag July 4th Episodes (IMDb keyword):
+    template: {name: Holiday Keyword Tag, holiday: July4th, keywords: "fourth of july, independence day"}
+  Tag July 4th Episodes (titles):
+    template: {name: Holiday Episode Title Tag, holiday: July4th, words: [fourth of july, 4th of july]}
+
+  # ---- Halloween ----
+  Tag Halloween Episodes (IMDb keyword):
+    template: {name: Holiday Keyword Tag, holiday: Halloween, keywords: halloween}
+  Tag Halloween Episodes (titles):
+    template: {name: Holiday Episode Title Tag, holiday: Halloween, words: [halloween, trick or treat]}
+
+  # ---- Thanksgiving ----
+  Tag Thanksgiving Episodes (IMDb keyword):
+    template: {name: Holiday Keyword Tag, holiday: Thanksgiving, keywords: thanksgiving}
+  Tag Thanksgiving Episodes (titles):
+    template: {name: Holiday Episode Title Tag, holiday: Thanksgiving, words: [thanksgiving, turkey day]}
+
+  # ---- Christmas ----
+  Tag Christmas Episodes (IMDb keyword):
+    template: {name: Holiday Keyword Tag, holiday: Christmas, keywords: christmas}
+  Tag Christmas Episodes (titles):
+    template: {name: Holiday Episode Title Tag, holiday: Christmas, words: [christmas, xmas, santa, reindeer, snowman, grinch, north pole]}
+  Tag Christmas Episodes (shows):
+    # Whole shows that are Christmas from start to finish
+    template: {name: Holiday Episode Tag, holiday: Christmas}
+    plex_search:
+      type: episode
+      any:
+        title.is: The Santa Clauses    # in an episode search, title is the show's

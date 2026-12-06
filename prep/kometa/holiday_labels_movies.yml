@@ -1,0 +1,86 @@
+## Holiday tagging rules for the Movies library
+##
+## These build no collections: they only add a Plex label (Holiday-<name>)
+## to whatever they find. The holiday playlists in playlists.yml are built
+## from the labels, so to add a movie the rules miss, just add the label to
+## it in Plex. Rules only ever ADD labels; to keep a movie out, add a filter
+## to the rule (removing the label by hand gets undone on the next run).
+##
+## Labels: Holiday-NewYears, Holiday-Valentines, Holiday-Easter,
+##         Holiday-July4th, Holiday-Halloween, Holiday-Thanksgiving,
+##         Holiday-Christmas
+## Docs: https://kometa.wiki/en/latest/files/builders/overview/
+
+templates:
+  Holiday Tag:
+    build_collection: false
+    sync_mode: append            # required with build_collection: false
+    ignore_blank_results: true   # a rule that finds nothing is fine
+    item_label: Holiday-<<holiday>>
+  Holiday Title Tag:             # movies whose title names the holiday
+    build_collection: false
+    sync_mode: append
+    ignore_blank_results: true   # a rule that finds nothing is fine
+    item_label: Holiday-<<holiday>>
+    plex_search:
+      any:
+        title: <<words>>
+
+collections:
+  # ---- New Year's ----
+  Tag New Years Movies (list):
+    template: {name: Holiday Tag, holiday: NewYears}
+    imdb_search:
+      list.any: ls066838460
+      limit: 500
+  Tag New Years Movies (titles):
+    template: {name: Holiday Title Tag, holiday: NewYears, words: [new year]}
+
+  # ---- Valentine's Day ----
+  Tag Valentines Movies (lists):
+    template: {name: Holiday Tag, holiday: Valentines}
+    imdb_search:
+      list.any: [ls032692441, ls000094398, ls057783436, ls064427905]   # Kometa's seasonal default lists
+      limit: 500
+    filters:
+      title.not: The Nightmare Before Christmas   # on one of the romance lists
+  Tag Valentines Movies (titles):
+    template: {name: Holiday Title Tag, holiday: Valentines, words: [valentine]}
+
+  # ---- Easter ----
+  Tag Easter Movies:
+    template: {name: Holiday Tag, holiday: Easter}
+    imdb_search:
+      list.any: [ls062665509, ls051733651]
+      limit: 500
+
+  # ---- Fourth of July ----
+  Tag July 4th Movies (lists):
+    template: {name: Holiday Tag, holiday: July4th}
+    imdb_search:
+      list.any: [ls561449172, ls541213215, ls068664510, ls080925875]
+      limit: 500
+
+  # ---- Halloween ----
+  Tag Halloween Movies (lists):
+    template: {name: Holiday Tag, holiday: Halloween}
+    imdb_search:
+      list.any: [ls546214737, ls023118929, ls000099714]
+      limit: 500
+  Tag Halloween Movies (titles):
+    template: {name: Holiday Title Tag, holiday: Halloween, words: [halloween, great pumpkin]}
+
+  # ---- Thanksgiving ----
+  Tag Thanksgiving Movies (keyword):
+    template: {name: Holiday Tag, holiday: Thanksgiving}
+    imdb_search:
+      type: movie, tv_movie, tv_special
+      keyword.any: thanksgiving
+      limit: 500
+  Tag Thanksgiving Movies (titles):
+    template: {name: Holiday Title Tag, holiday: Thanksgiving, words: [thanksgiving]}
+
+  # ---- Christmas ----
+  Tag Christmas Movies:
+    template: {name: Holiday Tag, holiday: Christmas}
+    mdblist_list: https://mdblist.com/lists/k0meta/christmas-extravaganza   # needs MDBList API key

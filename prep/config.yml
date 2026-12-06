@@ -56,6 +56,10 @@ links:
     icon: "fas fa-network-wired"
     url: "/assets/portmap.html"
     target: "_blank"
+  - name: "Holiday Tagging"
+    icon: "fas fa-tags"
+    url: "/assets/kometa-tagging.html"
+    target: "_blank"
 
 # Services
 # First level array represent a group.
@@ -114,6 +118,12 @@ services:
         tag: "manage"
         tagstyle: "is-info"
         url: "http://locip:8989"
+        target: "_blank"
+      - name: "Bazarr"
+        logo: "assets/icons/bazarr.png"
+        tag: "subtitles"
+        tagstyle: "is-info"
+        url: "http://locip:6767"
         target: "_blank"
   - name: "Monitor It"
     icon: "fas fa-heartbeat"

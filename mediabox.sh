@@ -502,11 +502,15 @@ create_directory "plex-antenna" "$USE_ZFS_DATASETS"
 echo "✅ Directory structure created successfully"
 
 # Kometa starter config (kept if already customised)
-for kometa_file in config.yml playlists.yml; do
+for kometa_file in config.yml playlists.yml holiday_labels_movies.yml holiday_labels_tv.yml; do
     if [ ! -f "kometa/$kometa_file" ]; then
         cp "prep/kometa/$kometa_file" "kometa/$kometa_file"
     fi
 done
+
+# Tunarr channel logos (upload them in Tunarr: Channels -> Edit -> Logo)
+mkdir -p tunarr/channel-logos
+cp -n prep/tunarr/channel-logos/*.png tunarr/channel-logos/ 2>/dev/null || true
 
 # WireGuard VPN Configuration
 echo "🔒 Configuring WireGuard VPN for DelUgeVPN..."
@@ -754,6 +758,7 @@ safe_docker_operation "stop" "homer"
 cp prep/config.yml homer/config.yml
 cp prep/mediaboxconfig.html homer/mediaboxconfig.html
 cp prep/portmap.html homer/portmap.html
+cp prep/kometa-tagging.html homer/kometa-tagging.html
 cp prep/icons/* homer/icons/
 sed -E '/^(PIA|CPDAEMON|NZBGET)/d' < .env > homer/env.txt # Filter out all credentials from displayed .env file
 perl -i -pe "s/thishost/$thishost/g" homer/config.yml
@@ -1046,7 +1051,10 @@ show_tunarr_configuration() {
     echo "   2. Only if the GPU can encode video: Settings → FFmpeg → Hardware acceleration"
     echo "      (VAAPI, /dev/dri/renderD128). Older or display-only GPUs can't; leave it off"
     echo "   3. Channels → Add channel, then add programming from your libraries"
-    echo "   4. Add Tunarr to Plex Live TV with its own guide:"
+    echo "   4. Create the themed channels (scripts/tunarr_channels.yml; needs Kometa's playlists):"
+    echo "      python3 $SCRIPTS_DIR/tunarr_channels.py"
+    echo "      Logos are in tunarr/channel-logos; upload each in Channels → Edit → Logo"
+    echo "   5. Add Tunarr to Plex Live TV with its own guide:"
     echo "      python3 $SCRIPTS_DIR/plex_tunarr_dvr.py"
     echo "      (Plex's setup wizard often hides the XMLTV guide option and maps Tunarr"
     echo "       channels to an unrelated cable lineup; re-run after adding channels)"
@@ -1074,11 +1082,12 @@ show_kometa_configuration() {
     echo "   1. Get a free TMDb v3 API key: https://www.themoviedb.org/settings/api"
     echo "   2. Add it to .env as TMDB_API_KEY=..., plus MDBLIST_API_KEY=... (free, from mdblist.com"
     echo "      Preferences; used for the Christmas list), then: docker compose up -d kometa"
-    echo "   3. Edit kometa/config.yml and kometa/playlists.yml to taste"
-    echo "      (starts with holiday collections plus Movies/Episodes playlists per holiday"
-    echo "       and a rotating 'Holiday Season' pair for a single Tunarr holiday channel)"
-    echo "   4. Run now instead of waiting: docker compose run --rm kometa --run"
-    echo "   5. Logs: kometa/logs/meta.log"
+    echo "   3. Edit kometa/config.yml, playlists.yml and holiday_labels_*.yml to taste"
+    echo "      (holiday rules add Holiday-<name> labels in Plex; the per-holiday, rotating"
+    echo "       'Holiday Season' and kids' playlists for the Tunarr channels are built from them)"
+    echo "   4. To add a title the rules miss, label it in Plex. See 'Holiday Tagging' on Homer"
+    echo "   5. Run now instead of waiting: docker compose run --rm kometa --run"
+    echo "   6. Logs: kometa/logs/meta.log"
     echo ""
 }
 

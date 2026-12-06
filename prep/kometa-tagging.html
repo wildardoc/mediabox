@@ -1,0 +1,81 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Holiday Playlist Tagging</title>
+<style>
+body { font-family: "Open Sans", sans-serif; background-color: lightblue; max-width: 900px; margin: 0 auto; padding: 1em 1.5em 3em; line-height: 1.45; }
+h1 { margin-bottom: 0.2em; }
+h2 { margin-top: 1.6em; border-bottom: 1px solid #6a9fb5; padding-bottom: 0.2em; }
+code { background: #e8f4f8; padding: 1px 5px; border-radius: 3px; font-size: 0.95em; }
+pre { background: #e8f4f8; padding: 0.7em 1em; border-radius: 4px; overflow-x: auto; }
+table { border-collapse: collapse; background: #f4fbfd; margin: 0.5em 0; }
+th, td { border: 1px solid #6a9fb5; padding: 4px 10px; text-align: left; }
+th { background: #cfe8f0; }
+.note { background: #fff8d6; border-left: 4px solid #e0b400; padding: 0.5em 1em; margin: 1em 0; }
+</style>
+</head>
+<body>
+<h1>Holiday Playlist Tagging</h1>
+<p>Kometa builds the holiday playlists in Plex (which Tunarr's holiday channels play) from
+<b>Plex labels</b>. Rules add most labels on their own. When a movie or episode is missing,
+add the label to it yourself in Plex.</p>
+
+<h2>The labels</h2>
+<p>Use these exactly as written, with no spaces:</p>
+<table>
+<tr><th>Label</th><th>Holiday</th><th>Season window</th></tr>
+<tr><td><code>Holiday-NewYears</code></td><td>New Year's</td><td>Dec 26 – Jan 4</td></tr>
+<tr><td><code>Holiday-Valentines</code></td><td>Valentine's Day</td><td>Feb 1 – Feb 14</td></tr>
+<tr><td><code>Holiday-Easter</code></td><td>Easter</td><td>Mar 20 – Apr 30</td></tr>
+<tr><td><code>Holiday-July4th</code></td><td>Fourth of July</td><td>Jun 23 – Jul 11</td></tr>
+<tr><td><code>Holiday-Halloween</code></td><td>Halloween</td><td>Oct 1 – Oct 31</td></tr>
+<tr><td><code>Holiday-Thanksgiving</code></td><td>Thanksgiving</td><td>Nov 1 – Nov 28</td></tr>
+<tr><td><code>Holiday-Christmas</code></td><td>Christmas</td><td>Nov 29 – Dec 25</td></tr>
+</table>
+<p>The season window is when the rotating <i>Holiday Season</i> and <i>Kids Holiday Season</i>
+playlists play that holiday.</p>
+
+<h2>Adding a label in Plex</h2>
+<ol>
+<li>In Plex Web, find the movie, or the <b>individual episode</b> for TV.
+  Episode playlists read labels on episodes, not on the show or season.</li>
+<li>Hover over it, click the <b>pencil (Edit)</b> icon, and open the <b>Tags</b> tab.</li>
+<li>In <b>Labels</b>, type the label (for example <code>Holiday-Christmas</code>) and press Enter.</li>
+<li>Click <b>Save Changes</b>.</li>
+</ol>
+<p>A title can have more than one holiday label.</p>
+
+<h2>When it shows up</h2>
+<p>Kometa runs every day at <b>5:00 AM</b>, so the title joins its playlists on the next run.
+To update the playlists right away, run this on the media server:</p>
+<pre>docker exec kometa /.venv/bin/python3 /kometa.py --run --playlists-only</pre>
+<p>Tunarr picks up the change the next time it syncs the channel's playlist.</p>
+
+<h2>Removing a title</h2>
+<div class="note">
+If you remove a label that a <b>rule</b> added, the next Kometa run adds it back.
+To keep a title out for good, add a <code>filters:</code> exclusion to that holiday's rule in
+<code>kometa/holiday_labels_movies.yml</code> or <code>kometa/holiday_labels_tv.yml</code>,
+then remove the label in Plex. Labels you added by hand can simply be deleted.
+</div>
+
+<h2>Which playlists use the labels</h2>
+<table>
+<tr><th>Playlist</th><th>What's in it</th></tr>
+<tr><td><i>&lt;Holiday&gt;</i> Movies / Episodes</td><td>Everything with that label, all year round</td></tr>
+<tr><td>Holiday Season Movies / Episodes</td><td>The current holiday's label, switching on the window dates above</td></tr>
+<tr><td>Kids Holiday Season Movies</td><td>The current holiday's label, limited to G / TV-G / TV-Y / TV-Y7 / unrated, plus PG with a Family or Animation genre</td></tr>
+<tr><td>Kids Holiday Season Episodes</td><td><b>Labels aren't used.</b> Episodes of kids' shows (TV-Y/TV-Y7/TV-G with Animation, Kids or Family genre) whose <b>episode title</b> mentions the holiday</td></tr>
+</table>
+<p>Between windows, the rotating playlists keep the last holiday's content.</p>
+
+<h2>Where the rules live</h2>
+<ul>
+<li><code>kometa/holiday_labels_movies.yml</code>: movie rules (curated IMDb/MDBList lists, IMDb keywords, title words)</li>
+<li><code>kometa/holiday_labels_tv.yml</code>: episode rules (IMDb episode keywords, episode-title words)</li>
+<li><code>kometa/playlists.yml</code>: the playlists and their season windows</li>
+</ul>
+</body>
+</html>

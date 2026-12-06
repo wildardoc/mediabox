@@ -5,137 +5,286 @@
 ## up to date on every run; items not in your library are simply skipped.
 ##
 ## Each holiday has two playlists, combined in Tunarr with one slot each:
-##   <Holiday> Movies    - the curated lists Kometa's seasonal collections use
-##   <Holiday> Episodes  - TV episodes IMDb tags with the holiday keyword
+##   <Holiday> Movies    - movies with the Plex label Holiday-<tag>
+##   <Holiday> Episodes  - episodes with the Plex label Holiday-<tag>
 ## Both exist all year, so channels can be built or adjusted any time.
+## (A holiday playlist that finds nothing isn't created.)
+##
+## The labels come from rules in holiday_labels_movies.yml and
+## holiday_labels_tv.yml (curated IMDb/MDBList lists, IMDb keywords, words
+## in titles), or by hand in Plex. To add a title the rules miss, label it in
+## Plex: Holiday-NewYears, Holiday-Valentines, Holiday-Easter,
+## Holiday-July4th, Holiday-Halloween, Holiday-Thanksgiving, Holiday-Christmas.
 ##
 ## "Holiday Season Movies" / "Holiday Season Episodes" are rotating: one
 ## definition per holiday writes into the same Plex playlist, each only during
 ## its window, so a single Tunarr channel follows the current holiday. Between
-## windows they keep the last holiday's content. Windows must not overlap.
+## windows they keep the last holiday's content, and a holiday that finds
+## nothing also leaves the previous content in place. Windows must not overlap.
+##
+## "Kids Holiday Season Movies" / "Kids Holiday Season Episodes" rotate on the
+## same windows for the kids' holiday channel. Movies are the same labels
+## filtered to G/TV-G/TV-Y/TV-Y7/unrated, plus PG with a Family or Animation
+## genre. Episodes come from kids' shows (rated TV-Y/TV-Y7/TV-G with an
+## Animation, Kids or Family genre) whose episode titles mention the holiday -
+## IMDb keywords miss most of these.
+##
+## "Marvel Movies" is the MCU (TMDb keyword) in release order, so new films
+## join the Marvel channel without editing the playlist by hand.
+##
+## Tunarr channels are managed by scripts/tunarr_channels.py
+## (scripts/tunarr_channels.yml).
 ## Docs: https://kometa.wiki/en/latest/files/playlists/
 
 templates:
+  # Every holiday list reads a Plex label (Holiday-<tag>), set by the rules in
+  # holiday_labels_movies.yml / holiday_labels_tv.yml or by hand in Plex.
   Holiday Movies:
-    summary: <<holiday>> movies (curated lists used by Kometa's seasonal collections)
+    summary: <<holiday>> movies (Plex label Holiday-<<tag>>)
     sync_mode: sync
     libraries: Movies
+    plex_search:
+      all:
+        label: Holiday-<<tag>>
+      sort_by: release.desc
   Holiday Episodes:
-    summary: <<holiday>> TV episodes (IMDb keyword)
+    summary: <<holiday>> TV episodes (Plex label Holiday-<<tag>>)
     sync_mode: sync
     libraries: TV Shows
-    imdb_search:
-      type: tv_episode
-      keyword.any: <<keywords>>
-      sort_by: popularity.asc   # IMDb popularity is a rank: asc = most popular first
-      limit: 1000
+    plex_search:
+      type: episode
+      all:
+        episode_label: Holiday-<<tag>>
+      sort_by: title.asc
+  # The rotating playlists are shared by every holiday, and Tunarr reads them,
+  # so they must never be deleted: if a holiday finds nothing, the playlist
+  # keeps the previous holiday's content instead.
   Season Movies:
     name: Holiday Season Movies
     summary: Movies for the current holiday (rotates automatically)
     sync_mode: sync
+    delete_below_minimum: false
     libraries: Movies
     schedule: range(<<window>>)
+    plex_search:
+      all:
+        label: Holiday-<<tag>>
+      sort_by: release.desc
   Season Episodes:
     name: Holiday Season Episodes
     summary: TV episodes for the current holiday (rotates automatically)
     sync_mode: sync
+    delete_below_minimum: false
     libraries: TV Shows
     schedule: range(<<window>>)
-    imdb_search:
-      type: tv_episode
-      keyword.any: <<keywords>>
-      sort_by: popularity.asc
-      limit: 1000
+    plex_search:
+      type: episode
+      all:
+        episode_label: Holiday-<<tag>>
+      sort_by: title.asc
+  Kids Season Movies:
+    name: Kids Holiday Season Movies
+    summary: Kids' movies for the current holiday (rotates automatically)
+    sync_mode: sync
+    delete_below_minimum: false
+    libraries: Movies
+    schedule: range(<<window>>)
+    plex_search:
+      all:
+        label: Holiday-<<tag>>
+      sort_by: release.desc
+    filters:                       # a list = match any one of these
+      - content_rating: [G, TV-G, TV-Y, TV-Y7, Not Rated]
+        validate: false            # not every rating exists in the library
+      - content_rating: PG
+        genre: [Family, Animation]
+  Kids Season Episodes:
+    name: Kids Holiday Season Episodes
+    summary: Holiday episodes of kids' shows for the current holiday (rotates automatically)
+    sync_mode: sync
+    delete_below_minimum: false
+    libraries: TV Shows
+    schedule: range(<<window>>)
+    plex_search:
+      type: episode
+      all:
+        # Each group matches any of its values; the groups must all match.
+        # In an episode search, rating and genre are the show's.
+        # (TV-PG is left out: it pulls in Doctor Who, Big Bang Theory, etc.)
+        any:
+          - episode_title: <<words>>
+          - content_rating: [TV-Y, TV-Y7, TV-G]
+          - genre: [Animation, Kids, Family]
+      validate: false
 
-# Movie sources, shared by the per-holiday and rotating playlists
-sources:
-  christmas: &christmas_movies
-    mdblist_list: https://mdblist.com/lists/k0meta/christmas-extravaganza   # needs MDBList API key
-  halloween: &halloween_movies
-    imdb_search:
-      list.any: [ls546214737, ls023118929, ls000099714]
-      limit: 500
-  easter: &easter_movies
-    imdb_search:
-      list.any: [ls062665509, ls051733651]
-      limit: 500
-  independence: &independence_movies
-    imdb_search:
-      list.any: [ls561449172, ls541213215, ls068664510, ls080925875]
-      limit: 500
-  years: &years_movies
-    imdb_search:
-      list.any: ls066838460
-      limit: 500
-  thanksgiving: &thanksgiving_movies
-    imdb_search:
-      type: movie, tv_movie, tv_special
-      keyword.any: thanksgiving
-      limit: 500
+  Channel Movies:
+    summary: <<what>> for a themed Tunarr channel, in release order
+    sync_mode: sync
+    libraries: Movies
 
 playlists:
   # ---- Per-holiday movies ----
-  Christmas Movies:
-    template: {name: Holiday Movies, holiday: Christmas}
-    <<: *christmas_movies
-  Thanksgiving Movies:
-    template: {name: Holiday Movies, holiday: Thanksgiving}
-    <<: *thanksgiving_movies
-  Halloween Movies:
-    template: {name: Holiday Movies, holiday: Halloween}
-    <<: *halloween_movies
-  Easter Movies:
-    template: {name: Holiday Movies, holiday: Easter}
-    <<: *easter_movies
-  Fourth of July Movies:
-    template: {name: Holiday Movies, holiday: Fourth of July}
-    <<: *independence_movies
   New Year's Movies:
-    template: {name: Holiday Movies, holiday: New Year's}
-    <<: *years_movies
+    template: {name: Holiday Movies, holiday: New Year's, tag: NewYears}
+  Valentine's Day Movies:
+    template: {name: Holiday Movies, holiday: Valentine's Day, tag: Valentines}
+  Easter Movies:
+    template: {name: Holiday Movies, holiday: Easter, tag: Easter}
+  Fourth of July Movies:
+    template: {name: Holiday Movies, holiday: Fourth of July, tag: July4th}
+  Halloween Movies:
+    template: {name: Holiday Movies, holiday: Halloween, tag: Halloween}
+  Thanksgiving Movies:
+    template: {name: Holiday Movies, holiday: Thanksgiving, tag: Thanksgiving}
+  Christmas Movies:
+    template: {name: Holiday Movies, holiday: Christmas, tag: Christmas}
 
   # ---- Per-holiday episodes ----
-  Christmas Episodes:
-    template: {name: Holiday Episodes, holiday: Christmas, keywords: christmas}
-  Thanksgiving Episodes:
-    template: {name: Holiday Episodes, holiday: Thanksgiving, keywords: thanksgiving}
-  Halloween Episodes:
-    template: {name: Holiday Episodes, holiday: Halloween, keywords: halloween}
-  Easter Episodes:
-    template: {name: Holiday Episodes, holiday: Easter, keywords: easter}
-  Fourth of July Episodes:
-    template: {name: Holiday Episodes, holiday: Fourth of July, keywords: "fourth of july, independence day"}
   New Year's Episodes:
-    template: {name: Holiday Episodes, holiday: New Year's, keywords: "new year's eve, new year's day, new year"}
+    template: {name: Holiday Episodes, holiday: New Year's, tag: NewYears}
+  Valentine's Day Episodes:
+    template: {name: Holiday Episodes, holiday: Valentine's Day, tag: Valentines}
+  Easter Episodes:
+    template: {name: Holiday Episodes, holiday: Easter, tag: Easter}
+  Fourth of July Episodes:
+    template: {name: Holiday Episodes, holiday: Fourth of July, tag: July4th}
+  Halloween Episodes:
+    template: {name: Holiday Episodes, holiday: Halloween, tag: Halloween}
+  Thanksgiving Episodes:
+    template: {name: Holiday Episodes, holiday: Thanksgiving, tag: Thanksgiving}
+  Christmas Episodes:
+    template: {name: Holiday Episodes, holiday: Christmas, tag: Christmas}
 
   # ---- Rotating "Holiday Season" pair (windows must not overlap) ----
-  Season Easter Movies:
-    template: {name: Season Movies, window: 03/20-04/30}
-    <<: *easter_movies
-  Season Easter Episodes:
-    template: {name: Season Episodes, window: 03/20-04/30, keywords: easter}
-  Season Fourth of July Movies:
-    template: {name: Season Movies, window: 06/23-07/11}
-    <<: *independence_movies
-  Season Fourth of July Episodes:
-    template: {name: Season Episodes, window: 06/23-07/11, keywords: "fourth of july, independence day"}
-  Season Halloween Movies:
-    template: {name: Season Movies, window: 10/01-10/31}
-    <<: *halloween_movies
-  Season Halloween Episodes:
-    template: {name: Season Episodes, window: 10/01-10/31, keywords: halloween}
-  Season Thanksgiving Movies:
-    template: {name: Season Movies, window: 11/01-11/28}
-    <<: *thanksgiving_movies
-  Season Thanksgiving Episodes:
-    template: {name: Season Episodes, window: 11/01-11/28, keywords: thanksgiving}
-  Season Christmas Movies:
-    template: {name: Season Movies, window: 11/29-12/25}
-    <<: *christmas_movies
-  Season Christmas Episodes:
-    template: {name: Season Episodes, window: 11/29-12/25, keywords: christmas}
   Season New Year's Movies:
-    template: {name: Season Movies, window: 12/26-01/04}
-    <<: *years_movies
+    template: {name: Season Movies, window: 12/26-01/04, tag: NewYears}
   Season New Year's Episodes:
-    template: {name: Season Episodes, window: 12/26-01/04, keywords: "new year's eve, new year's day, new year"}
+    template: {name: Season Episodes, window: 12/26-01/04, tag: NewYears}
+  Season Valentine's Day Movies:
+    template: {name: Season Movies, window: 02/01-02/14, tag: Valentines}
+  Season Valentine's Day Episodes:
+    template: {name: Season Episodes, window: 02/01-02/14, tag: Valentines}
+  Season Easter Movies:
+    template: {name: Season Movies, window: 03/20-04/30, tag: Easter}
+  Season Easter Episodes:
+    template: {name: Season Episodes, window: 03/20-04/30, tag: Easter}
+  Season Fourth of July Movies:
+    template: {name: Season Movies, window: 06/23-07/11, tag: July4th}
+  Season Fourth of July Episodes:
+    template: {name: Season Episodes, window: 06/23-07/11, tag: July4th}
+  Season Halloween Movies:
+    template: {name: Season Movies, window: 10/01-10/31, tag: Halloween}
+  Season Halloween Episodes:
+    template: {name: Season Episodes, window: 10/01-10/31, tag: Halloween}
+  Season Thanksgiving Movies:
+    template: {name: Season Movies, window: 11/01-11/28, tag: Thanksgiving}
+  Season Thanksgiving Episodes:
+    template: {name: Season Episodes, window: 11/01-11/28, tag: Thanksgiving}
+  Season Christmas Movies:
+    template: {name: Season Movies, window: 11/29-12/25, tag: Christmas}
+  Season Christmas Episodes:
+    template: {name: Season Episodes, window: 11/29-12/25, tag: Christmas}
+
+  # ---- Rotating kids' pair (same windows as Holiday Season) ----
+  Kids Season New Year's Movies:
+    template: {name: Kids Season Movies, window: 12/26-01/04, tag: NewYears}
+  Kids Season New Year's Episodes:
+    template: {name: Kids Season Episodes, window: 12/26-01/04, words: [new year]}
+  Kids Season Valentine's Day Movies:
+    template: {name: Kids Season Movies, window: 02/01-02/14, tag: Valentines}
+  Kids Season Valentine's Day Episodes:
+    template: {name: Kids Season Episodes, window: 02/01-02/14, words: [valentine]}
+  Kids Season Easter Movies:
+    template: {name: Kids Season Movies, window: 03/20-04/30, tag: Easter}
+  Kids Season Easter Episodes:
+    template: {name: Kids Season Episodes, window: 03/20-04/30, words: [easter]}
+  Kids Season Fourth of July Movies:
+    template: {name: Kids Season Movies, window: 06/23-07/11, tag: July4th}
+  Kids Season Fourth of July Episodes:
+    template: {name: Kids Season Episodes, window: 06/23-07/11, words: [fourth of july, 4th of july, independence day]}
+  Kids Season Halloween Movies:
+    template: {name: Kids Season Movies, window: 10/01-10/31, tag: Halloween}
+  Kids Season Halloween Episodes:
+    template: {name: Kids Season Episodes, window: 10/01-10/31, words: [halloween, trick or treat]}
+  Kids Season Thanksgiving Movies:
+    template: {name: Kids Season Movies, window: 11/01-11/28, tag: Thanksgiving}
+  Kids Season Thanksgiving Episodes:
+    template: {name: Kids Season Episodes, window: 11/01-11/28, words: [thanksgiving]}
+  Kids Season Christmas Movies:
+    template: {name: Kids Season Movies, window: 11/29-12/25, tag: Christmas}
+  Kids Season Christmas Episodes:
+    template: {name: Kids Season Episodes, window: 11/29-12/25, words: [christmas, xmas, santa, holiday, reindeer, snowman, grinch]}
+
+  # ---- Marvel (feeds the Marvel channel) ----
+  Marvel Movies:
+    summary: Marvel Cinematic Universe films in release order (TMDb keyword)
+    sync_mode: sync
+    libraries: Movies
+    tmdb_discover:
+      with_keywords: 180547        # "marvel cinematic universe (mcu)"
+      sort_by: primary_release_date.asc
+      limit: 500
+
+  # ---- Movie parts of the themed Tunarr channels (scripts/tunarr_channels.yml) ----
+  # Each franchise is its own playlist so the Movie Marathons channel can play
+  # one franchise start to finish, in release order, before moving on.
+  Star Trek Movies:
+    template: {name: Channel Movies, what: "Star Trek films (Original Series, Next Generation, Kelvin)"}
+    plex_search:
+      any:
+        collection: ["Star Trek: The Original Series Collection", "Star Trek: The Next Generation Collection", "Star Trek: Alternate Reality Collection"]
+      sort_by: release.asc
+  Kids Animated Movies:
+    template: {name: Channel Movies, what: "animated kids' movies (G/PG and TV kids ratings)"}
+    plex_search:
+      all:
+        genre: Animation
+        any:
+          - content_rating: [G, PG, TV-G, TV-Y, TV-Y7]
+      sort_by: release.asc
+      validate: false              # not every rating exists in the library
+    filters:
+      # Holiday specials belong on the holiday channels, not in July
+      title.not: [christmas, santa, frosty, rudolph, grinch, snowman, snow buddies, reindeer, prep & landing, miser brothers, olaf's frozen, jack frost, auld lang syne, holiday, polar express, drummer boy, shrek the halls, great pumpkin, halloween, shrekless, thanksgiving, easter, new year, valentine]
+  Marathon - Star Wars:
+    template: {name: Channel Movies, what: Star Wars saga and Star Wars Story films}
+    plex_search:
+      any:
+        collection: [Star Wars Collection, Star Wars Anthology Series, A Star Wars Story collection]
+      sort_by: release.asc
+  Marathon - Wizarding World:
+    template: {name: Channel Movies, what: Harry Potter and Fantastic Beasts}
+    plex_search:
+      any:
+        collection: [Harry Potter Collection, Fantastic Beasts Collection]
+      sort_by: release.asc
+  Marathon - Middle-earth:
+    template: {name: Channel Movies, what: The Lord of the Rings and The Hobbit}
+    plex_search:
+      any:
+        collection: [The Lord of the Rings Collection, The Hobbit Collection]
+      sort_by: release.asc
+  Marathon - Jurassic Park:
+    template: {name: Channel Movies, what: Jurassic Park and Jurassic World}
+    plex_search:
+      any:
+        collection: Jurassic Park Collection
+      sort_by: release.asc
+  Marathon - Indiana Jones:
+    template: {name: Channel Movies, what: Indiana Jones}
+    plex_search:
+      any:
+        collection: Indiana Jones Collection
+      sort_by: release.asc
+  Marathon - Mission Impossible:
+    template: {name: Channel Movies, what: "Mission: Impossible"}
+    plex_search:
+      any:
+        collection: "Mission: Impossible Collection"
+      sort_by: release.asc
+  Marathon - Fast and Furious:
+    template: {name: Channel Movies, what: The Fast and the Furious}
+    plex_search:
+      any:
+        collection: The Fast and the Furious Collection
+      sort_by: release.asc
