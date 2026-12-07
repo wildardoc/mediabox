@@ -609,34 +609,46 @@ COUNTS_FILE = os.path.join(CONFIG, "tunarr_counts.json")
 
 
 def fit_slots():
-    """Keep "play the whole playlist" slots whole. A Tunarr slot plays a set
-    number of items from a playlist; one set to the playlist's full size when
-    it was made (e.g. a franchise in a marathon) would fall behind when the
-    playlist grows. Each pass, a slot whose count equals the playlist's size
-    last time is moved to the new size. Returns lines for the log."""
+    """Keep "play the whole thing" slots whole. A Tunarr slot plays a set
+    number of items from a playlist or show; one set to the full size when it
+    was made (a franchise in a marathon, a show played start to finish) would
+    fall behind as the playlist or show grows. Each pass, a slot whose count
+    equals the size last time is moved to the new size. Returns log lines."""
     if not TUNARR_URL:
         return []
-    sizes = {s["id"]: (s["name"], s.get("contentCount") or 0) for s in tunarr("GET", "/api/custom-shows") or []}
+    names, sizes = {}, {}
+    for cs in tunarr("GET", "/api/custom-shows") or []:
+        names[cs["id"]], sizes[cs["id"]] = cs["name"], cs.get("contentCount") or 0
+    channels = []
+    for ch in tunarr("GET", "/api/channels") or []:
+        schedule = ((tunarr("GET", f"/api/channels/{ch['id']}/schedule") or {}).get("schedule")) or {}
+        if schedule.get("type") == "random":
+            channels.append((ch, schedule))
+    # Shows: only those played more than one episode at a time (whole-show slots)
+    for ch, schedule in channels:
+        for slot in schedule.get("slots") or []:
+            sid = slot.get("showId")
+            if (slot.get("type") == "show" and sid not in sizes
+                    and (slot.get("durationSpec") or {}).get("programCount", 1) > 1):
+                sizes[sid] = len(tunarr("GET", f"/api/programs/{sid}/descendants") or [])
+                names[sid] = None
     try:
         before = json.load(open(COUNTS_FILE))
     except (OSError, ValueError):
         before = {}
     log = []
-    for ch in tunarr("GET", "/api/channels") or []:
-        schedule = ((tunarr("GET", f"/api/channels/{ch['id']}/schedule") or {}).get("schedule")) or {}
-        if schedule.get("type") != "random":
-            continue
+    for ch, schedule in channels:
         changed = []
         for slot in schedule.get("slots") or []:
             spec = slot.get("durationSpec") or {}
-            sid = slot.get("customShowId")
-            if slot.get("type") != "custom-show" or spec.get("type") != "dynamic" or sid not in sizes:
+            sid = slot.get("customShowId") if slot.get("type") == "custom-show" else (
+                slot.get("showId") if slot.get("type") == "show" else None)
+            if spec.get("type") != "dynamic" or sid not in sizes:
                 continue
-            name, now = sizes[sid]
-            was = before.get(sid)
+            now, was = sizes[sid], before.get(sid)
             if was and now and now != was and spec.get("programCount") == was:
                 spec["programCount"] = now
-                changed.append(f"{name} {was} -> {now}")
+                changed.append(f"{names[sid] or 'a show'} {was} -> {now}")
         if changed:
             # Keeps each slot's place (no schedule reset), like saving the slots in Tunarr
             preview = tunarr("POST", f"/api/channels/{ch['id']}/schedule-slots", {"schedule": schedule})
@@ -644,8 +656,8 @@ def fit_slots():
                 "type": "random", "programs": [i["id"] for i in preview["lineup"] if i.get("id")],
                 "schedule": schedule, "seed": preview["seed"], "discardCount": preview["discardCount"],
                 "rebuildEachCycle": True})
-            log.append(f"Tunarr channel {ch['number']} {ch['name']}: whole-playlist slots resized ({', '.join(changed)})")
-    write_atomic(COUNTS_FILE, json.dumps({sid: n for sid, (_, n) in sizes.items()}, indent=1))
+            log.append(f"Tunarr channel {ch['number']} {ch['name']}: whole slots resized ({', '.join(changed)})")
+    write_atomic(COUNTS_FILE, json.dumps(sizes, indent=1))
     for line in log:
         print(line, flush=True)
     return log
