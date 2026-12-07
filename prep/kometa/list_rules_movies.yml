@@ -1,0 +1,28 @@
+## Automatic rules for lists edited in the Kometa Lists app (http://<server>:8383).
+##
+## Each rule adds a list's label (List-<name>) to the movies it finds; the
+## list's playlist (playlists.yml) is "everything with that label". Edits made
+## in the app live in manual_labels_movies.yml, which config.yml lists after
+## this file, so removing a movie in the app keeps it out even when a rule
+## here matches it.
+
+templates:
+  List Rule:
+    build_collection: false
+    sync_mode: append
+    ignore_blank_results: true
+    item_label: <<label>>
+
+collections:
+  # Kids Animated Movies (Kids Cartoons channel): animated movies with kids'
+  # ratings. Holiday specials belong on the holiday channels, not in July.
+  "Auto: Kids Animated Movies":
+    template: {name: List Rule, label: List-Kids Animated Movies}
+    plex_search:
+      all:
+        genre: Animation
+        any:
+          - content_rating: [G, PG, TV-G, TV-Y, TV-Y7]
+      validate: false              # not every rating exists in the library
+    filters:
+      title.not: [christmas, santa, frosty, rudolph, grinch, snowman, snow buddies, reindeer, prep & landing, miser brothers, olaf's frozen, jack frost, auld lang syne, holiday, polar express, drummer boy, shrek the halls, great pumpkin, halloween, shrekless, thanksgiving, easter, new year, valentine]

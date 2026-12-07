@@ -234,18 +234,15 @@ playlists:
       any:
         collection: ["Star Trek: The Original Series Collection", "Star Trek: The Next Generation Collection", "Star Trek: Alternate Reality Collection"]
       sort_by: release.asc
+  # Edited in the Kometa Lists app: everything with the label. The rule that
+  # adds new animated kids' movies is in list_rules_movies.yml.
   Kids Animated Movies:
-    template: {name: Channel Movies, what: "animated kids' movies (G/PG and TV kids ratings)"}
+    template: {name: Channel Movies, what: "animated kids' movies (edit in the Kometa Lists app)"}
     plex_search:
       all:
-        genre: Animation
-        any:
-          - content_rating: [G, PG, TV-G, TV-Y, TV-Y7]
+        label: List-Kids Animated Movies
       sort_by: release.asc
-      validate: false              # not every rating exists in the library
-    filters:
-      # Holiday specials belong on the holiday channels, not in July
-      title.not: [christmas, santa, frosty, rudolph, grinch, snowman, snow buddies, reindeer, prep & landing, miser brothers, olaf's frozen, jack frost, auld lang syne, holiday, polar express, drummer boy, shrek the halls, great pumpkin, halloween, shrekless, thanksgiving, easter, new year, valentine]
+      validate: false              # the label is new until the first run
   Marathon - Star Wars:
     template: {name: Channel Movies, what: Star Wars saga and Star Wars Story films}
     plex_search:

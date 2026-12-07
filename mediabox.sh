@@ -503,7 +503,7 @@ echo "✅ Directory structure created successfully"
 
 # Kometa starter config (kept if already customised)
 for kometa_file in config.yml playlists.yml holiday_labels_movies.yml holiday_labels_tv.yml \
-                   manual_labels_movies.yml manual_labels_tv.yml manual_playlists.yml; do
+                   list_rules_movies.yml manual_labels_movies.yml manual_labels_tv.yml manual_playlists.yml; do
     if [ ! -f "kometa/$kometa_file" ]; then
         cp "prep/kometa/$kometa_file" "kometa/$kometa_file"
     fi
@@ -513,6 +513,10 @@ if ! grep -q "manual_labels_movies" kometa/config.yml; then
     perl -0pi -e 's{^(\s*- file: config/)holiday_labels_movies\.yml\n}{$&$1manual_labels_movies.yml\n}m;
                   s{^(\s*- file: config/)holiday_labels_tv\.yml\n}{$&$1manual_labels_tv.yml\n}m;
                   s{^(\s*- file: config/)playlists\.yml\n}{$&$1manual_playlists.yml\n}m' kometa/config.yml
+fi
+# Older configs: automatic rules for Kometa Lists lists, before the app's own rules
+if ! grep -q "list_rules_movies" kometa/config.yml; then
+    perl -0pi -e 's{^(\s*- file: config/)holiday_labels_movies\.yml\n}{$&$1list_rules_movies.yml\n}m' kometa/config.yml
 fi
 
 # Tunarr channel logos (upload them in Tunarr: Channels -> Edit -> Logo)

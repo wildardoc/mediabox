@@ -584,7 +584,7 @@ services:
       - plex
 
   # ----------------------------------------
-  # KOMETA LABELS - Web UI for the holiday labels Kometa's playlists read
+  # KOMETA LISTS (kometa-labels) - Web UI for editing the playlists Kometa builds
   # ----------------------------------------
   # Writes its rules into kometa/ (manual_labels_*.yml, manual_playlists.yml)
   # and runs Kometa on demand from the same image.
@@ -605,6 +605,10 @@ services:
       - KOMETA_MB_PLEX_TOKEN=${PLEX_TOKEN}
       - KOMETA_MB_TMDB_KEY=${TMDB_API_KEY}
       - KOMETA_MB_MDBLIST_KEY=${MDBLIST_API_KEY:-}
+      # Kometa's daily run time (same as the kometa service), for "updates at ..."
+      - KOMETA_TIMES=05:00
+      # Tunarr: "Update playlists now" has it re-copy the playlists its channels use
+      - TUNARR_URL=http://${IP_ADDRESS}:8001
     volumes:
       - './kometa:/config'
     depends_on:

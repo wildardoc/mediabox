@@ -3,9 +3,9 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Kometa Labels</title>
+<title>Kometa Lists</title>
 <style>
-body { font-family: "Open Sans", sans-serif; background-color: lightblue; max-width: 1000px; margin: 0 auto; padding: 1em 1.5em 3em; line-height: 1.45; }
+body { font-family: "Open Sans", sans-serif; background-color: lightblue; max-width: 1050px; margin: 0 auto; padding: 1em 1.5em 3em; line-height: 1.45; }
 h1 { margin-bottom: 0.2em; }
 h2 { margin-top: 1.4em; border-bottom: 1px solid #6a9fb5; padding-bottom: 0.2em; }
 h3 { margin: 1em 0 0.3em; }
@@ -15,75 +15,96 @@ th, td { border: 1px solid #6a9fb5; padding: 3px 10px; text-align: left; vertica
 th { background: #cfe8f0; }
 td.act { width: 1%; white-space: nowrap; }
 .note { background: #fff8d6; border-left: 4px solid #e0b400; padding: 0.5em 1em; margin: 1em 0; }
+.ok { background: #e3f6df; border-left: 4px solid #3c9a2f; padding: 0.5em 1em; margin: 1em 0; }
 .err { background: #fde2e2; border-left: 4px solid #c0392b; padding: 0.5em 1em; margin: 1em 0; }
 .bar { display: flex; flex-wrap: wrap; gap: 0.5em; align-items: center; }
 button, select, input { font: inherit; padding: 3px 10px; border: 1px solid #6a9fb5; border-radius: 4px; background: #f4fbfd; }
 button { cursor: pointer; }
 button:hover { background: #cfe8f0; }
+button.primary { background: #2f6f8a; color: white; border-color: #2f6f8a; }
+button.primary:hover { background: #245a70; }
 button.del { border-color: #c0392b; color: #a12b1f; }
 button:disabled { opacity: 0.5; cursor: default; }
 .tag { font-size: 0.8em; padding: 0 6px; border-radius: 3px; background: #cfe8f0; margin-left: 0.4em; white-space: nowrap; }
 .tag.add { background: #d7f0d2; }
+.tag.auto { background: #e6e0f6; }
 .tag.rm { background: #fde2e2; }
-.show-row td { background: #e3f1f6; font-weight: bold; }
+.tag.in { background: #2f6f8a; color: white; }
 .muted { color: #4a6a78; font-size: 0.9em; }
 pre { background: #e8f4f8; padding: 0.7em 1em; border-radius: 4px; overflow: auto; max-height: 22em; font-size: 0.85em; }
-dialog { border: 1px solid #6a9fb5; border-radius: 6px; background: #f4fbfd; }
+dialog { border: 1px solid #6a9fb5; border-radius: 6px; background: #f4fbfd; max-width: 32em; }
 dialog label { display: block; margin: 0.5em 0; }
+details.show { background: #f4fbfd; border: 1px solid #6a9fb5; border-radius: 4px; margin: 0.3em 0; padding: 0.2em 0.6em; }
+details.show > summary { cursor: pointer; font-weight: bold; }
+details.show > summary .bar { display: inline-flex; font-weight: normal; margin-left: 0.6em; }
+#status { position: sticky; top: 0; z-index: 2; }
+#status > div { margin: 0.6em 0; }
+.ratings label { white-space: nowrap; margin-right: 0.6em; }
+.matches { margin: 0.2em 0 0.2em 1.2em; font-size: 0.92em; }
+.matches div { margin: 0.1em 0; }
 @media print {
   body { background: white; max-width: none; }
-  .noprint, button, td.act { display: none !important; }
+  .noprint, button, td.act, #status { display: none !important; }
   table { background: white; }
+  details.show { border: none; } details.show > summary { list-style: none; }
 }
 </style>
 </head>
 <body>
-<h1>Kometa Labels</h1>
-<p class="noprint">Adds and removes the Plex labels that Kometa's playlists read. Every change is
-saved as a Kometa rule (in <code>kometa/manual_labels_*.yml</code>), so the daily run keeps it,
-and it's applied in Plex straight away. Run <b>Update playlists</b> to see it in the playlists now.</p>
+<h1>Kometa Lists</h1>
+<p class="noprint muted">Edit the lists Kometa turns into Plex playlists. Your changes are saved as you make them;
+Kometa puts them into the playlists at its daily run, or straight away with <b>Update playlists now</b>.</p>
 
-<div class="bar noprint">
-  <label>Label <select id="label"></select></label>
-  <button id="newLabel">New label…</button>
-  <button onclick="window.print()">Print list</button>
-  <span style="flex:1"></span>
-  <button id="runPl" title="kometa --run --playlists-only">Update playlists</button>
-  <button id="runAll" title="Holiday and manual label rules, then playlists">Re-run rules + playlists</button>
-</div>
+<div id="status" class="noprint"></div>
 <div id="runBox" class="noprint" hidden>
   <p id="runStatus" class="muted"></p>
   <pre id="runLog"></pre>
 </div>
+
+<div class="bar noprint">
+  <label>List <select id="pick"></select></label>
+  <button id="newList">New list…</button>
+  <button id="copyBtn">Copy this list…</button>
+  <button onclick="window.print()">Print</button>
+</div>
 <div id="msg"></div>
 
-<h2 id="title">Items</h2>
-<p id="summary" class="muted"></p>
+<h2 id="title">…</h2>
+<div id="info" class="muted"></div>
 <div id="items"></div>
 
-<div class="noprint">
-<h2>Add to this label</h2>
+<div id="addPanel" class="noprint" hidden>
+<h2>Add to this list</h2>
 <div class="bar">
-  <input id="q" type="search" placeholder="Search movies and shows" size="34">
-  <button id="go">Search</button>
+  <input id="q" type="search" placeholder="Filter by title, genre or label" size="40" autocomplete="off">
+  <button id="clearQ">Clear</button>
 </div>
-<div id="results"></div>
-
-<h2>Rules made here</h2>
-<p class="muted">Adds and removes for this label. <b>Undo</b> deletes the rule: undoing an add also
-takes the label off now; undoing a remove lets the holiday rules label it again on the next rules run.</p>
-<div id="rules"></div>
+<div class="ratings muted" id="ratings"></div>
+<div class="bar" id="bulk" style="margin:0.5em 0"></div>
+<h3 id="showsHead">Shows</h3>
+<div id="shows"></div>
+<h3 id="moviesHead">Movies</h3>
+<div id="movies"></div>
 </div>
 
-<dialog id="dlg">
-  <form method="dialog" id="dlgForm">
-    <h3>New label</h3>
-    <label>Label<br><input id="nlLabel" placeholder="Holiday-Hanukkah" size="30" required></label>
-    <label>Playlist name<br><input id="nlName" placeholder="Hanukkah" size="30"></label>
-    <p class="muted">Creates the playlists <i>&lt;name&gt; Movies</i> and <i>&lt;name&gt; Episodes</i>
-    (in <code>kometa/manual_playlists.yml</code>). A playlist appears once something has the label
-    and the playlists are updated.</p>
-    <div class="bar"><button value="ok">Create</button><button value="cancel" formnovalidate>Cancel</button></div>
+<div id="keptOut" class="noprint"></div>
+
+<dialog id="dlgNew">
+  <form method="dialog" id="formNew">
+    <h3>New list</h3>
+    <label>Name<br><input id="newName" placeholder="Road Trip" size="30" required></label>
+    <p class="muted">Makes the playlists <i>&lt;name&gt; Movies</i> and <i>&lt;name&gt; Episodes</i>.
+    Each one appears in Plex once it has something in it and the playlists have been updated.</p>
+    <div class="bar"><button value="ok" class="primary">Create</button><button value="cancel" formnovalidate>Cancel</button></div>
+  </form>
+</dialog>
+<dialog id="dlgCopy">
+  <form method="dialog" id="formCopy">
+    <h3>Copy <span id="copyFrom"></span></h3>
+    <label>New list name<br><input id="copyName" size="30" required></label>
+    <p class="muted">The new list starts with everything in this one right now. After that the two are
+    separate: changing one doesn't change the other, and nothing is added to the copy automatically.</p>
+    <div class="bar"><button value="ok" class="primary">Copy</button><button value="cancel" formnovalidate>Cancel</button></div>
   </form>
 </dialog>
 
@@ -91,9 +112,14 @@ takes the label off now; undoing a remove lets the holiday rules label it again 
 const $ = id => document.getElementById(id);
 const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 const ep = e => `S${String(e.season ?? 0).padStart(2,"0")}E${String(e.episode ?? 0).padStart(2,"0")}`;
-let label = new URLSearchParams(location.search).get("label") || "";
-let rules = [];
-const names = {};   // ratingKey -> display name, for confirm prompts
+const plural = (n, w) => `${n} ${w}${n === 1 ? "" : "s"}`;
+
+let overview = null;            // lists and playlists
+let current = null;             // {type: "list"|"playlist", name, info}
+let contents = null;            // what's in the current list
+let lib = null;                 // whole library, for the picker
+let epMatches = [];             // episodes whose title matches the filter
+const inList = {movies: new Set(), episodes: new Set(), perShow: new Map()};
 
 async function api(path, body) {
   const r = await fetch(path, body ? {method: "POST", headers: {"Content-Type": "application/json"},
@@ -102,157 +128,354 @@ async function api(path, body) {
   if (!r.ok) throw new Error(j.error || r.statusText);
   return j;
 }
-function msg(text, cls = "note") { $("msg").innerHTML = text ? `<div class="${cls}">${text}</div>` : ""; }
+function msg(text, cls = "ok") { $("msg").innerHTML = text ? `<div class="${cls}">${text}</div>` : ""; }
 async function guarded(fn) {
-  try { msg(""); await fn(); } catch (e) { msg(esc(e.message), "err"); }
-}
-const ruleFor = key => rules.find(r => r.key === key);
-function ruleTag(key) {
-  const r = ruleFor(key);
-  if (!r) return "";
-  return r.action === "add" ? `<span class="tag add">added here</span>` : `<span class="tag rm">kept out</span>`;
+  try { await fn(); } catch (e) { msg(esc(e.message), "err"); }
 }
 
-async function loadLabels() {
-  const j = await api("/api/labels");
-  const sel = $("label");
-  sel.innerHTML = j.labels.map(l => `<option${l === label ? " selected" : ""}>${esc(l)}</option>`).join("");
-  if (!j.labels.includes(label)) label = j.labels[0] || "";
-  sel.value = label;
+function when(ts) {
+  if (!ts) return "?";
+  const d = new Date(ts * 1000), now = new Date();
+  const day = new Date(now); day.setHours(0, 0, 0, 0);
+  const diff = Math.round((new Date(d).setHours(0, 0, 0, 0) - day) / 864e5);
+  const t = d.toLocaleTimeString([], {hour: "numeric", minute: "2-digit"});
+  return diff === 0 ? `today at ${t}` : diff === 1 ? `tomorrow at ${t}` : diff === -1 ? `yesterday at ${t}`
+       : `${d.toLocaleDateString([], {month: "short", day: "numeric"})} at ${t}`;
 }
 
-async function loadItems() {
-  if (!label) { $("items").innerHTML = "<p>No labels yet.</p>"; return; }
-  history.replaceState(null, "", "?label=" + encodeURIComponent(label));
-  $("title").textContent = label;
+// ------------------------------------------------------------ status bar --
+let statusTimer = null;
+async function loadStatus() {
+  clearTimeout(statusTimer);
+  let s;
+  try { s = await api("/api/status"); } catch (e) { statusTimer = setTimeout(loadStatus, 30000); return; }
+  const r = s.run, btn = `<button class="primary" id="runNow"${r.running ? " disabled" : ""}>Update playlists now</button>`;
+  let h;
+  if (r.running) {
+    h = `<div class="note"><b>Updating the playlists…</b> started ${when(r.started)}. This usually takes a few minutes.</div>`;
+  } else if (s.pending.length) {
+    h = `<div class="note"><div class="bar"><span style="flex:1"><b>${plural(s.pending.length, "change")} saved, not in the playlists yet.</b>
+      They go in automatically ${when(s.nextKometa)}${s.nextTunarrAfterKometa ? `, and reach the Tunarr channels ${when(s.nextTunarrAfterKometa)}` : ""}.
+      Or update now to see them in Plex and Tunarr in a few minutes.</span>${btn}</div>
+      <details><summary class="muted">What changed</summary><ul>${s.pending.slice(-30).reverse().map(c =>
+        `<li>${esc(c.text)} <span class="muted">(${when(c.ts)})</span></li>`).join("")}</ul></details></div>`;
+  } else if (s.tunarrBehind) {
+    h = `<div class="note"><div class="bar"><span style="flex:1"><b>The playlists are up to date.</b>
+      The Tunarr channels pick them up ${when(s.nextTunarr)}, or now if you update.</span>${btn}</div></div>`;
+  } else {
+    h = `<div class="ok"><div class="bar"><span style="flex:1"><b>Everything is up to date</b>: the playlists and the Tunarr channels
+      <span class="muted">(Kometa last ran ${when(s.lastKometa)})</span>.</span>${btn}</div></div>`;
+  }
+  if (r.finished && !r.running && Date.now() / 1000 - r.finished < 600 && r.code !== 0)
+    h += `<div class="err">The last update failed (exit ${r.code}). See the log below.</div>`;
+  $("status").innerHTML = h;
+  if ($("runNow")) $("runNow").onclick = () => startRun();
+  showRun(r);
+  statusTimer = setTimeout(loadStatus, r.running ? 2000 : 60000);
+  if (wasRunning && !r.running) { wasRunning = false; refreshAfterRun(); }
+  if (r.running) wasRunning = true;
+}
+let wasRunning = false;
+function showRun(r) {
+  if (!r.started) return;
+  $("runBox").hidden = false;
+  $("runStatus").textContent = r.running ? "Kometa and Tunarr log:"
+    : `Last update ${r.code === 0 ? "finished" : "FAILED"} ${when(r.finished)}:`;
+  const log = $("runLog"), atEnd = log.scrollTop + log.clientHeight >= log.scrollHeight - 20;
+  log.textContent = r.log.join("\n");
+  if (atEnd) log.scrollTop = log.scrollHeight;
+}
+async function refreshAfterRun() {
+  await guarded(async () => { await loadOverview(); await showCurrent(); });
+}
+async function startRun(force = false) {
+  await guarded(async () => {
+    try { await api("/api/run", {force}); }
+    catch (e) {
+      if (!force && /may be running/.test(e.message) && confirm(e.message + "\n\nRun anyway?")) return startRun(true);
+      throw e;
+    }
+    wasRunning = true;
+    loadStatus();
+  });
+}
+
+// ----------------------------------------------------------- list picker --
+async function loadOverview() {
+  overview = await api("/api/overview");
+  const sel = $("pick"), opt = (type, name, text) =>
+    `<option value="${esc(type + ":" + name)}">${esc(text)}</option>`;
+  const lists = overview.lists;
+  sel.innerHTML =
+    `<optgroup label="Lists you edit here">${lists.filter(l => l.group === "Lists").map(l => opt("list", l.name, l.name)).join("")}</optgroup>` +
+    `<optgroup label="Holiday lists you edit here">${lists.filter(l => l.group === "Holidays").map(l => opt("list", l.name, l.name)).join("")}</optgroup>` +
+    `<optgroup label="Kometa playlists (rules and outside lists: view only for now)">${overview.kometa.map(p => opt("playlist", p.title, p.title)).join("")}</optgroup>` +
+    `<optgroup label="Your Plex playlists (edit these in Plex)">${overview.plex.map(p => opt("playlist", p.title, p.title)).join("")}</optgroup>`;
+  const want = new URLSearchParams(location.search).get("show") || (current ? current.type + ":" + current.name : "list:" + (lists[0]?.name ?? ""));
+  sel.value = [...sel.options].some(o => o.value === want) ? want : sel.options[0]?.value;
+  select(sel.value);
+}
+function select(value) {
+  const i = value.indexOf(":"), type = value.slice(0, i), name = value.slice(i + 1);
+  const info = type === "list" ? overview.lists.find(l => l.name === name)
+             : [...overview.kometa, ...overview.plex].find(p => p.title === name);
+  current = {type, name, info, kometa: type === "playlist" && overview.kometa.some(p => p.title === name)};
+  history.replaceState(null, "", "?show=" + encodeURIComponent(value));
+}
+function playlistLine(p) {
+  if (!p.exists) return `<b>${esc(p.title)}</b> (not in Plex yet: it appears once something is in it and the playlists are updated)`;
+  const t = p.tunarr ? `; Tunarr copy “${esc(p.tunarr.name)}” last updated ${when(p.tunarr.synced)}` : "; not used by Tunarr";
+  return `<b>${esc(p.title)}</b> (${plural(p.count ?? 0, "item")}${t})`;
+}
+
+async function showCurrent() {
+  msg("");
+  const c = current;
+  $("title").textContent = c.name;
   $("items").innerHTML = "<p class='muted'>Loading…</p>";
-  const j = await api("/api/items?label=" + encodeURIComponent(label));
-  rules = j.rules;
-  const nEps = j.shows.reduce((n, s) => n + s.episodes.length, 0);
-  $("summary").textContent = `${j.movies.length} movies, ${nEps} episodes from ${j.shows.length} shows (as of ${new Date().toLocaleString()})`;
-  j.movies.forEach(m => names[m.key] = `${m.title} (${m.year ?? "?"})`);
-  j.shows.forEach(s => { names[s.showKey] = `${s.show} (all episodes)`;
-                         s.episodes.forEach(e => names[e.key] = `${s.show} ${ep(e)} ${e.title}`); });
-  let h = "<h3>Movies</h3>";
-  h += j.movies.length ? "<table><tr><th>Title</th><th>Year</th><th class='noprint'></th></tr>" + j.movies.map(m =>
-    `<tr><td>${esc(m.title)}${ruleTag(m.key)}</td><td>${m.year ?? ""}</td>
-     <td class="act"><button class="del" onclick="setRule('remove','movie',${m.key})">Remove</button></td></tr>`
-  ).join("") + "</table>" : "<p class='muted'>None.</p>";
+  $("keptOut").innerHTML = "";
+  $("addPanel").hidden = c.type !== "list";
+  $("copyBtn").textContent = c.type === "list" ? "Copy this list…" : "Copy into a new list…";
+  if (c.type === "list") {
+    const i = c.info;
+    $("info").innerHTML = `<p>Playlists: ${i.playlists.map(playlistLine).join("; ")}.</p>` +
+      (i.auto ? `<p>Also filled automatically by ${esc(i.auto)}. Items it adds are marked <span class="tag auto">automatic</span>; removing one keeps it out for good.</p>`
+              : `<p>Only what you add here is in this list.</p>`) +
+      `<p>Plex label: <code>${esc(i.label)}</code></p>`;
+    contents = await api("/api/list?name=" + encodeURIComponent(c.name));
+    renderContents(true);
+    renderKeptOut();
+    await loadLibrary();
+    renderPicker();
+  } else {
+    $("info").innerHTML = `<p>${playlistLine(c.info)}.</p><p>${c.kometa
+      ? "Kometa builds this playlist from a rule or an outside list in <code>kometa/playlists.yml</code>. Editing it here comes in a later update; for now you can view it or copy it into a new list."
+      : "This is your own Plex playlist: Kometa doesn't touch it. Edit it in Plex, or copy it into a new list to edit here."}</p>`;
+    contents = await api("/api/playlist?title=" + encodeURIComponent(c.name));
+    contents.rules = [];
+    renderContents(false);
+  }
+}
+
+function ruleFor(key) { return contents.rules.find(r => r.key === key); }
+function originTag(key, showKey) {
+  const r = ruleFor(key);
+  if (r && r.action === "add") return `<span class="tag add">added here</span>`;
+  const s = showKey && ruleFor(showKey);
+  if (s && s.action === "add") return `<span class="tag add">added here (whole show)</span>`;
+  return current.info.auto ? `<span class="tag auto">automatic</span>` : "";
+}
+
+function renderContents(editable) {
+  inList.movies = new Set(contents.movies.map(m => m.key));
+  inList.episodes = new Set(contents.shows.flatMap(s => s.episodes.map(e => e.key)));
+  inList.perShow = new Map(contents.shows.map(s => [s.showKey, s.episodes.length]));
+  const nEps = contents.shows.reduce((n, s) => n + s.episodes.length, 0);
+  let h = `<p class="muted">${plural(contents.movies.length, "movie")}, ${plural(nEps, "episode")} from ${plural(contents.shows.length, "show")}.</p>`;
+  h += "<h3>Movies</h3>";
+  h += contents.movies.length ? "<table><tr><th>Title</th><th>Year</th><th>Rating</th>" + (editable ? "<th class='act'></th>" : "") + "</tr>" +
+    contents.movies.map(m => `<tr><td>${esc(m.title)}${editable ? originTag(m.key) : ""}</td><td>${m.year ?? ""}</td><td>${esc(m.rating ?? "")}</td>` +
+      (editable ? `<td class="act"><button class="del" onclick="removeItem('movie',${m.key},'${esc(m.title).replace(/'/g, "\\'")}')">Remove</button></td>` : "") + "</tr>").join("") +
+    "</table>" : "<p class='muted'>None.</p>";
   h += "<h3>Episodes</h3>";
-  h += j.shows.length ? "<table><tr><th>Episode</th><th>Title</th><th class='noprint'></th></tr>" + j.shows.map(s =>
-    `<tr class="show-row"><td colspan="2">${esc(s.show)} <span class="muted">(${s.episodes.length})</span>${ruleTag(s.showKey)}</td>
-     <td class="act"><button class="del" onclick="setRule('remove','show',${s.showKey})">Remove show</button></td></tr>` +
-    s.episodes.map(e => `<tr><td>${ep(e)}</td><td>${esc(e.title)}${ruleTag(e.key)}</td>
-     <td class="act"><button class="del" onclick="setRule('remove','episode',${e.key})">Remove</button></td></tr>`).join("")
-  ).join("") + "</table>" : "<p class='muted'>None.</p>";
+  h += contents.shows.length ? contents.shows.map(s =>
+    `<details class="show"><summary>${esc(s.show)} <span class="muted">(${plural(s.episodes.length, "episode")})</span>${editable ? originTag(-1, s.showKey) : ""}` +
+    (editable ? `<span class="bar"><button class="del" onclick="event.preventDefault();removeItem('show',${s.showKey},'${esc(s.show).replace(/'/g, "\\'")}')">Remove show</button></span>` : "") +
+    `</summary><table>` + s.episodes.map(e => `<tr><td style="width:6em">${ep(e)}</td><td>${esc(e.title)}${editable ? originTag(e.key, s.showKey) : ""}</td>` +
+      (editable ? `<td class="act"><button class="del" onclick="removeItem('episode',${e.key},'${esc(s.show + " " + ep(e)).replace(/'/g, "\\'")}')">Remove</button></td>` : "") + "</tr>").join("") +
+    "</table></details>").join("") : "<p class='muted'>None.</p>";
   $("items").innerHTML = h;
-  showRules();
 }
 
-function showRules() {
-  if (!rules.length) { $("rules").innerHTML = "<p class='muted'>None for this label.</p>"; return; }
+function renderKeptOut() {
+  const out = contents.rules.filter(r => r.action === "remove");
+  if (!out.length) { $("keptOut").innerHTML = ""; return; }
   const what = r => r.kind === "movie" ? `${esc(r.title)} (${r.year ?? "?"})`
-    : r.kind === "show" ? `${esc(r.show)} <span class="muted">(all episodes)</span>`
-    : `${esc(r.show)} ${ep(r)} ${esc(r.title)}`;
-  $("rules").innerHTML = "<table><tr><th>Rule</th><th>Item</th><th></th></tr>" + rules.map(r =>
-    `<tr><td>${r.action === "add" ? "<span class='tag add'>add</span>" : "<span class='tag rm'>keep out</span>"}</td>
-     <td>${what(r)}</td><td class="act"><button onclick="undo(${r.key})">Undo</button></td></tr>`).join("") + "</table>";
+    : r.kind === "show" ? `${esc(r.show)} <span class="muted">(whole show)</span>` : `${esc(r.show)} ${ep(r)} ${esc(r.title)}`;
+  $("keptOut").innerHTML = `<h2>Kept out of this list</h2><p class="muted">You removed these, so they stay out even
+    if an automatic rule matches them. <b>Allow back</b> lets the rules add them again.</p><table>` +
+    out.map(r => `<tr><td>${what(r)}</td><td class="act"><button onclick="allowBack(${r.key})">Allow back</button></td></tr>`).join("") + "</table>";
 }
 
-async function setRule(action, kind, key) {
-  if (action === "remove" && !confirm(`Remove ${label} from ${names[key] ?? "this item"}?\n\nA "keep out" rule stops Kometa's rules from adding it back.`)) return;
+async function removeItem(kind, key, name) {
+  const extra = kind === "show" ? " (all its episodes in this list)" : "";
+  if (!confirm(`Remove ${name}${extra} from ${current.name}?`)) return;
   await guarded(async () => {
-    const j = await api("/api/rule", {label, action, kind, key});
-    await loadItems();
-    msg(`${action === "add" ? "Added" : "Removed"} (${j.changed} item${j.changed === 1 ? "" : "s"} changed in Plex). Update playlists to see it there.`);
+    await api("/api/remove", {name: current.name, kind, key});
+    await reloadList();
+    msg(`Removed ${esc(name)} from ${esc(current.name)}.`);
   });
 }
-async function undo(key) {
-  await guarded(async () => { await api("/api/rule/delete", {label, key}); await loadItems(); msg("Rule removed."); });
+async function allowBack(key) {
+  await guarded(async () => { await api("/api/keepout/undo", {name: current.name, key}); await reloadList(); msg("Allowed back."); });
+}
+async function reloadList() {
+  contents = await api("/api/list?name=" + encodeURIComponent(current.name));
+  renderContents(true);
+  renderKeptOut();
+  renderPicker();
+  loadStatus();
 }
 
-async function doSearch() {
-  const q = $("q").value.trim();
-  if (!q) return;
-  await guarded(async () => {
-    $("results").innerHTML = "<p class='muted'>Searching…</p>";
-    const j = await api("/api/search?q=" + encodeURIComponent(q));
-    let h = "";
-    if (j.movies.length) h += "<h3>Movies</h3><table>" + j.movies.map(m =>
-      `<tr><td>${esc(m.title)} <span class="muted">(${m.year ?? "?"})</span></td>
-       <td class="act"><button onclick="setRule('add','movie',${m.key})">Add</button></td></tr>`).join("") + "</table>";
-    if (j.shows.length) h += "<h3>Shows</h3><table>" + j.shows.map(s =>
-      `<tr><td>${esc(s.title)} <span class="muted">(${s.year ?? "?"})</span><div id="eps${s.key}"></div></td>
-       <td class="act"><button onclick="setRule('add','show',${s.key})">Add whole show</button>
-       <button onclick="episodes(${s.key})">Pick episodes…</button></td></tr>`).join("") + "</table>";
-    $("results").innerHTML = h || "<p class='muted'>Nothing found.</p>";
-  });
+// ---------------------------------------------------------------- picker --
+const ratingsOn = new Set();
+async function loadLibrary() {
+  if (lib) return;
+  lib = await api("/api/library");
+  $("ratings").innerHTML = "Ratings: " + lib.ratings.map(r =>
+    `<label><input type="checkbox" value="${esc(r)}"> ${esc(r)}</label>`).join("") +
+    ` <span class="muted">(none ticked = any rating)</span>`;
+  $("ratings").querySelectorAll("input").forEach(b => b.onchange = () => {
+    b.checked ? ratingsOn.add(b.value) : ratingsOn.delete(b.value); renderPicker(); });
 }
-async function episodes(key) {
-  const box = $("eps" + key);
+const query = () => $("q").value.trim().toLowerCase();
+const rated = x => !ratingsOn.size || ratingsOn.has(x.rating);
+let showAllMovies = false;
+
+// Which genres and labels of an item contain the filter text
+function tagHits(x, q) {
+  if (!q) return [];
+  return [...x.genres.filter(g => g.toLowerCase().includes(q)).map(g => ["genre", g]),
+          ...x.labels.filter(l => l.toLowerCase().includes(q)).map(l => ["label", l])];
+}
+// A movie or show matches on its title, a genre or a label
+const selfMatch = (x, q) => !q || x.title.toLowerCase().includes(q) || tagHits(x, q).length > 0;
+const hitChips = (x, q) => tagHits(x, q).map(([kind, t]) => `<span class="tag">${kind}: ${esc(t)}</span>`).join("");
+
+function pickerRows() {
+  const q = query();
+  const matched = new Map();             // showKey -> matching episodes
+  for (const e of epMatches) {
+    if (!matched.has(e.showKey)) matched.set(e.showKey, []);
+    matched.get(e.showKey).push(e);
+  }
+  const shows = lib.shows.filter(s => rated(s) && (selfMatch(s, q) || matched.has(s.key)))
+    .map(s => ({...s, wholeMatch: selfMatch(s, q), eps: matched.get(s.key) || []}));
+  const movies = lib.movies.filter(m => rated(m) && selfMatch(m, q));
+  return {shows, movies};
+}
+
+function renderPicker() {
+  if (!lib || current.type !== "list") return;
+  const {shows, movies} = pickerRows();
+  const filtered = query() || ratingsOn.size;
+  // Shows
+  $("showsHead").textContent = `Shows (${shows.length})`;
+  $("shows").innerHTML = shows.length ? "<table>" + shows.map(s => {
+    const have = inList.perShow.get(s.key) || 0;
+    const tag = have ? `<span class="tag in">${have >= s.count ? "all in list" : `${have} of ${s.count} in list`}</span>` : "";
+    const newEps = s.eps.filter(e => !inList.episodes.has(e.key));
+    const epLabels = e => (e.labels || []).filter(l => l.toLowerCase().includes(query())).map(l => `<span class="tag">label: ${esc(l)}</span>`).join("");
+    const matches = s.eps.length ? `<div class="matches">${s.eps.map(e => `<div>${ep(e)} ${esc(e.title)}${epLabels(e)} ${inList.episodes.has(e.key)
+        ? '<span class="tag in">in list</span>' : `<button onclick="addItems([{kind:'episode',key:${e.key}}])">Add</button>`}</div>`).join("")}</div>` : "";
+    return `<tr><td>${esc(s.title)} <span class="muted">(${s.year ?? "?"}, ${esc(s.rating ?? "no rating")}, ${plural(s.count, "episode")})</span>${hitChips(s, query())}${tag}${matches}<div id="pick${s.key}"></div></td>
+      <td class="act">${newEps.length ? `<button onclick="addItems(${JSON.stringify(newEps.map(e => ({kind: "episode", key: e.key}))).replace(/"/g, "&quot;")})">Add ${plural(newEps.length, "matched episode")}</button> ` : ""}
+      ${have >= s.count ? "" : `<button onclick="addItems([{kind:'show',key:${s.key}}],'${esc(s.title).replace(/'/g, "\\'")} (whole show)')">Add whole show</button>`}
+      <button onclick="pickEpisodes(${s.key})">Pick episodes…</button></td></tr>`;
+  }).join("") + "</table>" : "<p class='muted'>No shows match.</p>";
+  // Movies
+  $("moviesHead").textContent = `Movies (${movies.length})`;
+  const shown = showAllMovies || filtered ? movies : movies.slice(0, 150);
+  $("movies").innerHTML = movies.length ? "<table>" + shown.map(m =>
+    `<tr><td>${esc(m.title)} <span class="muted">(${m.year ?? "?"}, ${esc(m.rating ?? "no rating")})</span>${hitChips(m, query())}</td><td class="act">${inList.movies.has(m.key)
+      ? '<span class="tag in">in list</span>' : `<button onclick="addItems([{kind:'movie',key:${m.key}}])">Add</button>`}</td></tr>`).join("") + "</table>" +
+    (shown.length < movies.length ? `<p><button onclick="showAllMovies=true;renderPicker()">Show all ${movies.length} movies</button></p>` : "")
+    : "<p class='muted'>No movies match.</p>";
+  // Bulk buttons: only once something narrows the list
+  const newMovies = movies.filter(m => !inList.movies.has(m.key));
+  const allItems = [...newMovies.map(m => ({kind: "movie", key: m.key})),
+    ...shows.flatMap(s => s.wholeMatch ? ((inList.perShow.get(s.key) || 0) >= s.count ? [] : [{kind: "show", key: s.key}])
+                                       : s.eps.filter(e => !inList.episodes.has(e.key)).map(e => ({kind: "episode", key: e.key})))];
+  bulkAll = allItems; bulkMovies = newMovies.map(m => ({kind: "movie", key: m.key}));
+  $("bulk").innerHTML = filtered
+    ? `<button onclick="addItems(bulkAll,'everything listed below')" ${allItems.length ? "" : "disabled"}>Add all (${allItems.length})</button>
+       <button onclick="addItems(bulkMovies,'all the movies listed below')" ${bulkMovies.length ? "" : "disabled"}>Add all movies (${bulkMovies.length})</button>
+       <span class="muted">Shows that match by title, genre or label are added whole; for the rest, only the matched episodes.</span>`
+    : `<span class="muted">Type a title or tick a rating to narrow the lists below; bulk add buttons appear then.
+       The filter matches titles, genres and labels; episode titles and labels are searched once you type 3 letters.</span>`;
+}
+let bulkAll = [], bulkMovies = [];
+
+async function pickEpisodes(key) {
+  const box = $("pick" + key);
   if (box.innerHTML) { box.innerHTML = ""; return; }
   await guarded(async () => {
     box.innerHTML = "<p class='muted'>Loading…</p>";
-    const j = await api(`/api/episodes?key=${key}`);
-    box.innerHTML = "<table>" + j.episodes.map(e => {
-      const has = e.labels.includes(label);
-      return `<tr><td>${ep(e)}</td><td>${esc(e.title)}${has ? "<span class='tag'>has label</span>" : ""}</td>
-        <td class="act">${has ? "" : `<button onclick="setRule('add','episode',${e.key})">Add</button>`}</td></tr>`;
-    }).join("") + "</table>";
+    const j = await api(`/api/episodes?key=${key}&name=${encodeURIComponent(current.name)}`);
+    const seasons = [...new Set(j.episodes.map(e => e.season))];
+    box.innerHTML = seasons.map(sn => {
+      const eps = j.episodes.filter(e => e.season === sn), fresh = eps.filter(e => !e.has);
+      return `<details><summary>Season ${sn} <span class="muted">(${eps.length - fresh.length} of ${eps.length} in list)</span>
+        ${fresh.length ? `<button onclick="event.preventDefault();addItems(${JSON.stringify(fresh.map(e => ({kind: "episode", key: e.key}))).replace(/"/g, "&quot;")},'season ${sn}')">Add season</button>` : ""}</summary>` +
+        eps.map(e => `<div>${ep(e)} ${esc(e.title)} ${e.has ? '<span class="tag in">in list</span>'
+          : `<button onclick="addItems([{kind:'episode',key:${e.key}}])">Add</button>`}</div>`).join("") + "</details>";
+    }).join("");
   });
 }
 
-async function startRun(mode, force = false) {
+async function addItems(items, what) {
+  if (!items.length) return;
+  if (items.length > 1 && !confirm(`Add ${what || plural(items.length, "item")} (${plural(items.length, "item")}) to ${current.name}?`)) return;
   await guarded(async () => {
-    try { await api("/api/run", {mode, force}); }
-    catch (e) {
-      if (!force && /may be running/.test(e.message) && confirm(e.message + "\n\nRun anyway?")) return startRun(mode, true);
-      throw e;
-    }
-    pollRun();
+    msg(`Adding ${plural(items.length, "item")}…`, "note");
+    const j = await api("/api/add", {name: current.name, items});
+    await reloadList();
+    document.querySelectorAll("[id^=pick]").forEach(b => { if (b.id !== "pick") b.innerHTML = ""; });
+    msg(`Added ${plural(j.added, "item")} to ${esc(current.name)}. Saved; it reaches the playlists at the next update.`);
   });
 }
-let polling = false;
-async function pollRun() {
-  if (polling) return;
-  polling = true;
-  try {
-    for (;;) {
-      const j = await api("/api/run");
-      if (!j.started) break;
-      $("runBox").hidden = false;
-      const mode = j.mode === "rules" ? "Rules + playlists" : "Playlists";
-      $("runStatus").textContent = j.running ? `${mode}: running since ${new Date(j.started * 1000).toLocaleTimeString()}…`
-        : `${mode}: ${j.code === 0 ? "finished" : "FAILED (exit " + j.code + ")"} at ${new Date(j.finished * 1000).toLocaleTimeString()}`;
-      const log = $("runLog"), atEnd = log.scrollTop + log.clientHeight >= log.scrollHeight - 20;
-      log.textContent = j.log.join("\n");
-      if (atEnd) log.scrollTop = log.scrollHeight;
-      $("runPl").disabled = $("runAll").disabled = j.running;
-      if (!j.running) { loadItems().catch(() => {}); break; }
-      await new Promise(r => setTimeout(r, 2000));
-    }
-  } finally { polling = false; }
-}
 
-$("label").onchange = () => { label = $("label").value; $("results").innerHTML = ""; guarded(loadItems); };
-$("go").onclick = doSearch;
-$("q").onkeydown = e => { if (e.key === "Enter") doSearch(); };
-$("runPl").onclick = () => startRun("playlists");
-$("runAll").onclick = () => startRun("rules");
-$("newLabel").onclick = () => { $("dlgForm").reset(); $("dlg").showModal(); };
-$("nlLabel").oninput = () => { $("nlName").placeholder = $("nlLabel").value.replace(/^Holiday-/, "") || "Hanukkah"; };
-$("dlg").onclose = () => {
-  if ($("dlg").returnValue !== "ok") return;
+let searchTimer = null, searchSeq = 0;
+$("q").oninput = () => {
+  showAllMovies = false;
+  clearTimeout(searchTimer);
+  const q = $("q").value.trim();
+  if (q.length < 3) { epMatches = []; renderPicker(); return; }
+  renderPicker();
+  searchTimer = setTimeout(async () => {
+    const seq = ++searchSeq;
+    try {
+      const j = await api("/api/episodes/search?q=" + encodeURIComponent(q));
+      if (seq === searchSeq) { epMatches = j.episodes; renderPicker(); }
+    } catch (e) { msg(esc(e.message), "err"); }
+  }, 350);
+};
+$("clearQ").onclick = () => { $("q").value = ""; epMatches = []; showAllMovies = false; renderPicker(); };
+
+// ------------------------------------------------------- new list, copy --
+$("pick").onchange = () => { select($("pick").value); guarded(showCurrent); };
+$("newList").onclick = () => { $("formNew").reset(); $("dlgNew").showModal(); };
+$("dlgNew").onclose = () => {
+  if ($("dlgNew").returnValue !== "ok") return;
   guarded(async () => {
-    const l = $("nlLabel").value.trim(), name = $("nlName").value.trim() || $("nlLabel").value.replace(/^Holiday-/, "").trim();
-    await api("/api/labels", {label: l, playlist: name});
-    label = l;
-    await loadLabels(); await loadItems();
-    msg(`Created ${esc(l)}. Add movies or shows below, then update playlists.`);
+    const j = await api("/api/lists", {name: $("newName").value.trim()});
+    await loadOverview();
+    $("pick").value = "list:" + j.name; select($("pick").value);
+    await showCurrent();
+    loadStatus();
+    msg(`Created ${esc(j.name)}. Add shows, episodes or movies below.`);
+  });
+};
+$("copyBtn").onclick = () => {
+  $("formCopy").reset();
+  $("copyFrom").textContent = current.name;
+  $("copyName").value = current.name.replace(/ (Movies|Episodes)$/, "") + " (copy)";
+  $("dlgCopy").showModal();
+};
+$("dlgCopy").onclose = () => {
+  if ($("dlgCopy").returnValue !== "ok") return;
+  guarded(async () => {
+    msg("Copying…", "note");
+    const j = await api("/api/copy", {source: current.name, sourceType: current.type, name: $("copyName").value.trim()});
+    await loadOverview();
+    $("pick").value = "list:" + j.name; select($("pick").value);
+    await showCurrent();
+    loadStatus();
+    msg(`Copied ${plural(j.added, "item")} into the new list ${esc(j.name)}.`);
   });
 };
 
-guarded(async () => { await loadLabels(); await loadItems(); pollRun(); });
+guarded(async () => { loadStatus(); await loadOverview(); await showCurrent(); });
 </script>
 </body>
 </html>
