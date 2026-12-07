@@ -10,13 +10,22 @@ Tunarr as custom shows). Run it after editing the YAML; it is safe to re-run:
   - a channel's schedule is only re-applied when its definition changed,
     because applying a schedule restarts the channel's lineup
   - channels not in the YAML are never touched
+  - when anything changed, the Plex guide is reloaded (plex_tunarr_dvr.py),
+    since Plex otherwise keeps showing the old lineup until its daily refresh
+  - a channel with a season (e.g. Halloween) is hidden outside its dates:
+    Tunarr's stealth flag drops it from the tuner lineup and guide, and
+    scripts/plex_tunarr_dvr.py is re-run so Plex shows or hides it
 
 Then run scripts/plex_tunarr_dvr.py so Plex maps any new channels.
+
+Run daily with --seasons-only (cron) to switch seasonal channels on and off
+without touching any schedules.
 
 Reads IP_ADDRESS from the mediabox .env (Tunarr at http://IP_ADDRESS:8001).
 """
 
 import argparse
+import datetime
 import hashlib
 import json
 import os
@@ -303,6 +312,55 @@ def offline_logo(tunarr, ch, frames):
     print("   🖼️  off-air screen now shows the channel logo (1080p)")
 
 
+def _month_day(value):
+    month, day = (int(part) for part in str(value).split('-'))
+    datetime.date(2000, month, day)    # rejects 13-01, 02-30 (2000 allows 02-29)
+    return month, day
+
+
+def in_season(channel, today):
+    """True if the channel should be on today. season: {from: MM-DD, to: MM-DD},
+    both days included; a range like 11-20 to 01-06 runs over New Year."""
+    season = channel.get('season')
+    if not season:
+        return True
+    start, end = _month_day(season['from']), _month_day(season['to'])
+    day = (today.month, today.day)
+    if start <= end:
+        return start <= day <= end
+    return day >= start or day <= end
+
+
+def apply_season(tunarr, ch, channel, today):
+    """Hide the channel (Tunarr stealth) outside its season. Returns True if
+    the channel was switched on or off."""
+    if not ch.get('id'):
+        return False
+    stealth = not in_season(channel, today)
+    full = tunarr.call('GET', f"/api/channels/{ch['id']}")
+    if bool(full.get('stealth')) == stealth:
+        if channel.get('season'):
+            print("   off season - hidden" if stealth else "   in season - on")
+        return False
+    verb = 'hiding (off season)' if stealth else 'showing (in season)'
+    if tunarr.dry_run:
+        print(f"   [DRY RUN] would be {verb}")
+        return True
+    full['stealth'] = stealth
+    tunarr.call('PUT', f"/api/channels/{ch['id']}", full, write=True)
+    print(f"   {'🙈' if stealth else '🎉'} {verb}")
+    return True
+
+
+def update_plex(dry_run):
+    """Plex only lists channels on Tunarr's tuner lineup, which leaves out
+    stealth channels; re-map so it drops or adds them. This also reloads the
+    Plex guide, which otherwise only re-reads Tunarr's XMLTV once a day."""
+    print("🔁 Updating the Plex channel map...", flush=True)
+    cmd = [sys.executable, os.path.join(HERE, 'plex_tunarr_dvr.py')] + (['--dry-run'] if dry_run else [])
+    return subprocess.run(cmd).returncode
+
+
 def apply_schedule(tunarr, channel_id, schedule):
     # Tunarr carries each slot's position over when a schedule is edited, so
     # e.g. changing a show's order would keep its old place. Start clean.
@@ -328,6 +386,10 @@ def main():
     parser.add_argument('--only', action='append', help='Only process this channel (repeatable)')
     parser.add_argument('--force', action='store_true', help='Re-apply schedules even if unchanged (restarts lineups)')
     parser.add_argument('--dry-run', action='store_true', help='Show what would change without changing Tunarr')
+    parser.add_argument('--seasons-only', action='store_true',
+                        help='Only switch seasonal channels on or off for today (for a daily cron job)')
+    parser.add_argument('--date', type=datetime.date.fromisoformat, default=datetime.date.today(),
+                        help='Pretend today is YYYY-MM-DD (to check seasons)')
     args = parser.parse_args()
 
     config = yaml.safe_load(open(args.config))
@@ -341,6 +403,30 @@ def main():
     except (OSError, ValueError):
         frames = {}
 
+    for channel in config['channels']:
+        try:
+            in_season(channel, args.date)
+        except (KeyError, TypeError, ValueError):
+            sys.exit(f"❌ {channel['name']}: season needs from: and to: as MM-DD, got {channel['season']!r}")
+
+    if args.seasons_only:
+        try:
+            existing = tunarr.call('GET', '/api/channels')
+        except (RuntimeError, urllib.error.URLError) as e:
+            sys.exit(f"❌ Can't talk to Tunarr at {args.tunarr_url}: {e}")
+        by_name = {c['name'].strip(): c for c in existing}
+        switched = False
+        for channel in config['channels']:
+            if not channel.get('season') or (args.only and channel['name'] not in args.only):
+                continue
+            ch = by_name.get(channel['name'])
+            if not ch:
+                print(f"📺 {channel['name']}\n   ⚠️  not in Tunarr yet - run without --seasons-only")
+                continue
+            print(f"📺 {channel['name']} ({channel['season']['from']} to {channel['season']['to']})")
+            switched |= apply_season(tunarr, ch, channel, args.date)
+        return update_plex(args.dry_run) if switched else 0
+
     try:
         source = plex_media_source(tunarr)
         print("📚 Reading Tunarr's TV show index...")
@@ -349,7 +435,7 @@ def main():
     except (RuntimeError, urllib.error.URLError) as e:
         sys.exit(f"❌ Can't talk to Tunarr at {args.tunarr_url}: {e}")
 
-    cache, failures = {}, 0
+    cache, failures, switched = {}, 0, False
     for channel in config['channels']:
         if args.only and channel['name'] not in args.only:
             continue
@@ -361,6 +447,7 @@ def main():
                 continue
             ch, created = find_or_create_channel(tunarr, channel, existing)
             offline_logo(tunarr, ch, frames)
+            switched |= apply_season(tunarr, ch, channel, args.date)
             if not created and not args.force and state.get(ch['id']) == signature:
                 print("   unchanged")
                 continue
@@ -369,6 +456,7 @@ def main():
                 continue
             count = apply_schedule(tunarr, ch['id'], schedule)
             state[ch['id']] = signature
+            switched = True    # new lineup: Plex's guide is stale until reloaded
             print(f"   ✅ {len(schedule['slots'])} slots, {count} programs scheduled (rebuilt daily)")
         except (LookupError, ValueError, RuntimeError) as e:
             failures += 1
@@ -379,6 +467,8 @@ def main():
             json.dump(state, f, indent=1)
         with open(args.frames, 'w') as f:
             json.dump(frames, f, indent=1)
+    if switched:
+        update_plex(args.dry_run)
     if failures:
         print(f"⚠️  {failures} channel(s) had problems - see above")
         return 1

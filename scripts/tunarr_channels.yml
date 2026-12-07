@@ -22,6 +22,11 @@
 ##   Gaps show the channel logo. 30 made guide-friendly half hours but left
 ##   up to 30 min of off-air screen after each episode.
 ##
+## season: {from: "MM-DD", to: "MM-DD"} - the channel is on only between these
+##   days (both included; may run over New Year) and hidden from Plex the rest
+##   of the year. A daily cron job (tunarr_channels.py --seasons-only) switches
+##   it. Quote the dates.
+##
 ## Channels not listed here are left alone.
 ## After adding a channel, run scripts/plex_tunarr_dvr.py to map it in Plex.
 
@@ -40,6 +45,7 @@ channels:
 
   - name: Holiday
     number: 3
+    season: {from: "11-20", to: "12-31"}
     order: shuffle
     slots:
       - {playlist: Holiday Season Movies, weight: 80}
@@ -47,6 +53,7 @@ channels:
 
   - name: Kids Holiday
     number: 4
+    season: {from: "11-20", to: "12-31"}
     order: shuffle
     slots:
       - {playlist: Kids Holiday Season Movies, weight: 80}
@@ -165,6 +172,7 @@ channels:
 
   - name: Halloween
     number: 14
+    season: {from: "10-01", to: "10-31"}
     order: shuffle
     slots:
       - {playlist: Halloween Movies, weight: 80}
