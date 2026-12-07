@@ -579,10 +579,12 @@ def apply_in_plex(item, kind, label, add):
 
 # ---------------------------------------------------------------- tunarr ---
 
-def tunarr(method, path):
+def tunarr(method, path, body=None):
     if not TUNARR_URL:
         return None
-    req = urllib.request.Request(TUNARR_URL + path, method=method)
+    req = urllib.request.Request(TUNARR_URL + path, method=method,
+                                 data=json.dumps(body).encode() if body is not None else None,
+                                 headers={"Content-Type": "application/json"} if body is not None else {})
     try:
         with urllib.request.urlopen(req, timeout=120) as resp:
             raw = resp.read()
@@ -601,6 +603,63 @@ def tunarr_copies():
     except (OSError, ValueError):
         return {}
     return {str(s["syncExternalPlaylistId"]): s for s in shows if s.get("syncExternalPlaylistId")}
+
+
+COUNTS_FILE = os.path.join(CONFIG, "tunarr_counts.json")
+
+
+def fit_slots():
+    """Keep "play the whole playlist" slots whole. A Tunarr slot plays a set
+    number of items from a playlist; one set to the playlist's full size when
+    it was made (e.g. a franchise in a marathon) would fall behind when the
+    playlist grows. Each pass, a slot whose count equals the playlist's size
+    last time is moved to the new size. Returns lines for the log."""
+    if not TUNARR_URL:
+        return []
+    sizes = {s["id"]: (s["name"], s.get("contentCount") or 0) for s in tunarr("GET", "/api/custom-shows") or []}
+    try:
+        before = json.load(open(COUNTS_FILE))
+    except (OSError, ValueError):
+        before = {}
+    log = []
+    for ch in tunarr("GET", "/api/channels") or []:
+        schedule = ((tunarr("GET", f"/api/channels/{ch['id']}/schedule") or {}).get("schedule")) or {}
+        if schedule.get("type") != "random":
+            continue
+        changed = []
+        for slot in schedule.get("slots") or []:
+            spec = slot.get("durationSpec") or {}
+            sid = slot.get("customShowId")
+            if slot.get("type") != "custom-show" or spec.get("type") != "dynamic" or sid not in sizes:
+                continue
+            name, now = sizes[sid]
+            was = before.get(sid)
+            if was and now and now != was and spec.get("programCount") == was:
+                spec["programCount"] = now
+                changed.append(f"{name} {was} -> {now}")
+        if changed:
+            # Keeps each slot's place (no schedule reset), like saving the slots in Tunarr
+            preview = tunarr("POST", f"/api/channels/{ch['id']}/schedule-slots", {"schedule": schedule})
+            tunarr("POST", f"/api/channels/{ch['id']}/programming", {
+                "type": "random", "programs": [i["id"] for i in preview["lineup"] if i.get("id")],
+                "schedule": schedule, "seed": preview["seed"], "discardCount": preview["discardCount"],
+                "rebuildEachCycle": True})
+            log.append(f"Tunarr channel {ch['number']} {ch['name']}: whole-playlist slots resized ({', '.join(changed)})")
+    write_atomic(COUNTS_FILE, json.dumps({sid: n for sid, (_, n) in sizes.items()}, indent=1))
+    for line in log:
+        print(line, flush=True)
+    return log
+
+
+def _fit_slots_forever():
+    """Tunarr re-copies playlists every few hours (and Kometa runs at 5 AM),
+    so check every 20 minutes."""
+    while True:
+        try:
+            fit_slots()
+        except Exception as e:  # noqa: BLE001
+            print(f"Slot check failed: {e}", flush=True)
+        time.sleep(1200)
 
 
 def next_tunarr_copy(after):
@@ -1174,6 +1233,10 @@ def _sync_tunarr():
             run["log"].append(f"  {c['name']}: copied")
         except (OSError, ValueError) as e:
             run["log"].append(f"  {c['name']}: failed ({e})")
+    try:
+        run["log"].extend(fit_slots())
+    except Exception as e:  # noqa: BLE001
+        run["log"].append(f"Tunarr slot check failed: {e}")
 
 
 def run_status():
@@ -1263,6 +1326,7 @@ def main():
         print(f"Migration skipped: {e}", flush=True)
     # Build the picker's library now, so the first page load doesn't wait
     threading.Thread(target=lambda: library(), daemon=True).start()
+    threading.Thread(target=_fit_slots_forever, daemon=True).start()
     print(f"Kometa Lists on port {PORT}", flush=True)
     ThreadingHTTPServer(("0.0.0.0", PORT), Handler).serve_forever()
 
