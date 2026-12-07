@@ -161,18 +161,6 @@ channels:
       - show: Doctor Who (2023)
       - show: Doctor Who
 
-  - name: Movie Marathons
-    number: 13
-    distribution: sequential     # one franchise start to finish, then the next
-    slots:
-      - playlist: Marathon - Star Wars
-      - playlist: Marathon - Wizarding World
-      - playlist: Marathon - Middle-earth
-      - playlist: Marathon - Jurassic Park
-      - playlist: Marathon - Indiana Jones
-      - playlist: Marathon - Mission Impossible
-      - playlist: Marathon - Fast and Furious
-
   - name: Halloween
     number: 14
     season: {holiday: Halloween}   # Halloween's window in the Kometa Lists app

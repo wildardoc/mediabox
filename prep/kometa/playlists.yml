@@ -14,8 +14,9 @@
 ##   - Marvel Movies (an outside list: TMDb's MCU keyword) and lists made there
 ##
 ## This file keeps the rest: Kids Animated Movies (edited in the app too; its
-## automatic rule is in list_rules_movies.yml), Star Trek Movies and the
-## Movie Marathons franchises.
+## automatic rule is in list_rules_movies.yml), Star Trek Movies.
+## (The Movie Marathons franchises were dropped 2026-12-06: they become
+## outside lists made in the app.)
 ##
 ## Tunarr channels are managed by scripts/tunarr_channels.py
 ## (scripts/tunarr_channels.yml).
@@ -33,8 +34,6 @@ playlists:
   # always/never-include. It's written to manual_playlists.yml.
 
   # ---- Movie parts of the themed Tunarr channels (scripts/tunarr_channels.yml) ----
-  # Each franchise is its own playlist so the Movie Marathons channel can play
-  # one franchise start to finish, in release order, before moving on.
   Star Trek Movies:
     template: {name: Channel Movies, what: "Star Trek films (Original Series, Next Generation, Kelvin)"}
     plex_search:
@@ -50,45 +49,3 @@ playlists:
         label: List-Kids Animated Movies
       sort_by: release.asc
       validate: false              # the label is new until the first run
-  Marathon - Star Wars:
-    template: {name: Channel Movies, what: Star Wars saga and Star Wars Story films}
-    plex_search:
-      any:
-        collection: [Star Wars Collection, Star Wars Anthology Series, A Star Wars Story collection]
-      sort_by: release.asc
-  Marathon - Wizarding World:
-    template: {name: Channel Movies, what: Harry Potter and Fantastic Beasts}
-    plex_search:
-      any:
-        collection: [Harry Potter Collection, Fantastic Beasts Collection]
-      sort_by: release.asc
-  Marathon - Middle-earth:
-    template: {name: Channel Movies, what: The Lord of the Rings and The Hobbit}
-    plex_search:
-      any:
-        collection: [The Lord of the Rings Collection, The Hobbit Collection]
-      sort_by: release.asc
-  Marathon - Jurassic Park:
-    template: {name: Channel Movies, what: Jurassic Park and Jurassic World}
-    plex_search:
-      any:
-        collection: Jurassic Park Collection
-      sort_by: release.asc
-  Marathon - Indiana Jones:
-    template: {name: Channel Movies, what: Indiana Jones}
-    plex_search:
-      any:
-        collection: Indiana Jones Collection
-      sort_by: release.asc
-  Marathon - Mission Impossible:
-    template: {name: Channel Movies, what: "Mission: Impossible"}
-    plex_search:
-      any:
-        collection: "Mission: Impossible Collection"
-      sort_by: release.asc
-  Marathon - Fast and Furious:
-    template: {name: Channel Movies, what: The Fast and the Furious}
-    plex_search:
-      any:
-        collection: The Fast and the Furious Collection
-      sort_by: release.asc
