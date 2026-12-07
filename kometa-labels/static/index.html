@@ -30,6 +30,9 @@ button:disabled { opacity: 0.5; cursor: default; }
 .tag.auto { background: #e6e0f6; }
 .tag.rm { background: #fde2e2; }
 .tag.in { background: #2f6f8a; color: white; }
+.rot input[type=text] { width: 4.2em; }
+.rot td { vertical-align: middle; }
+tr.now { background: #e3f6df; }
 .muted { color: #4a6a78; font-size: 0.9em; }
 pre { background: #e8f4f8; padding: 0.7em 1em; border-radius: 4px; overflow: auto; max-height: 22em; font-size: 0.85em; }
 dialog { border: 1px solid #6a9fb5; border-radius: 6px; background: #f4fbfd; max-width: 32em; }
@@ -231,9 +234,10 @@ async function loadOverview() {
   const sel = $("pick"), opt = (type, name, text) =>
     `<option value="${esc(type + ":" + name)}">${esc(text)}</option>`;
   const lists = overview.lists;
-  sel.innerHTML =
+  sel.innerHTML = `<option value="rotation:">Holiday rotation (dates and lists)</option>` +
     `<optgroup label="Lists you edit here">${lists.filter(l => l.group === "Lists").map(l => opt("list", l.name, l.name)).join("")}</optgroup>` +
     `<optgroup label="Holiday lists you edit here">${lists.filter(l => l.group === "Holidays").map(l => opt("list", l.name, l.name)).join("")}</optgroup>` +
+    `<optgroup label="Kids holiday lists you edit here">${lists.filter(l => l.group === "Kids Holidays").map(l => opt("list", l.name, l.name)).join("")}</optgroup>` +
     `<optgroup label="Kometa playlists (rules and outside lists: view only for now)">${overview.kometa.map(p => opt("playlist", p.title, p.title)).join("")}</optgroup>` +
     `<optgroup label="Your Plex playlists (edit these in Plex)">${overview.plex.map(p => opt("playlist", p.title, p.title)).join("")}</optgroup>`;
   const want = new URLSearchParams(location.search).get("show") || (current ? current.type + ":" + current.name : "list:" + (lists[0]?.name ?? ""));
@@ -244,6 +248,7 @@ function select(value) {
   const i = value.indexOf(":"), type = value.slice(0, i), name = value.slice(i + 1);
   const info = type === "list" ? overview.lists.find(l => l.name === name)
              : [...overview.kometa, ...overview.plex].find(p => p.title === name);
+  if (type === "rotation") { current = {type, name: "Holiday rotation", info: {}}; history.replaceState(null, "", "?show=rotation:"); return; }
   current = {type, name, info, kometa: type === "playlist" && overview.kometa.some(p => p.title === name)};
   history.replaceState(null, "", "?show=" + encodeURIComponent(value));
 }
@@ -257,12 +262,14 @@ function playlistLine(p) {
 async function showCurrent() {
   msg("");
   const c = current;
+  if (c.type === "rotation") return showRotation();
+  $("copyBtn").hidden = false;
   $("title").textContent = c.name;
   $("items").innerHTML = "<p class='muted'>Loading…</p>";
   $("keptOut").innerHTML = "";
   $("addPanel").hidden = c.type !== "list";
   $("copyBtn").textContent = c.type === "list" ? "Copy this list…" : "Copy into a new list…";
-  $("delBtn").hidden = !(c.type === "list" && !c.info.builtin);
+  $("delBtn").hidden = !(c.type === "list" && !c.info.builtin && !c.info.auto);
   const ext = c.type === "list" && c.info.type === "external";
   $("showsBox").hidden = ext;
   $("addHead").textContent = ext ? "Always include more movies" : "Add to this list";
@@ -601,6 +608,72 @@ $("dlgCopy").onclose = () => {
     msg(`Copied ${plural(j.added, "item")} into the new list ${esc(j.name)}.`);
   });
 };
+
+// ---- Holiday rotation page
+let rot = null;
+async function showRotation() {
+  $("title").textContent = "Holiday rotation";
+  $("addPanel").hidden = true; $("delBtn").hidden = true; $("copyBtn").hidden = true;
+  $("keptOut").innerHTML = "";
+  rot = await api("/api/rotation");
+  $("info").innerHTML = `<p>The <b>Holiday Season</b> and <b>Kids Holiday Season</b> playlists play one holiday at a time.
+    In each holiday's window they hold that holiday's list (movies and episodes); between windows they keep the last one.
+    The Tunarr channels <b>Holiday</b> and <b>Kids Holiday</b> are on only during these windows (switched each morning at 4:15),
+    and <b>Halloween</b> during Halloween's window.</p>
+    <p class="muted">Dates are month-day (MM-DD), both days included; a window may run over New Year. Windows can't overlap.
+    ${rot.now ? `Today is in <b>${esc(rot.now)}</b>.` : "Today isn't in any window."}</p>`;
+  drawRotation();
+}
+function drawRotation() {
+  const opts = (v) => `<option value="">(nothing)</option>` +
+    rot.lists.map(n => `<option${n === v ? " selected" : ""}>${esc(n)}</option>`).join("");
+  let h = `<table class="rot"><tr><th>On</th><th>Holiday</th><th>From</th><th>To</th><th>Holiday Season plays</th><th>Kids Holiday Season plays</th><th></th></tr>`;
+  rot.rows.forEach((r, i) => {
+    h += `<tr class="${r.holiday === rot.now ? "now" : ""}">
+      <td><input type="checkbox" ${r.on ? "checked" : ""} onchange="rot.rows[${i}].on=this.checked"></td>
+      <td>${esc(r.holiday)}</td>
+      <td><input type="text" value="${esc(r.from)}" onchange="rot.rows[${i}].from=this.value.trim()"></td>
+      <td><input type="text" value="${esc(r.to)}" onchange="rot.rows[${i}].to=this.value.trim()"></td>
+      <td><select onchange="rot.rows[${i}].main=this.value||null">${opts(r.main)}</select></td>
+      <td><select onchange="rot.rows[${i}].kids=this.value||null">${opts(r.kids)}</select></td>
+      <td class="act"><button class="del" onclick="rot.rows.splice(${i},1);drawRotation()">Remove</button></td></tr>`;
+  });
+  h += `</table>
+  <div class="bar" style="margin:0.6em 0">
+    <button class="primary" onclick="saveRotation()">Save rotation</button>
+    <button onclick="showRotation()">Undo changes</button>
+    <span style="flex:1"></span>
+    <input id="newHoliday" placeholder="New holiday, e.g. St. Patrick's Day" size="28">
+    <button onclick="addHoliday()">Add holiday…</button>
+  </div>
+  <p class="muted">Removing a holiday here keeps its lists (delete them from the list menu if you like); turning one off just skips it.
+  Adding a holiday makes two empty lists, <i>&lt;holiday&gt;</i> and <i>Kids &lt;holiday&gt;</i>, to fill from the list menu.</p>`;
+  $("items").innerHTML = h;
+}
+function saveRotation() {
+  guarded(async () => {
+    rot.rows.sort((a, b) => a.from.localeCompare(b.from));
+    await api("/api/rotation", {rows: rot.rows});
+    loadStatus();
+    await showRotation();
+    msg("Rotation saved. Kometa changes the playlists at its next run; Tunarr's holiday channels switch on or off at 4:15 each morning.");
+  });
+}
+function addHoliday() {
+  guarded(async () => {
+    const name = $("newHoliday").value.trim();
+    if (!name) return msg("Type the holiday's name first.", "err");
+    if (rot.rows.some(r => r.holiday === name)) return msg(`${esc(name)} is already in the rotation.`, "err");
+    const j = await api("/api/rotation/lists", {holiday: name});
+    const keep = rot.rows;
+    await loadOverview();       // the new lists, for the menus
+    $("pick").value = "rotation:"; select("rotation:");
+    rot = await api("/api/rotation");
+    rot.rows = keep.concat([{holiday: name, from: "", to: "", main: j.main, kids: j.kids, on: true}]);
+    drawRotation();
+    msg(`Added ${esc(name)}${j.made.length ? ` and made the lists ${j.made.map(esc).join(" and ")}` : ""}. Fill in its dates, then <b>Save rotation</b>.`, "note");
+  });
+}
 
 guarded(async () => { loadStatus(); await loadOverview(); await showCurrent(); });
 </script>

@@ -26,6 +26,9 @@
 ##   days (both included; may run over New Year) and hidden from Plex the rest
 ##   of the year. Several ranges: a list of them. A daily cron job
 ##   (tunarr_channels.py --seasons-only) switches it. Quote the dates.
+##   season: rotation - on during every holiday window of the holiday rotation
+##   (Kometa Lists app, Holiday rotation page); season: {holiday: Halloween} -
+##   on during that holiday's window there.
 ##
 ## Channels not listed here are left alone.
 ## After adding a channel, run scripts/plex_tunarr_dvr.py to map it in Plex.
@@ -45,11 +48,7 @@ channels:
 
   - name: Holiday
     number: 3
-    season:                      # the Holiday Season windows in kometa/playlists.yml
-      - {from: "10-01", to: "01-04"}   # Halloween, Thanksgiving, Christmas, New Year's
-      - {from: "02-01", to: "02-14"}   # Valentine's Day
-      - {from: "03-20", to: "04-30"}   # Easter
-      - {from: "06-23", to: "07-11"}   # Fourth of July
+    season: rotation             # on during the holiday windows set in the Kometa Lists app
     order: shuffle
     slots:
       - {playlist: Holiday Season Movies, weight: 80}
@@ -57,11 +56,7 @@ channels:
 
   - name: Kids Holiday
     number: 4
-    season:                      # the Holiday Season windows in kometa/playlists.yml
-      - {from: "10-01", to: "01-04"}   # Halloween, Thanksgiving, Christmas, New Year's
-      - {from: "02-01", to: "02-14"}   # Valentine's Day
-      - {from: "03-20", to: "04-30"}   # Easter
-      - {from: "06-23", to: "07-11"}   # Fourth of July
+    season: rotation             # on during the holiday windows set in the Kometa Lists app
     order: shuffle
     slots:
       - {playlist: Kids Holiday Season Movies, weight: 80}
@@ -180,7 +175,7 @@ channels:
 
   - name: Halloween
     number: 14
-    season: {from: "10-01", to: "10-31"}
+    season: {holiday: Halloween}   # Halloween's window in the Kometa Lists app
     order: shuffle
     slots:
       - {playlist: Halloween Movies, weight: 80}

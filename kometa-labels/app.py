@@ -122,14 +122,27 @@ SOURCES = {
 }
 
 HOLIDAY_AUTO = "Kometa's holiday rules (IMDb and MDBList lists, IMDb keywords, holiday words in titles)"
+# The holidays as they were set up in playlists.yml: name, label tag, rotation
+# window, and the words the kids' rotation looked for in episode titles.
+# Used once, to move the holidays into the app (see migrate()).
+HOLIDAYS_SEED = [
+    ("New Year's", "NewYears", "12-26", "01-04", ["new year"]),
+    ("Valentine's Day", "Valentines", "02-01", "02-14", ["valentine"]),
+    ("Easter", "Easter", "03-20", "04-30", ["easter"]),
+    ("Fourth of July", "July4th", "06-23", "07-11", ["fourth of july", "4th of july", "independence day"]),
+    ("Halloween", "Halloween", "10-01", "10-31", ["halloween", "trick or treat"]),
+    ("Thanksgiving", "Thanksgiving", "11-01", "11-28", ["thanksgiving"]),
+    ("Christmas", "Christmas", "11-29", "12-25", ["christmas", "xmas", "santa", "holiday", "reindeer", "snowman", "grinch"]),
+]
+# The kids' rotation used to pick by rating; the kids lists start from that.
+KIDS_MOVIE_RATINGS = {"G", "TV-G", "TV-Y", "TV-Y7", "Not Rated"}
+KIDS_SHOW_RATINGS = {"TV-Y", "TV-Y7", "TV-G"}
+KIDS_GENRES = {"Animation", "Kids", "Family"}
+ROTATIONS = (("main", "Holiday Season"), ("kids", "Kids Holiday Season"))
+
 # Lists whose playlists are defined in playlists.yml (by hand). Lists made in
-# the app are added to the state file and their playlists generated.
+# the app (and the holidays) are in the state file and their playlists generated.
 BUILTIN_LISTS = {
-    **{name: {"label": f"Holiday-{tag}", "movies": f"{name} Movies", "episodes": f"{name} Episodes",
-              "auto": HOLIDAY_AUTO, "defined_in": "playlists.yml", "group": "Holidays"}
-       for name, tag in [("New Year's", "NewYears"), ("Valentine's Day", "Valentines"), ("Easter", "Easter"),
-                         ("Fourth of July", "July4th"), ("Halloween", "Halloween"),
-                         ("Thanksgiving", "Thanksgiving"), ("Christmas", "Christmas")]},
     "Kids Animated Movies": {
         "label": "List-Kids Animated Movies", "movies": "Kids Animated Movies", "episodes": None,
         "auto": "new animated movies rated G, PG, TV-G, TV-Y or TV-Y7, except holiday titles "
@@ -160,6 +173,7 @@ def load_state():
     state.setdefault("rules", [])    # [{label, action, kind, key, title, year, show, season, episode}]
     state.setdefault("changes", [])  # [{ts, text}], newest last
     state.setdefault("done", [])     # one-time migrations already run
+    state.setdefault("rotation", []) # [{holiday, from, to, main, kids, on}] (MM-DD dates)
     # Labels made by the first version of the app become lists
     for label, info in state.pop("labels", {}).items():
         name = info.get("playlist") or label
@@ -173,8 +187,8 @@ def all_lists(state):
     for name, info in BUILTIN_LISTS.items():
         lists[name] = dict(info, name=name, builtin=True, type="label")
     for name, info in state["lists"].items():
-        lists[name] = dict(info, name=name, builtin=False, auto=None, type=info.get("type", "label"),
-                           defined_in="manual_playlists.yml", group="Lists")
+        lists[name] = dict(info, name=name, builtin=False, auto=info.get("auto"), type=info.get("type", "label"),
+                           defined_in="manual_playlists.yml", group=info.get("group", "Lists"))
     return lists
 
 
@@ -327,8 +341,54 @@ def outside_file(lists):
                                         allow_unicode=True, width=1000)
 
 
-def playlist_file(lists, rules=()):
-    playlists = {}
+def md(value):
+    """'12-26' -> (12, 26), checking it's a real day."""
+    m, d = (int(x) for x in str(value).split("-"))
+    datetime.date(2000, m, d)
+    return m, d
+
+
+def window_days(row):
+    """Every (month, day) in a holiday's window; it may run over New Year."""
+    start, end = md(row["from"]), md(row["to"])
+    days, d = set(), datetime.date(2000, *start)
+    while True:
+        days.add((d.month, d.day))
+        if (d.month, d.day) == end:
+            return days
+        d += datetime.timedelta(days=1)
+        if d.year > 2000:
+            d = datetime.date(2000, 1, 1)
+
+
+def rotation_playlists(state):
+    """The rotating playlists: one definition per holiday and rotation, each
+    writing the shared playlist only during its window (Kometa schedule)."""
+    lists = all_lists(state)
+    out = {}
+    for row in state["rotation"]:
+        if not row.get("on", True):
+            continue
+        window = "range({}-{})".format(row["from"].replace("-", "/"), row["to"].replace("-", "/"))
+        for feed, prefix in ROTATIONS:
+            info = lists.get(row.get(feed) or "")
+            if not info or info.get("type") == "external":
+                continue
+            # Tunarr reads these, so they're never deleted: between windows (or if a
+            # holiday finds nothing) they keep the previous holiday's content
+            common = {"name": None, "sync_mode": "sync", "delete_below_minimum": False, "schedule": window}
+            out[f"{prefix}: {row['holiday']} Movies"] = dict(common, name=f"{prefix} Movies", libraries=MOVIES,
+                summary=f"{prefix}: movies for the current holiday (rotates automatically; Kometa Lists)",
+                plex_search={"all": {"label": info["label"]}, "sort_by": "release.desc", "validate": False})
+            out[f"{prefix}: {row['holiday']} Episodes"] = dict(common, name=f"{prefix} Episodes", libraries=TV,
+                summary=f"{prefix}: TV episodes for the current holiday (rotates automatically; Kometa Lists)",
+                plex_search={"type": "episode", "all": {"episode_label": info["label"]},
+                             "sort_by": "title.asc", "validate": False})
+    return out
+
+
+def playlist_file(lists, rules=(), rotation=None):
+    playlists = dict(rotation or {})
     for name, info in sorted(lists.items()):
         label = info["label"]
         if info.get("type") == "external":
@@ -357,7 +417,7 @@ def playlist_file(lists, rules=()):
             "plex_search": {"all": {"title.is": "Kometa Labels placeholder - matches nothing"}},
         }
     head = HEADER.format(port=PORT, state="labeler.json",
-                         what="Playlists for lists made in the app (<name> Movies / <name> Episodes).")
+                         what="Playlists for lists made in the app, and the holiday rotation.")
     return head + "\n" + yaml.safe_dump({"playlists": playlists}, sort_keys=False,
                                         allow_unicode=True, width=1000)
 
@@ -371,7 +431,7 @@ def write_yaml(state):
         [r for r in rules if r["kind"] != "movie"],
         "Episode label rules. Listed last in config.yml so removes win over the automatic rules.",
         episodes=True))
-    write_atomic(PLAYLISTS_FILE, playlist_file(state["lists"], rules))
+    write_atomic(PLAYLISTS_FILE, playlist_file(state["lists"], rules, rotation_playlists(state)))
     write_atomic(OUTSIDE_FILE, outside_file(state["lists"]))
 
 
@@ -618,7 +678,8 @@ def overview():
 
     out = {"lists": [], "kometa": [], "plex": [],
            "sources": [{"type": k, "name": v["name"], "hint": v["hint"]} for k, v in SOURCES.items()]}
-    for name, info in sorted(lists.items(), key=lambda kv: (kv[1]["group"] != "Lists", kv[0].lower())):
+    order = {"Lists": 0, "Holidays": 1, "Kids Holidays": 2}
+    for name, info in sorted(lists.items(), key=lambda kv: (order.get(kv[1]["group"], 3), kv[0].lower())):
         entry = {"name": name, "type": info["type"], "label": info["label"], "group": info["group"],
                  "auto": info.get("auto"), "builtin": info["builtin"],
                  "playlists": [pl_info(t) for t in list_playlists(info)]}
@@ -817,7 +878,7 @@ def parse_order(order):
     return order
 
 
-def create_list(name, list_type="label", source=None, order="release"):
+def create_list(name, list_type="label", source=None, order="release", group=None):
     name = (name or "").strip()
     with lock:
         state = load_state()
@@ -830,6 +891,8 @@ def create_list(name, list_type="label", source=None, order="release"):
             movies, episodes = f"{name} Movies", f"{name} Episodes"
             check_new_name(state, name, [movies, episodes])
             state["lists"][name] = {"label": f"List-{name}", "movies": movies, "episodes": episodes}
+        if group:
+            state["lists"][name]["group"] = group
         note_change(state, f"New list {name}")
         save_state(state)
     return {"ok": True, "name": name}
@@ -857,6 +920,12 @@ def delete_list(name):
         info = get_list(state, name)
         if info["builtin"]:
             raise ValueError(f"{name} is set up in kometa/{info['defined_in']}, so it can't be deleted here")
+        if info.get("auto"):
+            raise ValueError(f"{name} is also filled by {info['auto']}, so it can't be deleted here")
+        users = [r["holiday"] for r in state["rotation"] if name in (r.get("main"), r.get("kids"))]
+        if users:
+            raise ValueError(f"{name} feeds the holiday rotation ({', '.join(users)}). "
+                             "Choose another list there, or remove the holiday, first.")
         labels = list_labels(info)
         del state["lists"][name]
         state["rules"] = [r for r in state["rules"] if r["label"] not in labels]
@@ -891,6 +960,86 @@ def copy_list(source, source_type, name):
     items += [{"kind": "episode", "key": e["key"]} for s in contents["shows"] for e in s["episodes"]]
     result = add_items(name, items) if items else {"added": 0}
     return {"ok": True, "name": name, "added": result["added"]}
+
+
+def rotation_view():
+    state = load_state()
+    lists = all_lists(state)
+    today = datetime.date.today()
+    now = next((r["holiday"] for r in state["rotation"]
+                if r.get("on", True) and (today.month, today.day) in window_days(r)), None)
+    choices = sorted((n for n, i in lists.items() if i["type"] == "label"),
+                     key=lambda n: ({"Holidays": 0, "Kids Holidays": 1}.get(lists[n]["group"], 2), n.lower()))
+    return {"rows": state["rotation"], "now": now, "lists": choices}
+
+
+def save_rotation(rows):
+    """Replace the holiday rotation after checking it."""
+    state = load_state()
+    lists = all_lists(state)
+    clean, seen = [], {}
+    for row in rows or []:
+        name = str(row.get("holiday") or "").strip()
+        if not NAME_RE.match(name):
+            raise ValueError(f"Holiday name {name!r}: letters, numbers, spaces and - _ . ' & only")
+        if name in seen:
+            raise ValueError(f"{name} is in the rotation twice")
+        r = {"holiday": name, "on": bool(row.get("on", True))}
+        for key in ("from", "to"):
+            v = str(row.get(key) or "").strip()
+            try:
+                m, d = md(v)
+            except (ValueError, TypeError):
+                raise ValueError(f"{name}: '{v}' isn't a date (use MM-DD, e.g. 12-25)") from None
+            r[key] = f"{m:02}-{d:02}"
+        for feed in ("main", "kids"):
+            v = row.get(feed) or None
+            if v and (v not in lists or lists[v]["type"] != "label"):
+                raise ValueError(f"{name}: there's no list called {v}")
+            r[feed] = v
+        if r["on"]:
+            days = window_days(r)
+            for other, odays in seen.items():
+                if odays and days & odays:
+                    raise ValueError(f"{name} and {other} overlap. Each day can belong to one holiday only.")
+            seen[name] = days
+        else:
+            seen[name] = set()
+        clean.append(r)
+    with lock:
+        state = load_state()
+        state["rotation"] = clean
+        note_change(state, "Holiday rotation changed")
+        save_state(state)
+    return {"ok": True}
+
+
+def make_holiday_lists(holiday):
+    """Lists for a new holiday: <holiday> and Kids <holiday> (if missing)."""
+    holiday = str(holiday or "").strip()
+    made = []
+    for name, group in ((holiday, "Holidays"), (f"Kids {holiday}", "Kids Holidays")):
+        if name not in all_lists(load_state()):
+            create_list(name, group=group)
+            made.append(name)
+    return {"ok": True, "made": made, "main": holiday, "kids": f"Kids {holiday}"}
+
+
+def seed_kids(tag, words):
+    """What the old kids' rotation picked for a holiday: movies with the holiday
+    label and a kids' rating (or PG with a Family/Animation genre), and episodes
+    of kids' shows whose titles mention the holiday."""
+    lib = library()
+    label = f"Holiday-{tag}"
+    items = [{"kind": "movie", "key": m["key"]} for m in lib["movies"] if label in m["labels"] and (
+        m["rating"] in KIDS_MOVIE_RATINGS or (m["rating"] == "PG" and KIDS_GENRES & set(m["genres"])))]
+    kids_shows = {s["key"] for s in lib["shows"] if s["rating"] in KIDS_SHOW_RATINGS and KIDS_GENRES & set(s["genres"])}
+    eps = {}
+    for word in words:
+        for e in plex().library.section(TV).search(libtype="episode", title=word, maxresults=1000):
+            if e.grandparentRatingKey in kids_shows:
+                eps[e.ratingKey] = {"kind": "episode", "key": e.ratingKey}
+    return items + list(eps.values())
 
 
 def defined_in_playlists_yml(title):
@@ -933,6 +1082,35 @@ def migrate():
             state["done"].append("marvel-outside-list")
             save_state(state)
             print("Migration: Marvel Movies is now an outside list in the app", flush=True)
+    with lock:
+        state = load_state()
+        # The holidays move from playlists.yml to the app, once playlists.yml no
+        # longer defines them: the holiday lists (same labels and playlist names),
+        # a kids list per holiday, and the rotation with the same windows.
+        todo = ("holidays-in-app" not in state["done"] and not state["rotation"]
+                and not defined_in_playlists_yml("Christmas Movies"))
+        if todo:
+            for name, tag, frm, to, words in HOLIDAYS_SEED:
+                state["lists"].setdefault(name, {"label": f"Holiday-{tag}", "movies": f"{name} Movies",
+                                                 "episodes": f"{name} Episodes", "auto": HOLIDAY_AUTO,
+                                                 "group": "Holidays"})
+                state["lists"].setdefault(f"Kids {name}", {"label": f"Kids-{tag}", "movies": f"Kids {name} Movies",
+                                                           "episodes": f"Kids {name} Episodes",
+                                                           "group": "Kids Holidays"})
+                state["rotation"].append({"holiday": name, "from": frm, "to": to, "main": name,
+                                          "kids": f"Kids {name}", "on": True})
+            save_state(state)
+    if todo:
+        for name, tag, frm, to, words in HOLIDAYS_SEED:
+            items = seed_kids(tag, words)
+            n = add_items(f"Kids {name}", items)["added"] if items else 0
+            print(f"Migration: Kids {name} starts with {n} items", flush=True)
+        with lock:
+            state = load_state()
+            state["done"].append("holidays-in-app")
+            state["changes"] = [c for c in state["changes"] if not c["text"].startswith("Kids ")]
+            note_change(state, "Holidays moved into the app, with a kids list for each")
+            save_state(state)
 
 
 # ---------------------------------------------------------------- kometa ---
@@ -1044,6 +1222,7 @@ class Handler(BaseHTTPRequestHandler):
             "/api/episodes/search": lambda: episode_search(q.get("q")),
             "/api/episodes": lambda: show_episodes(q["key"], get_list(load_state(), q["name"])["label"]),
             "/api/status": status,
+            "/api/rotation": rotation_view,
         }
         if path in routes:
             return self.handle_safely(routes[path])
@@ -1064,6 +1243,8 @@ class Handler(BaseHTTPRequestHandler):
                                               body.get("order") or "release"),
             "/api/source": lambda: change_source(body.get("name"), body.get("source"), body.get("order")),
             "/api/delete": lambda: delete_list(body.get("name")),
+            "/api/rotation": lambda: save_rotation(body.get("rows")),
+            "/api/rotation/lists": lambda: make_holiday_lists(body.get("holiday")),
             "/api/copy": lambda: copy_list(body.get("source"), body.get("sourceType"), body.get("name")),
             "/api/run": lambda: start_run(bool(body.get("force"))),
         }

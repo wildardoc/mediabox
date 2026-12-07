@@ -318,11 +318,34 @@ def _month_day(value):
     return month, day
 
 
+ROTATION_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'kometa', 'labeler.json')
+
+
+def rotation_ranges(holiday=None):
+    """The holiday rotation set in the Kometa Lists app: every window that's on,
+    or one holiday's window."""
+    try:
+        rows = json.load(open(ROTATION_FILE)).get('rotation') or []
+    except (OSError, ValueError):
+        rows = []
+    rows = [r for r in rows if r.get('on', True) and (holiday is None or r['holiday'] == holiday)]
+    if not rows:
+        raise ValueError(f"no {'window for ' + holiday if holiday else 'holiday windows'} in the "
+                         "Kometa Lists app's holiday rotation")
+    return [{'from': r['from'], 'to': r['to']} for r in rows]
+
+
 def season_ranges(channel):
-    """A channel's season as a list of {from, to}: one range or a list of them."""
+    """A channel's season as a list of {from, to}: one range or a list of them,
+    "rotation" (every holiday window in the Kometa Lists app), or
+    {holiday: <name>} (that holiday's window there)."""
     season = channel.get('season')
     if not season:
         return []
+    if season == 'rotation':
+        return rotation_ranges()
+    if isinstance(season, dict) and 'holiday' in season:
+        return rotation_ranges(season['holiday'])
     return season if isinstance(season, list) else [season]
 
 
@@ -421,7 +444,8 @@ def main():
         try:
             in_season(channel, args.date)
         except (KeyError, TypeError, ValueError):
-            sys.exit(f"❌ {channel['name']}: season needs from: and to: as MM-DD (or a list of those), got {channel['season']!r}")
+            sys.exit(f"❌ {channel['name']}: season needs from: and to: as MM-DD (or a list of those), "
+                     f"rotation, or holiday: <name>; got {channel['season']!r} ({sys.exc_info()[1]})")
 
     if args.seasons_only:
         try:
