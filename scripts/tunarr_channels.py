@@ -318,17 +318,31 @@ def _month_day(value):
     return month, day
 
 
-def in_season(channel, today):
-    """True if the channel should be on today. season: {from: MM-DD, to: MM-DD},
-    both days included; a range like 11-20 to 01-06 runs over New Year."""
+def season_ranges(channel):
+    """A channel's season as a list of {from, to}: one range or a list of them."""
     season = channel.get('season')
     if not season:
+        return []
+    return season if isinstance(season, list) else [season]
+
+
+def season_text(channel):
+    return ', '.join(f"{r['from']} to {r['to']}" for r in season_ranges(channel))
+
+
+def in_season(channel, today):
+    """True if the channel should be on today. season: {from: MM-DD, to: MM-DD}
+    or a list of them; both days included; a range like 12-26 to 01-04 runs
+    over New Year."""
+    ranges = season_ranges(channel)
+    if not ranges:
         return True
-    start, end = _month_day(season['from']), _month_day(season['to'])
     day = (today.month, today.day)
-    if start <= end:
-        return start <= day <= end
-    return day >= start or day <= end
+    hits = []
+    for r in ranges:       # check every range, so a bad one is always reported
+        start, end = _month_day(r['from']), _month_day(r['to'])
+        hits.append(start <= day <= end if start <= end else (day >= start or day <= end))
+    return any(hits)
 
 
 def apply_season(tunarr, ch, channel, today):
@@ -407,7 +421,7 @@ def main():
         try:
             in_season(channel, args.date)
         except (KeyError, TypeError, ValueError):
-            sys.exit(f"❌ {channel['name']}: season needs from: and to: as MM-DD, got {channel['season']!r}")
+            sys.exit(f"❌ {channel['name']}: season needs from: and to: as MM-DD (or a list of those), got {channel['season']!r}")
 
     if args.seasons_only:
         try:
@@ -423,7 +437,7 @@ def main():
             if not ch:
                 print(f"📺 {channel['name']}\n   ⚠️  not in Tunarr yet - run without --seasons-only")
                 continue
-            print(f"📺 {channel['name']} ({channel['season']['from']} to {channel['season']['to']})")
+            print(f"📺 {channel['name']} ({season_text(channel)})")
             switched |= apply_season(tunarr, ch, channel, args.date)
         return update_plex(args.dry_run) if switched else 0
 

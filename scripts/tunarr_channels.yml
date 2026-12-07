@@ -24,8 +24,8 @@
 ##
 ## season: {from: "MM-DD", to: "MM-DD"} - the channel is on only between these
 ##   days (both included; may run over New Year) and hidden from Plex the rest
-##   of the year. A daily cron job (tunarr_channels.py --seasons-only) switches
-##   it. Quote the dates.
+##   of the year. Several ranges: a list of them. A daily cron job
+##   (tunarr_channels.py --seasons-only) switches it. Quote the dates.
 ##
 ## Channels not listed here are left alone.
 ## After adding a channel, run scripts/plex_tunarr_dvr.py to map it in Plex.
@@ -45,7 +45,11 @@ channels:
 
   - name: Holiday
     number: 3
-    season: {from: "11-20", to: "12-31"}
+    season:                      # the Holiday Season windows in kometa/playlists.yml
+      - {from: "10-01", to: "01-04"}   # Halloween, Thanksgiving, Christmas, New Year's
+      - {from: "02-01", to: "02-14"}   # Valentine's Day
+      - {from: "03-20", to: "04-30"}   # Easter
+      - {from: "06-23", to: "07-11"}   # Fourth of July
     order: shuffle
     slots:
       - {playlist: Holiday Season Movies, weight: 80}
@@ -53,7 +57,11 @@ channels:
 
   - name: Kids Holiday
     number: 4
-    season: {from: "11-20", to: "12-31"}
+    season:                      # the Holiday Season windows in kometa/playlists.yml
+      - {from: "10-01", to: "01-04"}   # Halloween, Thanksgiving, Christmas, New Year's
+      - {from: "02-01", to: "02-14"}   # Valentine's Day
+      - {from: "03-20", to: "04-30"}   # Easter
+      - {from: "06-23", to: "07-11"}   # Fourth of July
     order: shuffle
     slots:
       - {playlist: Kids Holiday Season Movies, weight: 80}
