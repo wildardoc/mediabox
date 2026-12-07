@@ -29,8 +29,8 @@
 ## Animation, Kids or Family genre) whose episode titles mention the holiday -
 ## IMDb keywords miss most of these.
 ##
-## "Marvel Movies" is the MCU (TMDb keyword) in release order, so new films
-## join the Marvel channel without editing the playlist by hand.
+## "Marvel Movies" (the MCU, from TMDb's keyword) is edited in the Kometa Lists
+## app and written to manual_playlists.yml.
 ##
 ## Tunarr channels are managed by scripts/tunarr_channels.py
 ## (scripts/tunarr_channels.yml).
@@ -215,15 +215,9 @@ playlists:
   Kids Season Christmas Episodes:
     template: {name: Kids Season Episodes, window: 11/29-12/25, words: [christmas, xmas, santa, holiday, reindeer, snowman, grinch]}
 
-  # ---- Marvel (feeds the Marvel channel) ----
-  Marvel Movies:
-    summary: Marvel Cinematic Universe films in release order (TMDb keyword)
-    sync_mode: sync
-    libraries: Movies
-    tmdb_discover:
-      with_keywords: 180547        # "marvel cinematic universe (mcu)"
-      sort_by: primary_release_date.asc
-      limit: 500
+  # Marvel Movies (feeds the Marvel channel) is managed in the Kometa Lists app
+  # (http://<server>:8383) as an outside list: TMDb's MCU keyword, plus
+  # always/never-include. It's written to manual_playlists.yml.
 
   # ---- Movie parts of the themed Tunarr channels (scripts/tunarr_channels.yml) ----
   # Each franchise is its own playlist so the Movie Marathons channel can play

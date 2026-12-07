@@ -66,6 +66,8 @@ Kometa puts them into the playlists at its daily run, or straight away with <b>U
   <button id="newList">New list…</button>
   <button id="copyBtn">Copy this list…</button>
   <button onclick="window.print()">Print</button>
+  <span style="flex:1"></span>
+  <button id="delBtn" class="del" hidden>Delete this list…</button>
 </div>
 <div id="msg"></div>
 
@@ -74,15 +76,15 @@ Kometa puts them into the playlists at its daily run, or straight away with <b>U
 <div id="items"></div>
 
 <div id="addPanel" class="noprint" hidden>
-<h2>Add to this list</h2>
+<h2 id="addHead">Add to this list</h2>
 <div class="bar">
   <input id="q" type="search" placeholder="Filter by title, genre or label" size="40" autocomplete="off">
   <button id="clearQ">Clear</button>
 </div>
 <div class="ratings muted" id="ratings"></div>
 <div class="bar" id="bulk" style="margin:0.5em 0"></div>
-<h3 id="showsHead">Shows</h3>
-<div id="shows"></div>
+<div id="showsBox"><h3 id="showsHead">Shows</h3>
+<div id="shows"></div></div>
 <h3 id="moviesHead">Movies</h3>
 <div id="movies"></div>
 </div>
@@ -92,10 +94,33 @@ Kometa puts them into the playlists at its daily run, or straight away with <b>U
 <dialog id="dlgNew">
   <form method="dialog" id="formNew">
     <h3>New list</h3>
+    <label><input type="radio" name="newType" value="label" checked> <b>Pick what's in it</b>: movies, whole shows
+      or single episodes, chosen here</label>
+    <label><input type="radio" name="newType" value="external"> <b>Built from an outside list</b> (IMDb, MDBList,
+      Letterboxd or TMDb), with your own always-include and never-include titles. Movies only.</label>
     <label>Name<br><input id="newName" placeholder="Road Trip" size="30" required></label>
-    <p class="muted">Makes the playlists <i>&lt;name&gt; Movies</i> and <i>&lt;name&gt; Episodes</i>.
-    Each one appears in Plex once it has something in it and the playlists have been updated.</p>
+    <div id="newExternal" hidden>
+      <label>Outside list<br><select id="newSource"></select></label>
+      <label>Link or number<br><input id="newValue" size="44"></label>
+      <label><input type="radio" name="newOrder" value="release" checked> Release-date order (you can always-include titles too)</label>
+      <label><input type="radio" name="newOrder" value="list"> The list's own order, e.g. a timeline (never-include only)</label>
+    </div>
+    <p class="muted" id="newHelp"></p>
     <div class="bar"><button value="ok" class="primary">Create</button><button value="cancel" formnovalidate>Cancel</button></div>
+  </form>
+</dialog>
+<dialog id="dlgSource">
+  <form method="dialog" id="formSource">
+    <h3>Change where <span id="srcName"></span> comes from</h3>
+    <label>Outside list<br><select id="srcType"></select></label>
+    <label>Link or number<br><input id="srcValue" size="44" required></label>
+    <label>Order<br><select id="srcOrder">
+      <option value="release">Release date (you can always-include titles too)</option>
+      <option value="list">The list's own order, e.g. a timeline (never-include only)</option></select></label>
+    <p class="muted">Your always-include and never-include titles stay as they are (always-include
+    only applies in release-date order).
+    The playlist changes at the next update.</p>
+    <div class="bar"><button value="ok" class="primary">Save</button><button value="cancel" formnovalidate>Cancel</button></div>
   </form>
 </dialog>
 <dialog id="dlgCopy">
@@ -224,7 +249,8 @@ function select(value) {
 }
 function playlistLine(p) {
   if (!p.exists) return `<b>${esc(p.title)}</b> (not in Plex yet: it appears once something is in it and the playlists are updated)`;
-  const t = p.tunarr ? `; Tunarr copy “${esc(p.tunarr.name)}” last updated ${when(p.tunarr.synced)}` : "; not used by Tunarr";
+  const ch = p.tunarr && p.tunarr.channels.length ? `, played on channel ${p.tunarr.channels.map(esc).join(", ")}` : "";
+  const t = p.tunarr ? `; Tunarr copy “${esc(p.tunarr.name)}” last updated ${when(p.tunarr.synced)}${ch}` : "; not used by Tunarr";
   return `<b>${esc(p.title)}</b> (${plural(p.count ?? 0, "item")}${t})`;
 }
 
@@ -236,7 +262,25 @@ async function showCurrent() {
   $("keptOut").innerHTML = "";
   $("addPanel").hidden = c.type !== "list";
   $("copyBtn").textContent = c.type === "list" ? "Copy this list…" : "Copy into a new list…";
-  if (c.type === "list") {
+  $("delBtn").hidden = !(c.type === "list" && !c.info.builtin);
+  const ext = c.type === "list" && c.info.type === "external";
+  $("showsBox").hidden = ext;
+  $("addHead").textContent = ext ? "Always include more movies" : "Add to this list";
+  if (ext && c.info.order === "list") $("addPanel").hidden = true;   // one source per playlist: no always-include
+  if (ext) {
+    const i = c.info;
+    $("info").innerHTML = `<p>Playlist: ${playlistLine(i.playlists[0])}.</p>
+      <p>Built from the ${esc(i.source.name.split(" (")[0])} <a href="${esc(i.source.link)}" target="_blank" rel="noopener">${esc(i.source.link)}</a>
+      <button class="noprint" onclick="openSource()">Change…</button></p>
+      <p>Movies on that list that you have are in the playlist automatically, and new titles on the list join on their own.
+      ${i.order === "list"
+        ? "The playlist keeps the list's own order. Fix what it gets wrong with <b>Never include</b>. (Always-include needs release-date order: Kometa builds a list-order playlist from the list alone.)"
+        : "The playlist is in release-date order. Fix what the list gets wrong with <b>Never include</b> (beside each movie) and <b>Always include</b> (the add panel below)."}</p>`;
+    contents = await api("/api/list?name=" + encodeURIComponent(c.name));
+    renderExternal();
+    await loadLibrary();
+    renderPicker();
+  } else if (c.type === "list") {
     const i = c.info;
     $("info").innerHTML = `<p>Playlists: ${i.playlists.map(playlistLine).join("; ")}.</p>` +
       (i.auto ? `<p>Also filled automatically by ${esc(i.auto)}. Items it adds are marked <span class="tag auto">automatic</span>; removing one keeps it out for good.</p>`
@@ -249,7 +293,7 @@ async function showCurrent() {
     renderPicker();
   } else {
     $("info").innerHTML = `<p>${playlistLine(c.info)}.</p><p>${c.kometa
-      ? "Kometa builds this playlist from a rule or an outside list in <code>kometa/playlists.yml</code>. Editing it here comes in a later update; for now you can view it or copy it into a new list."
+      ? "Kometa builds this playlist from a rule in <code>kometa/playlists.yml</code>, so it isn't edited here. You can view it, or copy it into a new list to edit."
       : "This is your own Plex playlist: Kometa doesn't touch it. Edit it in Plex, or copy it into a new list to edit here."}</p>`;
     contents = await api("/api/playlist?title=" + encodeURIComponent(c.name));
     contents.rules = [];
@@ -287,7 +331,33 @@ function renderContents(editable) {
   $("items").innerHTML = h;
 }
 
+function movieTable(movies, button, tags) {
+  return movies.length ? "<table><tr><th>Title</th><th>Year</th><th>Rating</th><th class='act'></th></tr>" +
+    movies.map(m => `<tr><td>${esc(m.title)}${tags ? tags(m) : ""}</td><td>${m.year ?? ""}</td><td>${esc(m.rating ?? "")}</td>
+      <td class="act">${button(m)}</td></tr>`).join("") + "</table>" : "<p class='muted'>None.</p>";
+}
+const jsq = t => esc(t).replace(/'/g, "\\'");
+function renderExternal() {
+  const inc = new Set(contents.include.movies.map(m => m.key));
+  inList.movies = new Set([...contents.movies.map(m => m.key), ...inc]);
+  inList.episodes = new Set(); inList.perShow = new Map();
+  let h = `<h3>In the playlist now <span class="muted">(${plural(contents.movies.length, "movie")}, as of the last update)</span></h3>`;
+  h += movieTable(contents.movies,
+    m => `<button class="del" onclick="removeItem('movie',${m.key},'${jsq(m.title)}','exclude')">Never include</button>`,
+    m => inc.has(m.key) ? `<span class="tag add">always included</span>` : "");
+  if (contents.order !== "list" || contents.include.movies.length) {
+    h += `<h3>Always included</h3><p class="muted">In the playlist even if the outside list doesn't have them${contents.order === "list" ? " (only in release-date order)" : ""}.</p>`;
+    h += movieTable(contents.include.movies,
+      m => `<button class="del" onclick="removeItem('movie',${m.key},'${jsq(m.title)}','include')">Stop including</button>`);
+  }
+  h += `<h3>Never included</h3><p class="muted">Kept out even though the outside list has them.</p>`;
+  h += movieTable(contents.exclude.movies,
+    m => `<button onclick="removeItem('movie',${m.key},'${jsq(m.title)}','unexclude')">Allow back</button>`);
+  $("items").innerHTML = h;
+}
+
 function renderKeptOut() {
+  if (current.info.type === "external") { $("keptOut").innerHTML = ""; return; }
   const out = contents.rules.filter(r => r.action === "remove");
   if (!out.length) { $("keptOut").innerHTML = ""; return; }
   const what = r => r.kind === "movie" ? `${esc(r.title)} (${r.year ?? "?"})`
@@ -297,13 +367,19 @@ function renderKeptOut() {
     out.map(r => `<tr><td>${what(r)}</td><td class="act"><button onclick="allowBack(${r.key})">Allow back</button></td></tr>`).join("") + "</table>";
 }
 
-async function removeItem(kind, key, name) {
+async function removeItem(kind, key, name, how = "remove") {
   const extra = kind === "show" ? " (all its episodes in this list)" : "";
-  if (!confirm(`Remove ${name}${extra} from ${current.name}?`)) return;
+  const ask = {remove: `Remove ${name}${extra} from ${current.name}?`,
+               exclude: `Never include ${name} in ${current.name}?\n\nIt stays out even though the outside list has it.`,
+               include: `Stop always including ${name}? It stays in the playlist only if the outside list has it.`,
+               unexclude: null}[how];
+  if (ask && !confirm(ask)) return;
   await guarded(async () => {
-    await api("/api/remove", {name: current.name, kind, key});
+    if (how === "exclude") await api("/api/add", {name: current.name, items: [{kind, key}], target: "exclude"});
+    else await api("/api/remove", {name: current.name, kind, key, target: how === "unexclude" ? "exclude" : "include"});
     await reloadList();
-    msg(`Removed ${esc(name)} from ${esc(current.name)}.`);
+    msg({remove: `Removed ${esc(name)} from ${esc(current.name)}.`, exclude: `${esc(name)} will be kept out.`,
+         include: `${esc(name)} is no longer always included.`, unexclude: `${esc(name)} is allowed back.`}[how]);
   });
 }
 async function allowBack(key) {
@@ -311,7 +387,7 @@ async function allowBack(key) {
 }
 async function reloadList() {
   contents = await api("/api/list?name=" + encodeURIComponent(current.name));
-  renderContents(true);
+  if (current.info.type === "external") renderExternal(); else renderContents(true);
   renderKeptOut();
   renderPicker();
   loadStatus();
@@ -357,7 +433,8 @@ function pickerRows() {
 
 function renderPicker() {
   if (!lib || current.type !== "list") return;
-  const {shows, movies} = pickerRows();
+  const rows = pickerRows(), movies = rows.movies;
+  const shows = current.info.type === "external" ? [] : rows.shows;   // outside lists hold movies only
   const filtered = query() || ratingsOn.size;
   // Shows
   $("showsHead").textContent = `Shows (${shows.length})`;
@@ -418,7 +495,7 @@ async function addItems(items, what) {
   if (items.length > 1 && !confirm(`Add ${what || plural(items.length, "item")} (${plural(items.length, "item")}) to ${current.name}?`)) return;
   await guarded(async () => {
     msg(`Adding ${plural(items.length, "item")}…`, "note");
-    const j = await api("/api/add", {name: current.name, items});
+    const j = await api("/api/add", {name: current.name, items, target: "include"});
     await reloadList();
     document.querySelectorAll("[id^=pick]").forEach(b => { if (b.id !== "pick") b.innerHTML = ""; });
     msg(`Added ${plural(j.added, "item")} to ${esc(current.name)}. Saved; it reaches the playlists at the next update.`);
@@ -444,11 +521,61 @@ $("clearQ").onclick = () => { $("q").value = ""; epMatches = []; showAllMovies =
 
 // ------------------------------------------------------- new list, copy --
 $("pick").onchange = () => { select($("pick").value); guarded(showCurrent); };
-$("newList").onclick = () => { $("formNew").reset(); $("dlgNew").showModal(); };
+function sourceOptions(sel, chosen) {
+  sel.innerHTML = overview.sources.map(o => `<option value="${o.type}"${o.type === chosen ? " selected" : ""}>${esc(o.name)}</option>`).join("");
+}
+const sourceHint = type => (overview.sources.find(o => o.type === type) || {}).hint || "";
+function newTypeChanged() {
+  const ext = document.querySelector("input[name=newType]:checked").value === "external";
+  $("newExternal").hidden = !ext;
+  $("newValue").required = ext;
+  $("newValue").placeholder = sourceHint($("newSource").value);
+  $("newHelp").innerHTML = ext
+    ? "Makes one playlist with this name. It fills in at the next update; then you can always-include or never-include titles."
+    : "Makes the playlists <i>&lt;name&gt; Movies</i> and <i>&lt;name&gt; Episodes</i>. Each one appears in Plex once it has something in it and the playlists have been updated.";
+}
+document.querySelectorAll("input[name=newType]").forEach(r => r.onchange = newTypeChanged);
+$("newSource").onchange = newTypeChanged;
+$("newList").onclick = () => { $("formNew").reset(); sourceOptions($("newSource")); newTypeChanged(); $("dlgNew").showModal(); };
+
+function openSource() {
+  $("formSource").reset();
+  $("srcName").textContent = current.name;
+  sourceOptions($("srcType"), current.info.source.type);
+  $("srcValue").value = current.info.source.link;
+  $("srcValue").placeholder = sourceHint(current.info.source.type);
+  $("srcOrder").value = current.info.order || "release";
+  $("dlgSource").showModal();
+}
+$("srcType").onchange = () => { $("srcValue").value = ""; $("srcValue").placeholder = sourceHint($("srcType").value); };
+$("dlgSource").onclose = () => {
+  if ($("dlgSource").returnValue !== "ok") return;
+  guarded(async () => {
+    await api("/api/source", {name: current.name, source: {type: $("srcType").value, value: $("srcValue").value},
+                              order: $("srcOrder").value});
+    await loadOverview(); await showCurrent(); loadStatus();
+    msg(`Saved. ${esc(current.name)} is built from the new list at the next update.`);
+  });
+};
+
+$("delBtn").onclick = () => guarded(async () => {
+  const chans = current.info.playlists.flatMap(p => p.tunarr ? p.tunarr.channels : []);
+  const warn = chans.length ? `\n\nTunarr channel ${chans.join(", ")} plays this list. It keeps playing the last copy until you change the channel in Tunarr.` : "";
+  if (!confirm(`Delete ${current.name}?\n\nThis removes its playlist${current.info.playlists.length > 1 ? "s" : ""} from Plex and takes its labels off every movie and episode. It can't be undone.${warn}`)) return;
+  const name = current.name;
+  const j = await api("/api/delete", {name});
+  current = null;
+  history.replaceState(null, "", location.pathname);
+  await loadOverview(); await showCurrent(); loadStatus();
+  msg(`Deleted ${esc(name)}${j.deleted.length ? ` and its playlist${j.deleted.length > 1 ? "s" : ""} ${j.deleted.map(esc).join(", ")}` : ""}.`);
+});
 $("dlgNew").onclose = () => {
   if ($("dlgNew").returnValue !== "ok") return;
   guarded(async () => {
-    const j = await api("/api/lists", {name: $("newName").value.trim()});
+    const type = document.querySelector("input[name=newType]:checked").value;
+    const j = await api("/api/lists", {name: $("newName").value.trim(), type,
+                                       source: type === "external" ? {type: $("newSource").value, value: $("newValue").value} : null,
+                                       order: document.querySelector("input[name=newOrder]:checked").value});
     await loadOverview();
     $("pick").value = "list:" + j.name; select($("pick").value);
     await showCurrent();

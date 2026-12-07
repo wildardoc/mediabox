@@ -24,6 +24,8 @@ libraries:
       - file: config/holiday_labels_movies.yml
       # Automatic rules for lists edited in the Kometa Lists app
       - file: config/list_rules_movies.yml
+      # Outside lists in the app (release order): label what's on each list
+      - file: config/outside_lists_movies.yml
       # Rules from the Kometa Labels web app (port 8383). Keep them LAST:
       # their 'remove' rules must run after the rules that add labels
       - file: config/manual_labels_movies.yml

@@ -1,12 +1,20 @@
 """Kometa Lists: a small web UI for the playlists Kometa builds.
 
 Every Plex playlist shows up in one of three groups:
-  - Lists you edit here. Each is a Plex label (List-<name>, or Holiday-<name>
-    for the holiday lists); its playlists hold everything with the label
-    ("<name> Movies" / "<name> Episodes"). Some lists are also filled by
-    automatic Kometa rules; what you remove here stays out.
-  - Kometa playlists built from rules or outside lists (Marvel, Star Trek
-    Movies, ...): shown read-only for now.
+  - Lists you edit here, of two kinds:
+      label lists: a Plex label (List-<name>, or Holiday-<name> for the
+        holiday lists); the playlists hold everything with the label
+        ("<name> Movies" / "<name> Episodes"). Some are also filled by
+        automatic Kometa rules; what you remove here stays out.
+      outside lists: built from an IMDb, MDBList, Letterboxd or TMDb list,
+        plus "never include" (label Exclude-<name>) and, in release-date
+        order, "always include" for titles the list gets wrong. In release
+        order a generated rule (outside_lists_movies.yml) gives everything on
+        the list the label List-<name> and takes it off titles that left the
+        list; the playlist is that label. In the list's own order the
+        playlist is built straight from the list (Kometa allows only one
+        source per playlist, so there's no always-include then).
+  - Other Kometa playlists, built from rules in playlists.yml: view only.
   - Your own Plex playlists (The Good Witch, ...): shown read-only; edit them
     in Plex.
 
@@ -55,10 +63,63 @@ STATE_FILE = os.path.join(CONFIG, "labeler.json")
 MOVIES_FILE = os.path.join(CONFIG, "manual_labels_movies.yml")
 TV_FILE = os.path.join(CONFIG, "manual_labels_tv.yml")
 PLAYLISTS_FILE = os.path.join(CONFIG, "manual_playlists.yml")
+OUTSIDE_FILE = os.path.join(CONFIG, "outside_lists_movies.yml")
 KOMETA_PLAYLIST_FILES = [os.path.join(CONFIG, "playlists.yml"), PLAYLISTS_FILE]
 # Rule files a run processes (Kometa matches on file name)
-RULE_FILES = "holiday_labels_movies|holiday_labels_tv|list_rules_movies|manual_labels_movies|manual_labels_tv"
+RULE_FILES = "holiday_labels_movies|holiday_labels_tv|list_rules_movies|outside_lists_movies|manual_labels_movies|manual_labels_tv"
 NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9 '&._-]{0,49}$")
+
+# Outside lists Kometa can build a playlist from (movies). value() turns what
+# was typed (a link or an ID) into what Kometa wants, or raises ValueError.
+def _url(pattern, what):
+    def check(v):
+        v = v.strip()
+        if v and not re.match(r"^https?://", v):
+            v = "https://" + v           # pasted without https://
+        if not re.match(pattern, v):
+            raise ValueError(f"That doesn't look like {what}")
+        return v
+    return check
+
+
+def _tmdb_id(kind):
+    def check(v):
+        m = re.search(rf"(?:/{kind}/)?(\d+)", v.strip())
+        if not m:
+            raise ValueError(f"Give a TMDb {kind} link or its number")
+        return int(m.group(1))
+    return check
+
+
+def _imdb(v):
+    v = v.strip()
+    m = re.search(r"(ls\d+)", v)
+    if not m:
+        raise ValueError("Give an IMDb list link (https://www.imdb.com/list/ls...)")
+    return f"https://www.imdb.com/list/{m.group(1)}/"
+
+
+SOURCES = {
+    "imdb_list": {"name": "IMDb list", "hint": "https://www.imdb.com/list/ls…", "value": _imdb,
+                  "link": lambda v: v, "builder": lambda v: {"imdb_list": v}},
+    "mdblist_list": {"name": "MDBList list", "hint": "https://mdblist.com/lists/<user>/<list>",
+                     "value": _url(r"^https?://(www\.)?mdblist\.com/lists/[^/\s]+/[^/\s]+", "an MDBList list link"),
+                     "link": lambda v: v, "builder": lambda v: {"mdblist_list": v}},
+    "letterboxd_list": {"name": "Letterboxd list", "hint": "https://letterboxd.com/<user>/list/<list>/",
+                        "value": _url(r"^https?://(www\.)?letterboxd\.com/[^/\s]+/list/[^/\s]+", "a Letterboxd list link"),
+                        "link": lambda v: v, "builder": lambda v: {"letterboxd_list": v}},
+    "tmdb_list": {"name": "TMDb list", "hint": "https://www.themoviedb.org/list/<number>", "value": _tmdb_id("list"),
+                  "link": lambda v: f"https://www.themoviedb.org/list/{v}", "builder": lambda v: {"tmdb_list": v}},
+    "tmdb_collection": {"name": "TMDb collection", "hint": "https://www.themoviedb.org/collection/<number>",
+                        "value": _tmdb_id("collection"),
+                        "link": lambda v: f"https://www.themoviedb.org/collection/{v}",
+                        "builder": lambda v: {"tmdb_collection": v}},
+    "tmdb_keyword": {"name": "TMDb keyword (newest films join automatically)",
+                     "hint": "https://www.themoviedb.org/keyword/<number>", "value": _tmdb_id("keyword"),
+                     "link": lambda v: f"https://www.themoviedb.org/keyword/{v}",
+                     "builder": lambda v: {"tmdb_discover": {"with_keywords": v, "sort_by": "primary_release_date.asc",
+                                                             "limit": 500}}},
+}
 
 HOLIDAY_AUTO = "Kometa's holiday rules (IMDb and MDBList lists, IMDb keywords, holiday words in titles)"
 # Lists whose playlists are defined in playlists.yml (by hand). Lists made in
@@ -110,11 +171,22 @@ def load_state():
 def all_lists(state):
     lists = {}
     for name, info in BUILTIN_LISTS.items():
-        lists[name] = dict(info, name=name, builtin=True)
+        lists[name] = dict(info, name=name, builtin=True, type="label")
     for name, info in state["lists"].items():
-        lists[name] = dict(info, name=name, builtin=False, auto=None,
+        lists[name] = dict(info, name=name, builtin=False, auto=None, type=info.get("type", "label"),
                            defined_in="manual_playlists.yml", group="Lists")
     return lists
+
+
+def list_labels(info):
+    """Every label a list uses (an outside list has its include and exclude labels)."""
+    return [info["label"]] + ([info["exclude"]] if info.get("exclude") else [])
+
+
+def list_playlists(info):
+    if info.get("type") == "external":
+        return [info["playlist"]]
+    return [t for t in (info.get("movies"), info.get("episodes")) if t]
 
 
 def get_list(state, name):
@@ -216,10 +288,52 @@ def collection_file(rules, what, episodes=False):
         sort_keys=False, allow_unicode=True, width=1000)
 
 
-def playlist_file(lists):
+def source_text(info):
+    src = SOURCES[info["source"]["type"]]
+    return f"the {src['name'].split(' (')[0]} {src['link'](info['source']['value'])}"
+
+
+def external_playlist(name, info, rules):
+    spec = {"summary": f"{name}: from {source_text(info)} (Kometa Lists)", "sync_mode": "sync", "libraries": MOVIES}
+    if info.get("order") == "list":
+        # Straight from the list, in its order (a playlist takes one source only)
+        spec.update(SOURCES[info["source"]["type"]]["builder"](info["source"]["value"]))
+    else:
+        spec["plex_search"] = {"all": {"label": info["label"]}, "sort_by": "release.asc", "validate": False}
+    if any(r["label"] == info["exclude"] and r["action"] == "add" for r in rules):
+        spec["filters"] = {"label.not": info["exclude"]}
+    return spec
+
+
+def outside_file(lists):
+    """Rules that label everything on each release-order outside list, and take
+    the label off titles that are no longer on it (only that label)."""
+    collections = {}
+    for name, info in sorted(lists.items()):
+        if info.get("type") != "external" or info.get("order") == "list":
+            continue
+        collections[f"Outside list: {name}"] = {
+            "build_collection": False, "sync_mode": "append", "ignore_blank_results": True,
+            "item_label": info["label"], "non_item_remove_label": info["label"],
+            **SOURCES[info["source"]["type"]]["builder"](info["source"]["value"])}
+    if not collections:
+        collections["Outside list: (none yet)"] = {
+            "build_collection": False, "sync_mode": "append", "ignore_blank_results": True,
+            "item_label": "Labeler-Unused",
+            "plex_search": {"all": {"title.is": "Kometa Labels placeholder - matches nothing"}}}
+    head = HEADER.format(port=PORT, state="labeler.json",
+                         what="Outside lists in release order: label what's on each list (List-<name>).")
+    return head + "\n" + yaml.safe_dump({"collections": collections}, sort_keys=False,
+                                        allow_unicode=True, width=1000)
+
+
+def playlist_file(lists, rules=()):
     playlists = {}
     for name, info in sorted(lists.items()):
         label = info["label"]
+        if info.get("type") == "external":
+            playlists[info["playlist"]] = external_playlist(name, info, rules)
+            continue
         if info.get("movies"):
             playlists[info["movies"]] = {
                 "summary": f"{name}: movies (Kometa Lists, label {label})",
@@ -257,7 +371,8 @@ def write_yaml(state):
         [r for r in rules if r["kind"] != "movie"],
         "Episode label rules. Listed last in config.yml so removes win over the automatic rules.",
         episodes=True))
-    write_atomic(PLAYLISTS_FILE, playlist_file(state["lists"]))
+    write_atomic(PLAYLISTS_FILE, playlist_file(state["lists"], rules))
+    write_atomic(OUTSIDE_FILE, outside_file(state["lists"]))
 
 
 # ---------------------------------------------------------------- plex -----
@@ -271,7 +386,7 @@ def episode_info(e):
             "showKey": e.grandparentRatingKey, "season": e.parentIndex, "episode": e.index}
 
 
-def group_items(movies, episodes):
+def group_items(movies, episodes, keep_order=False):
     shows = {}
     for e in episodes:
         s = shows.setdefault(e.grandparentRatingKey, {"show": e.grandparentTitle,
@@ -279,8 +394,10 @@ def group_items(movies, episodes):
         s["episodes"].append(episode_info(e))
     for s in shows.values():
         s["episodes"].sort(key=lambda x: (x["season"] or 0, x["episode"] or 0))
-    return {"movies": sorted((movie_info(m) for m in movies), key=lambda m: (m["title"].lower(), m["year"] or 0)),
-            "shows": sorted(shows.values(), key=lambda s: s["show"].lower())}
+    movies = [movie_info(m) for m in movies]
+    if not keep_order:
+        movies.sort(key=lambda m: (m["title"].lower(), m["year"] or 0))
+    return {"movies": movies, "shows": sorted(shows.values(), key=lambda s: s["show"].lower())}
 
 
 def items_with_label(label):
@@ -292,7 +409,8 @@ def items_with_label(label):
 
 def playlist_items(title):
     items = plex().playlist(title).items()
-    return group_items([i for i in items if i.TYPE == "movie"], [i for i in items if i.TYPE == "episode"])
+    # Movies in the playlist's own order (what a channel playing it in order plays)
+    return group_items([i for i in items if i.TYPE == "movie"], [i for i in items if i.TYPE == "episode"], keep_order=True)
 
 
 _library = {"at": 0, "data": None, "building": False}
@@ -457,12 +575,35 @@ def kometa_titles():
     return titles
 
 
+_usage = {"at": 0, "data": {}}
+
+
+def tunarr_usage():
+    """Which Tunarr channels play each Tunarr playlist copy: {copy id: [channel]}.
+    Covers scheduled and hand-built channels (both list the copy's id)."""
+    if time.time() - _usage["at"] < 120:
+        return _usage["data"]
+    data = {}
+    try:
+        for ch in tunarr("GET", "/api/channels") or []:
+            req = urllib.request.Request(f"{TUNARR_URL}/api/channels/{ch['id']}/programming")
+            with urllib.request.urlopen(req, timeout=60) as resp:
+                text = resp.read().decode("utf-8", "replace")
+            for cid in set(re.findall(r'"customShowId":"([^"]+)"', text)):
+                data.setdefault(cid, []).append(f"{ch['number']} {ch['name'].strip()}")
+    except (OSError, ValueError):
+        return _usage["data"]
+    _usage.update(at=time.time(), data=data)
+    return data
+
+
 def overview():
     """Every list and Plex playlist, grouped for the page."""
     state = load_state()
     lists = all_lists(state)
     playlists = {pl.title: pl for pl in plex().playlists(playlistType="video")}
     copies = tunarr_copies()
+    usage = tunarr_usage() if TUNARR_URL else {}
     used = set()
 
     def pl_info(title):
@@ -472,13 +613,21 @@ def overview():
         used.add(title)
         copy = copies.get(str(pl.ratingKey))
         return {"title": title, "exists": True, "count": pl.leafCount,
-                "tunarr": {"name": copy["name"], "synced": (copy.get("lastSyncedAt") or 0) / 1000} if copy else None}
+                "tunarr": {"name": copy["name"], "synced": (copy.get("lastSyncedAt") or 0) / 1000,
+                           "channels": usage.get(copy["id"], [])} if copy else None}
 
-    out = {"lists": [], "kometa": [], "plex": []}
+    out = {"lists": [], "kometa": [], "plex": [],
+           "sources": [{"type": k, "name": v["name"], "hint": v["hint"]} for k, v in SOURCES.items()]}
     for name, info in sorted(lists.items(), key=lambda kv: (kv[1]["group"] != "Lists", kv[0].lower())):
-        out["lists"].append({"name": name, "label": info["label"], "group": info["group"],
-                             "auto": info.get("auto"), "builtin": info["builtin"],
-                             "playlists": [pl_info(t) for t in (info.get("movies"), info.get("episodes")) if t]})
+        entry = {"name": name, "type": info["type"], "label": info["label"], "group": info["group"],
+                 "auto": info.get("auto"), "builtin": info["builtin"],
+                 "playlists": [pl_info(t) for t in list_playlists(info)]}
+        if info["type"] == "external":
+            src = SOURCES[info["source"]["type"]]
+            entry.update(exclude=info["exclude"], order=info.get("order", "release"), source={
+                "type": info["source"]["type"], "value": info["source"]["value"], "name": src["name"],
+                "link": src["link"](info["source"]["value"])})
+        out["lists"].append(entry)
     kometa = kometa_titles()
     for title in sorted(playlists, key=str.lower):
         if title in used or title == "Kometa Labels placeholder":
@@ -490,9 +639,19 @@ def overview():
 def list_contents(name):
     state = load_state()
     info = get_list(state, name)
-    contents = items_with_label(info["label"])
-    rules = [r for r in state["rules"] if r["label"] == info["label"]]
-    return dict(contents, rules=rules)
+    labels = list_labels(info)
+    rules = [r for r in state["rules"] if r["label"] in labels]
+    if info["type"] != "external":
+        return dict(items_with_label(info["label"]), type="label", rules=rules)
+    try:
+        current = playlist_items(info["playlist"])
+    except Exception:  # noqa: BLE001 - not built yet
+        current = {"movies": [], "shows": []}
+    include = [{"key": r["key"], "title": r["title"], "year": r.get("year"), "rating": None}
+               for r in rules if r["label"] == info["label"] and r["action"] == "add"]
+    return dict(current, type="external", order=info.get("order", "release"), rules=rules,
+                include={"movies": sorted(include, key=lambda m: m["title"].lower()), "shows": []},
+                exclude=items_with_label(info["exclude"]))
 
 
 def status():
@@ -547,15 +706,31 @@ def next_kometa_run(after):
 
 # ---------------------------------------------------------------- actions --
 
-def add_items(name, items):
-    """Add movies, whole shows or episodes to a list."""
+def target_label(info, target):
+    """The label an edit goes to: a label list's own label; for an outside
+    list, "include" (always include) or "exclude" (never include)."""
+    if target == "exclude":
+        if info["type"] != "external":
+            raise ValueError("Only outside lists have a never-include list")
+        return info["exclude"]
+    return info["label"]
+
+
+def add_items(name, items, target="include"):
+    """Add movies, whole shows or episodes to a list (or to an outside list's
+    always-include or never-include list)."""
     with lock:
         state = load_state()
         info = get_list(state, name)
-    label = info["label"]
+    label = target_label(info, target)
     found = []
     for it in items:
         kind, key = it.get("kind"), int(it.get("key"))
+        if info["type"] == "external" and kind != "movie":
+            raise ValueError("Outside lists hold movies only")
+        if info["type"] == "external" and target != "exclude" and info.get("order") == "list":
+            raise ValueError("A list kept in its own order can't always-include titles (Kometa allows one source "
+                             "per playlist). Switch it to release-date order to add titles.")
         item, desc = describe(kind, key)
         desc.pop("showKey", None)
         found.append((item, dict(desc, label=label, action="add", kind=kind, key=key)))
@@ -564,17 +739,26 @@ def add_items(name, items):
     with lock:
         state = load_state()
         keys = {rule["key"] for _, rule in found}
-        # One rule per label and item: the new one replaces the old
-        state["rules"] = [r for r in state["rules"] if not (r["label"] == label and r["key"] in keys)]
+        # One rule per label and item: the new one replaces the old. An item
+        # can't be both always and never included.
+        other = info["exclude"] if info["type"] == "external" and target != "exclude" else (
+            info["label"] if target == "exclude" else None)
+        drop = {label, other}
+        state["rules"] = [r for r in state["rules"] if not (r["label"] in drop and r["key"] in keys)]
         state["rules"] += [rule for _, rule in found]
         first = rule_name(found[0][1]).split(": ", 2)[-1].rsplit(" [", 1)[0]
-        note_change(state, f"{name}: added " + (first if len(found) == 1 else f"{len(found)} items"))
+        verb = {"exclude": "never include", "include": "added" if info["type"] != "external" else "always include"}[target]
+        note_change(state, f"{name}: {verb} " + (first if len(found) == 1 else f"{len(found)} items"))
         save_state(state)
-    changed = sum(apply_in_plex(item, rule["kind"], label, True) for item, rule in found)
+    changed = 0
+    for item, rule in found:
+        changed += apply_in_plex(item, rule["kind"], label, True)
+        if other:
+            apply_in_plex(item, rule["kind"], other, False)
     return {"ok": True, "added": len(found), "changed": changed}
 
 
-def remove_item(name, kind, key):
+def remove_item(name, kind, key, target="include"):
     """Take an item off a list. A rule that only added it here is dropped;
     otherwise a "keep out" rule stops the automatic rules adding it back."""
     key = int(key)
@@ -582,18 +766,19 @@ def remove_item(name, kind, key):
     with lock:
         state = load_state()
         info = get_list(state, name)
-        label = info["label"]
+        label = target_label(info, target)
         mine = [r for r in state["rules"] if r["label"] == label and r["action"] == "add" and (
             r["key"] == key or (kind == "show" and r["kind"] == "episode" and r.get("show") == desc["show"]))]
         covered_by_show = kind == "episode" and any(
             r["label"] == label and r["kind"] == "show" and r["action"] == "add" and r["key"] == desc["showKey"]
             for r in state["rules"])
         state["rules"] = [r for r in state["rules"] if r not in mine and not (r["label"] == label and r["key"] == key)]
-        if info.get("auto") or covered_by_show or not mine:
+        if info.get("auto") or covered_by_show or (not mine and info["type"] != "external"):
             desc.pop("showKey", None)
             state["rules"].append(dict(desc, label=label, action="remove", kind=kind, key=key))
         what = desc["title"] if kind != "episode" else f"{desc['show']} S{desc.get('season') or 0:02}E{desc.get('episode') or 0:02}"
-        note_change(state, f"{name}: removed {what}")
+        verb = {"exclude": "allowed back", "include": "removed" if info["type"] != "external" else "stopped always including"}[target]
+        note_change(state, f"{name}: {verb} {what}")
         save_state(state)
     changed = apply_in_plex(item, kind, label, False)
     return {"ok": True, "changed": changed}
@@ -611,28 +796,94 @@ def undo_keep_out(name, key):
     return {"ok": True}
 
 
-def create_list(name):
-    name = (name or "").strip()
+def check_new_name(state, name, titles):
     if not NAME_RE.match(name):
         raise ValueError("Name: letters, numbers, spaces and - _ . ' & only, up to 50 characters")
+    taken = set(kometa_titles()) | {p.title for p in plex().playlists(playlistType="video")}
+    if name in all_lists(state) or any(t in taken for t in titles):
+        raise ValueError(f"A list or playlist called {name} already exists")
+
+
+def parse_source(source):
+    stype = (source or {}).get("type")
+    if stype not in SOURCES:
+        raise ValueError("Choose where the list comes from")
+    return {"type": stype, "value": SOURCES[stype]["value"](str((source or {}).get("value") or ""))}
+
+
+def parse_order(order):
+    if order not in ("release", "list"):
+        raise ValueError("Order must be release or list")
+    return order
+
+
+def create_list(name, list_type="label", source=None, order="release"):
+    name = (name or "").strip()
     with lock:
         state = load_state()
-        lists = all_lists(state)
-        taken = set(kometa_titles()) | {p.title for p in plex().playlists(playlistType="video")}
-        movies, episodes = f"{name} Movies", f"{name} Episodes"
-        if name in lists or movies in taken or episodes in taken:
-            raise ValueError(f"A list or playlist called {name} already exists")
-        state["lists"][name] = {"label": f"List-{name}", "movies": movies, "episodes": episodes}
+        if list_type == "external":
+            check_new_name(state, name, [name])
+            state["lists"][name] = {"type": "external", "label": f"List-{name}", "exclude": f"Exclude-{name}",
+                                    "playlist": name, "source": parse_source(source),
+                                    "order": parse_order(order or "release")}
+        else:
+            movies, episodes = f"{name} Movies", f"{name} Episodes"
+            check_new_name(state, name, [movies, episodes])
+            state["lists"][name] = {"label": f"List-{name}", "movies": movies, "episodes": episodes}
         note_change(state, f"New list {name}")
         save_state(state)
     return {"ok": True, "name": name}
 
 
+def change_source(name, source, order=None):
+    with lock:
+        state = load_state()
+        info = get_list(state, name)
+        if info["type"] != "external":
+            raise ValueError("Only outside lists have a source")
+        state["lists"][name]["source"] = parse_source(source)
+        if order:
+            state["lists"][name]["order"] = parse_order(order)
+        note_change(state, f"{name}: now built from the {SOURCES[state['lists'][name]['source']['type']]['name']}")
+        save_state(state)
+    return {"ok": True}
+
+
+def delete_list(name):
+    """Delete a list made here: its rules, its labels in Plex and its playlists.
+    Tunarr keeps its last copy of a deleted playlist."""
+    with lock:
+        state = load_state()
+        info = get_list(state, name)
+        if info["builtin"]:
+            raise ValueError(f"{name} is set up in kometa/{info['defined_in']}, so it can't be deleted here")
+        labels = list_labels(info)
+        del state["lists"][name]
+        state["rules"] = [r for r in state["rules"] if r["label"] not in labels]
+        note_change(state, f"Deleted list {name}")
+        save_state(state)
+    unlabelled = 0
+    for label in labels:
+        items = items_with_label(label)
+        keys = [m["key"] for m in items["movies"]] + [e["key"] for s in items["shows"] for e in s["episodes"]]
+        for key in keys:
+            plex().fetchItem(key).removeLabel(label)
+            unlabelled += 1
+    deleted = []
+    for title in list_playlists(info):
+        try:
+            plex().playlist(title).delete()
+            deleted.append(title)
+        except Exception:  # noqa: BLE001 - never built
+            pass
+    return {"ok": True, "unlabelled": unlabelled, "deleted": deleted}
+
+
 def copy_list(source, source_type, name):
-    """Make a new list holding what a list or playlist holds right now."""
+    """Make a new label list holding what a list or playlist holds right now."""
     if source_type == "list":
-        with lock:
-            contents = items_with_label(get_list(load_state(), source)["label"])
+        info = get_list(load_state(), source)
+        contents = playlist_items(info["playlist"]) if info["type"] == "external" else items_with_label(info["label"])
     else:
         contents = playlist_items(source)
     create_list(name)
@@ -640,6 +891,14 @@ def copy_list(source, source_type, name):
     items += [{"kind": "episode", "key": e["key"]} for s in contents["shows"] for e in s["episodes"]]
     result = add_items(name, items) if items else {"added": 0}
     return {"ok": True, "name": name, "added": result["added"]}
+
+
+def defined_in_playlists_yml(title):
+    try:
+        with open(os.path.join(CONFIG, "playlists.yml")) as f:
+            return title in ((yaml.safe_load(f) or {}).get("playlists") or {})
+    except OSError:
+        return False
 
 
 def migrate():
@@ -661,6 +920,19 @@ def migrate():
             state = load_state()
             state["done"].append("kids-animated-movies-label")
             save_state(state)
+    with lock:
+        state = load_state()
+        # Marvel Movies moves from playlists.yml to the app as an outside list
+        # (TMDb's MCU keyword), once playlists.yml no longer defines it
+        if ("marvel-outside-list" not in state["done"] and "Marvel Movies" not in state["lists"]
+                and not defined_in_playlists_yml("Marvel Movies")):
+            state["lists"]["Marvel Movies"] = {
+                "type": "external", "label": "List-Marvel Movies", "exclude": "Exclude-Marvel Movies",
+                "playlist": "Marvel Movies", "source": {"type": "tmdb_keyword", "value": 180547},
+                "order": "release"}
+            state["done"].append("marvel-outside-list")
+            save_state(state)
+            print("Migration: Marvel Movies is now an outside list in the app", flush=True)
 
 
 # ---------------------------------------------------------------- kometa ---
@@ -784,10 +1056,14 @@ class Handler(BaseHTTPRequestHandler):
         except json.JSONDecodeError:
             return self.send(400, {"error": "bad JSON"})
         routes = {
-            "/api/add": lambda: add_items(body.get("name"), body.get("items") or []),
-            "/api/remove": lambda: remove_item(body.get("name"), body.get("kind"), body.get("key")),
+            "/api/add": lambda: add_items(body.get("name"), body.get("items") or [], body.get("target") or "include"),
+            "/api/remove": lambda: remove_item(body.get("name"), body.get("kind"), body.get("key"),
+                                               body.get("target") or "include"),
             "/api/keepout/undo": lambda: undo_keep_out(body.get("name"), body.get("key")),
-            "/api/lists": lambda: create_list(body.get("name")),
+            "/api/lists": lambda: create_list(body.get("name"), body.get("type") or "label", body.get("source"),
+                                              body.get("order") or "release"),
+            "/api/source": lambda: change_source(body.get("name"), body.get("source"), body.get("order")),
+            "/api/delete": lambda: delete_list(body.get("name")),
             "/api/copy": lambda: copy_list(body.get("source"), body.get("sourceType"), body.get("name")),
             "/api/run": lambda: start_run(bool(body.get("force"))),
         }
