@@ -126,3 +126,6 @@ conversion_stats.json
 # Scan output files
 scripts/library_*.txt
 *.code-workspace
+
+# Test copy of the Kometa Lists app (kometa-labels/dev.sh)
+/kometa-labels/dev-config/

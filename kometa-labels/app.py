@@ -49,6 +49,8 @@ from urllib.parse import urlparse, parse_qs
 import yaml
 from plexapi.server import PlexServer
 
+import channels
+
 PLEX_URL = os.environ["KOMETA_MB_PLEX_URL"]
 PLEX_TOKEN = os.environ["KOMETA_MB_PLEX_TOKEN"]
 TUNARR_URL = os.environ.get("TUNARR_URL", "").rstrip("/")
@@ -57,6 +59,11 @@ MOVIES = os.environ.get("MOVIES_LIBRARY", "Movies")
 TV = os.environ.get("TV_LIBRARY", "TV Shows")
 CONFIG = os.environ.get("CONFIG_DIR", "/config")
 PORT = int(os.environ.get("PORT", "8383"))
+# Preview: the test copy (kometa-labels/dev.sh). It reads Plex and Tunarr but
+# changes nothing there, runs no Kometa, and keeps its state in its own folder.
+PREVIEW = os.environ.get("PREVIEW", "") not in ("", "0", "false", "no")
+# POSTs to Tunarr that only read (a schedule preview, a search)
+TUNARR_READS = ("/schedule-slots", "/api/programs/search")
 STATIC = os.path.join(os.path.dirname(os.path.abspath(__file__)), "static")
 
 STATE_FILE = os.path.join(CONFIG, "labeler.json")
@@ -174,6 +181,7 @@ def load_state():
     state.setdefault("changes", [])  # [{ts, text}], newest last
     state.setdefault("done", [])     # one-time migrations already run
     state.setdefault("rotation", []) # [{holiday, from, to, main, kids, on}] (MM-DD dates)
+    state.setdefault("channels", []) # channel definitions (see channels.py), by number
     # Labels made by the first version of the app become lists
     for label, info in state.pop("labels", {}).items():
         name = info.get("playlist") or label
@@ -582,6 +590,8 @@ def apply_in_plex(item, kind, label, add):
 def tunarr(method, path, body=None):
     if not TUNARR_URL:
         return None
+    if PREVIEW and method != "GET" and not any(r in path for r in TUNARR_READS):
+        raise ValueError(f"Preview copy: not sending {method} {path} to Tunarr")
     req = urllib.request.Request(TUNARR_URL + path, method=method,
                                  data=json.dumps(body).encode() if body is not None else None,
                                  headers={"Content-Type": "application/json"} if body is not None else {})
@@ -1184,6 +1194,39 @@ def migrate():
             save_state(state)
 
 
+# ---------------------------------------------------------------- channels -
+
+def import_channels():
+    """Describe every Tunarr channel in the app (replacing what was imported
+    before). Only the app's own record changes."""
+    defs = channels.import_channels(tunarr)
+    with lock:
+        state = load_state()
+        state["channels"] = defs
+        note_change(state, f"Imported {len(defs)} channels from Tunarr")
+        save_state(state)
+    return {"ok": True, "count": len(defs)}
+
+
+def channels_view():
+    state = load_state()
+    if not state["channels"] and TUNARR_URL:
+        import_channels()
+        state = load_state()
+    live, _, _ = channels.read_tunarr(tunarr) if TUNARR_URL else ({}, None, None)
+    playlists = {pl.title: pl.leafCount for pl in plex().playlists(playlistType="video")}
+    list_of = {}
+    for name, info in all_lists(state).items():
+        for title in list_playlists(info):
+            list_of[title] = name
+    for _, prefix in ROTATIONS:
+        for part in ("Movies", "Episodes"):
+            list_of[f"{prefix} {part}"] = "Holiday rotation"
+    out = channels.view(state["channels"], live, library(), playlists, state["rotation"], list_of)
+    out["preview"] = PREVIEW
+    return out
+
+
 # ---------------------------------------------------------------- kometa ---
 
 run = {"running": False, "started": None, "finished": None, "code": None, "log": deque(maxlen=400)}
@@ -1257,6 +1300,10 @@ def run_status():
 
 # ---------------------------------------------------------------- http -----
 
+# What the test copy may do: these only change its own record
+PREVIEW_ALLOWED = {"/api/channels/import"}
+
+
 class Handler(BaseHTTPRequestHandler):
     def log_message(self, fmt, *args):
         pass
@@ -1298,6 +1345,7 @@ class Handler(BaseHTTPRequestHandler):
             "/api/episodes": lambda: show_episodes(q["key"], get_list(load_state(), q["name"])["label"]),
             "/api/status": status,
             "/api/rotation": rotation_view,
+            "/api/channels": channels_view,
         }
         if path in routes:
             return self.handle_safely(routes[path])
@@ -1322,8 +1370,11 @@ class Handler(BaseHTTPRequestHandler):
             "/api/rotation/lists": lambda: make_holiday_lists(body.get("holiday")),
             "/api/copy": lambda: copy_list(body.get("source"), body.get("sourceType"), body.get("name")),
             "/api/run": lambda: start_run(bool(body.get("force"))),
+            "/api/channels/import": import_channels,
         }
         path = urlparse(self.path).path
+        if PREVIEW and path in routes and path not in PREVIEW_ALLOWED:
+            return self.send(400, {"error": "This is the test copy: it doesn't change lists, Plex, Kometa or Tunarr."})
         if path in routes:
             return self.handle_safely(routes[path])
         self.send(404, {"error": "not found"})
@@ -1333,13 +1384,15 @@ def main():
     with lock:
         save_state(load_state())     # make sure the generated files exist
     try:
-        migrate()
+        if not PREVIEW:
+            migrate()
     except Exception as e:  # noqa: BLE001 - Plex may still be starting; retried next start
         print(f"Migration skipped: {e}", flush=True)
     # Build the picker's library now, so the first page load doesn't wait
     threading.Thread(target=lambda: library(), daemon=True).start()
-    threading.Thread(target=_fit_slots_forever, daemon=True).start()
-    print(f"Kometa Lists on port {PORT}", flush=True)
+    if not PREVIEW:
+        threading.Thread(target=_fit_slots_forever, daemon=True).start()
+    print(f"Kometa Lists on port {PORT}{' (PREVIEW: changes nothing)' if PREVIEW else ''}", flush=True)
     ThreadingHTTPServer(("0.0.0.0", PORT), Handler).serve_forever()
 
 

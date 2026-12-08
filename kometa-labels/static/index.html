@@ -33,6 +33,12 @@ button:disabled { opacity: 0.5; cursor: default; }
 .rot input[type=text] { width: 4.2em; }
 .rot td { vertical-align: middle; }
 tr.now { background: #e3f6df; }
+.chan { background: #f4fbfd; border: 1px solid #6a9fb5; border-radius: 6px; margin: 0.8em 0; padding: 0.3em 1em 0.6em; }
+.chan h3 { display: flex; align-items: center; gap: 0.5em; }
+.chan h3 img { height: 1.6em; background: #333; border-radius: 3px; }
+.chan ul { margin: 0.3em 0; }
+.tag.off { background: #e6e0f6; }
+.tag.warn { background: #fde2e2; }
 .muted { color: #4a6a78; font-size: 0.9em; }
 pre { background: #e8f4f8; padding: 0.7em 1em; border-radius: 4px; overflow: auto; max-height: 22em; font-size: 0.85em; }
 dialog { border: 1px solid #6a9fb5; border-radius: 6px; background: #f4fbfd; max-width: 32em; }
@@ -234,13 +240,14 @@ async function loadOverview() {
   const sel = $("pick"), opt = (type, name, text) =>
     `<option value="${esc(type + ":" + name)}">${esc(text)}</option>`;
   const lists = overview.lists;
-  sel.innerHTML = `<option value="rotation:">Holiday rotation (dates and lists)</option>` +
+  sel.innerHTML = `<option value="channels:">Channels (all Tunarr channels)</option>` +
+    `<option value="rotation:">Holiday rotation (dates and lists)</option>` +
     `<optgroup label="Lists you edit here">${lists.filter(l => l.group === "Lists").map(l => opt("list", l.name, l.name)).join("")}</optgroup>` +
     `<optgroup label="Holiday lists you edit here">${lists.filter(l => l.group === "Holidays").map(l => opt("list", l.name, l.name)).join("")}</optgroup>` +
     `<optgroup label="Kids holiday lists you edit here">${lists.filter(l => l.group === "Kids Holidays").map(l => opt("list", l.name, l.name)).join("")}</optgroup>` +
     `<optgroup label="Kometa playlists (rules and outside lists: view only for now)">${overview.kometa.map(p => opt("playlist", p.title, p.title)).join("")}</optgroup>` +
     `<optgroup label="Your Plex playlists (edit these in Plex)">${overview.plex.map(p => opt("playlist", p.title, p.title)).join("")}</optgroup>`;
-  const want = new URLSearchParams(location.search).get("show") || (current ? current.type + ":" + current.name : "list:" + (lists[0]?.name ?? ""));
+  const want = new URLSearchParams(location.search).get("show") || (current ? current.type + ":" + (["rotation", "channels"].includes(current.type) ? "" : current.name) : "channels:");
   sel.value = [...sel.options].some(o => o.value === want) ? want : sel.options[0]?.value;
   select(sel.value);
 }
@@ -249,6 +256,7 @@ function select(value) {
   const info = type === "list" ? overview.lists.find(l => l.name === name)
              : [...overview.kometa, ...overview.plex].find(p => p.title === name);
   if (type === "rotation") { current = {type, name: "Holiday rotation", info: {}}; history.replaceState(null, "", "?show=rotation:"); return; }
+  if (type === "channels") { current = {type, name: "Channels", info: {}}; history.replaceState(null, "", "?show=channels:"); return; }
   current = {type, name, info, kometa: type === "playlist" && overview.kometa.some(p => p.title === name)};
   history.replaceState(null, "", "?show=" + encodeURIComponent(value));
 }
@@ -263,6 +271,7 @@ async function showCurrent() {
   msg("");
   const c = current;
   if (c.type === "rotation") return showRotation();
+  if (c.type === "channels") return showChannels();
   $("copyBtn").hidden = false;
   $("title").textContent = c.name;
   $("items").innerHTML = "<p class='muted'>Loading…</p>";
@@ -673,6 +682,49 @@ function addHoliday() {
     drawRotation();
     msg(`Added ${esc(name)}${j.made.length ? ` and made the lists ${j.made.map(esc).join(" and ")}` : ""}. Fill in its dates, then <b>Save rotation</b>.`, "note");
   });
+}
+
+// ---- Channels page
+const MIX = {weighted: "Mixed: each slot picks a random source, bigger sources more often",
+             sequential: "In order: each source plays start to finish, then the next",
+             marathon: "Marathons: a random source is picked and played whole"};
+const ORDER = {chronological: "air-date order", next: "playlist order", shuffle: "shuffled",
+               ordered_shuffle: "shuffled in runs", alphanumeric: "A-Z"};
+async function showChannels() {
+  $("title").textContent = "Channels";
+  $("addPanel").hidden = true; $("delBtn").hidden = true; $("copyBtn").hidden = true;
+  $("keptOut").innerHTML = "";
+  $("info").innerHTML = `<p class="muted">Loading the channels from Tunarr…</p>`;
+  $("items").innerHTML = "";
+  const v = await api("/api/channels");
+  $("info").innerHTML = (v.preview ? `<div class="note"><b>Test copy.</b> This page reads Plex and Tunarr but changes nothing.</div>` : "") +
+    `<p>Every Tunarr channel, as the app understands it. <b>Nothing here changes Tunarr yet</b>: this is what the app
+    would manage. “When the app takes over” lists how each channel would differ from today.</p>
+    <div class="bar noprint"><button onclick="reimportChannels()">Re-read all channels from Tunarr</button></div>`;
+  let h = "";
+  for (const c of v.channels) {
+    const tags = [`<span class="tag">${esc(c.mix)}</span>`];
+    if (c.live.hidden) tags.push(`<span class="tag off">hidden (off season)</span>`);
+    if (!c.live.exists) tags.push(`<span class="tag warn">not in Tunarr</span>`);
+    if (!c.live.scheduled && c.live.exists) tags.push(`<span class="tag warn">fixed lineup</span>`);
+    if (c.needs) tags.push(`<span class="tag warn">needs ${esc(c.needs)}</span>`);
+    h += `<div class="chan"><h3>${c.live.icon ? `<img src="${esc(c.live.icon)}" alt="">` : ""}${esc(c.number)} ${esc(c.name)} ${tags.join("")}</h3>
+      <div class="muted">${esc(MIX[c.mix] || c.mix)}${c.order ? `; ${esc(ORDER[c.order] || c.order)} unless a source says otherwise` : ""}${c.pad_minutes !== undefined ? `; programs start on ${c.pad_minutes}-minute marks` : ""}${c.season_text ? `; <b>${esc(c.season_text)}</b>` : ""}</div>
+      <table><tr><th>Source</th><th>Kind</th><th>Order</th><th>Weight</th><th>Items</th></tr>` +
+      c.sources.map(s => `<tr><td>${esc(s.text)}${s.missing ? ` <span class="tag warn">no such playlist</span>` : ""}</td>
+        <td>${s.type === "playlist" ? (s.list ? `list <i>${esc(s.list)}</i>` : "playlist") : esc(s.type)}</td>
+        <td>${esc(ORDER[s.order || c.order] || (s.type === "playlist" ? "playlist order" : "air-date order"))}</td>
+        <td>${esc(s.weight ?? (c.mix === "weighted" ? "by size" : "-"))}</td><td>${esc(s.size ?? "?")}</td></tr>`).join("") +
+      `</table>` +
+      ((c.imported?.notes || []).length ? `<div class="muted">When the app takes over:<ul>${c.imported.notes.map(n => `<li>${esc(n)}</li>`).join("")}</ul></div>` : "") +
+      `<div class="muted">Read from ${esc(c.imported?.from || "?")}.</div></div>`;
+  }
+  if (v.unknown.length)
+    h += `<div class="note">In Tunarr but not described here yet: ${v.unknown.map(u => esc(u.number + " " + u.name)).join(", ")}. Re-read the channels to add them.</div>`;
+  $("items").innerHTML = h;
+}
+function reimportChannels() {
+  guarded(async () => { const j = await api("/api/channels/import", {}); await showChannels(); msg(`Re-read ${j.count} channels from Tunarr.`); });
 }
 
 guarded(async () => { loadStatus(); await loadOverview(); await showCurrent(); });
