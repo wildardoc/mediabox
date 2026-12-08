@@ -34,11 +34,9 @@
 ## After adding a channel, run scripts/plex_tunarr_dvr.py to map it in Plex.
 
 channels:
-  - name: The Good Witch
-    number: 1
-    distribution: sequential     # the playlist, in its own order
-    slots:
-      - playlist: The Good Witch
+  # 1 The Good Witch is programmed by hand in Tunarr (release order, from the
+  # "Good Witch" custom show, no longer synced to a Plex playlist), so it
+  # isn't listed here.
 
   - name: Marvel
     number: 2
