@@ -295,48 +295,15 @@ class MediaDatabase:
         if not entry:
             return None
 
-        entry = cache_data.get(fingerprint['hash'])
-        if not entry:
-            return None
-        
-        # Reconstruct probe-like structure for compatibility with existing code
-        probe = {
-            'format': {
-                'filename': fingerprint['path'],
-                'size': str(entry.get('file_size', 0)),
-                'duration': str(entry.get('duration', 0)),
-                'bit_rate': str(entry.get('bitrate', 0))
-            },
-            'streams': []
-        }
-        
-        # Video stream
-        if entry.get('codec_video'):
-            video_stream = {
-                'index': 0,
-                'codec_type': 'video',
-                'codec_name': entry['codec_video'],
-                'width': entry.get('width'),
-                'height': entry.get('height'),
-                'pix_fmt': 'yuv420p',
-                'color_transfer': entry.get('color_transfer', ''),
-                'color_primaries': entry.get('color_primaries', ''),
-                'color_space': entry.get('color_space', '')
-            }
-            probe['streams'].append(video_stream)
-        
-        # Audio stream
-        if entry.get('codec_audio'):
-            audio_stream = {
-                'index': 1,
-                'codec_type': 'audio',
-                'codec_name': entry['codec_audio'],
-                'channels': int(entry.get('audio_channels', '2').split('.')[0]),
-                'channel_layout': entry.get('audio_layout', 'stereo')
-            }
-            probe['streams'].append(audio_stream)
-        
-        return probe
+        # The full ffprobe output: stream order, language tags, subtitles and
+        # dispositions all decide which tracks a conversion keeps
+        if entry.get('probe'):
+            return entry['probe']
+
+        # An entry from before the full probe was kept only has a summary (one
+        # video and one audio stream, no languages or subtitles); converting
+        # from that would keep the wrong audio track, so probe the file again
+        return None
 
     def store_probe(self, fingerprint, probe, conversion_params=None):
         """
@@ -431,7 +398,10 @@ class MediaDatabase:
             'processing_version': MEDIA_DATABASE_VERSION,
             
             'conversion_count': 0,
-            'last_conversion_duration': None
+            'last_conversion_duration': None,
+
+            # get_cached_probe() hands this back in place of running ffprobe
+            'probe': {'streams': probe.get('streams', []), 'format': format_data},
         }
         
         # Load existing cache for this directory
