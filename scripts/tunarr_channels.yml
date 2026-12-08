@@ -161,6 +161,13 @@ channels:
       - show: Doctor Who (2023)
       - show: Doctor Who
 
+  - name: Peanuts
+    number: 15
+    order: shuffle
+    slots:
+      - playlist: Peanuts Movies
+      - playlist: Peanuts Episodes
+
   - name: Halloween
     number: 14
     season: {holiday: Halloween}   # Halloween's window in the Kometa Lists app
