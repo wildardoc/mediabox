@@ -454,6 +454,38 @@ def extract_pgs_subtitles(input_file, probe):
                 logging.warning(f"Error extracting PGS subtitle stream {idx}: {e}")
     
     return extracted_files
+def _stream_bitrate(stream):
+    for value in (stream.get('bit_rate'), stream.get('tags', {}).get('BPS'),
+                  stream.get('tags', {}).get('BPS-eng')):
+        try:
+            return int(value)
+        except (TypeError, ValueError):
+            pass
+    return 0
+
+
+def select_audio_source(probe):
+    """The audio stream every output audio track is built from, or None.
+
+    Tracks tagged English beat unlabeled ('und' counts as unlabeled), which
+    are only used when nothing is tagged English; other languages never
+    qualify. Among those: not a commentary track, then most channels, then
+    highest bitrate (so TrueHD/DTS-HD beats a same-layout lossy track).
+    """
+    def rank(stream):
+        tags = stream.get('tags', {})
+        title = (tags.get('title') or '').lower()
+        commentary = 'commentary' in title or stream.get('disposition', {}).get('comment', 0) == 1
+        return (not commentary, int(stream.get('channels', 0)), _stream_bitrate(stream))
+
+    audio = [s for s in probe.get('streams', []) if s.get('codec_type') == 'audio']
+    langs = {s['index']: (s.get('tags', {}).get('language') or '').lower() for s in audio}
+    english = [s for s in audio if langs[s['index']] == 'eng']
+    unlabeled = [s for s in audio if langs[s['index']] in ('', 'und')]
+    candidates = english or unlabeled
+    return max(candidates, key=rank) if candidates else None
+
+
 def build_ffmpeg_command(input_file, probe=None, force_stereo=False, downgrade_resolution=False):
     """
     Build ffmpeg command-line arguments for transcoding the input file.
@@ -475,8 +507,7 @@ def build_ffmpeg_command(input_file, probe=None, force_stereo=False, downgrade_r
             raise
 
     surround_idx = None
-    surround_candidates = []
-    kept_subs = []  # (input stream index, unlabeled) in source order
+    kept_subs = []  # input stream indexes, in source order
 
     # Build audio stream index mapping (absolute index -> audio-relative index)
     audio_stream_map = {}
@@ -488,55 +519,31 @@ def build_ffmpeg_command(input_file, probe=None, force_stereo=False, downgrade_r
 
     # Find surround sound audio streams and subtitle streams
     for stream in probe['streams']:
-        if stream['codec_type'] == 'audio':
-            idx = stream['index']
-            lang = stream.get('tags', {}).get('language', '').lower()
-            channels = int(stream.get('channels', 0))
-            if channels >= 6:
-                surround_candidates.append((idx, lang))
-            # Note: Language metadata is now handled directly in audio mapping section
-        elif stream['codec_type'] == 'subtitle':
+        if stream['codec_type'] == 'subtitle':
             idx = stream['index']
             lang = stream.get('tags', {}).get('language', '').lower()
             codec = stream.get('codec_name', '').lower()
             # Only include text-based subtitles for MP4
-            # Keep English tracks, and unlabeled forced tracks (assumed English,
-            # like unlabeled audio). A forced track in another language is for
-            # that language's dub (e.g. "Brazilian (Forced)"), so it goes
+            # Only subtitles tagged English are kept
             if codec in ('subrip', 'srt', 'ass', 'ssa', 'mov_text'):
-                forced = stream.get('disposition', {}).get('forced', 0) == 1
-                if lang == 'eng' or (not lang and forced):
-                    kept_subs.append((idx, not lang))
+                if lang == 'eng':
+                    kept_subs.append(idx)
             elif codec == 'hdmv_pgs_subtitle':
                 logging.warning(f"Skipping PGS subtitle stream {idx} for MP4 output: will extract separately.")
 
-    # Only accept English or unlabeled surround audio streams
-    if surround_candidates:
-        # Try to find English surround first
-        for idx, lang in surround_candidates:
-            if lang == 'eng':
-                surround_idx = idx
-                logging.info(f"Selected English surround audio stream {idx}")
-                break
-        
-        # If not found, try to find unlabeled (will be tagged as English)
-        if surround_idx is None:
-            for idx, lang in surround_candidates:
-                if not lang:  # No language tag - we'll tag it as English
-                    surround_idx = idx
-                    logging.info(f"Selected unlabeled surround audio stream {idx} (will tag as English)")
-                    break
-        
-        # If still not found, we don't want non-English surround
-        if surround_idx is None:
-            msg = (
-                f"No English or unlabeled surround audio found. "
-                f"Available surround streams: {[(idx, lang) for idx, lang in surround_candidates]} "
-                f"Skipping surround audio processing - only English audio is supported."
-            )
-            print(msg)
-            logging.warning(msg)
-            # DO NOT fall back to non-English audio
+    # One source track feeds every audio track in the output (7.1, 5.1 and
+    # the dialogue stereo, as the source allows); all other audio is dropped.
+    # English tracks win; an unlabeled track is used (and tagged English) only
+    # when nothing is tagged English. Then the best: not commentary, most
+    # channels, highest bitrate.
+    audio_source = select_audio_source(probe)
+    if audio_source is None:
+        logging.warning("No English or unlabeled audio stream found")
+    elif int(audio_source.get('channels', 0)) >= 6:
+        surround_idx = audio_source['index']
+        logging.info(f"Selected audio source stream {surround_idx}: "
+                     f"{audio_source.get('channels')}ch {audio_source.get('codec_name')} "
+                     f"({audio_source.get('tags', {}).get('language') or 'unlabeled, will tag as English'})")
 
     # Audio mapping
     audio_maps = []
@@ -557,59 +564,22 @@ def build_ffmpeg_command(input_file, probe=None, force_stereo=False, downgrade_r
                 channels = int(stream.get('channels', 0))
                 surround_channels = channels
                 
-                # Check if we have existing stereo and 5.1 tracks
-                has_existing_stereo = False
-                has_existing_enhanced_stereo = False
-                has_existing_51 = False
-                for other_stream in probe['streams']:
-                    if other_stream['codec_type'] == 'audio' and other_stream['index'] != surround_idx:
-                        other_channels = int(other_stream.get('channels', 0))
-                        if other_channels == 2:
-                            has_existing_stereo = True
-                            # Check if this is already an enhanced stereo track with current settings
-                            track_title = other_stream.get('tags', {}).get('title', '')
-                            current_settings_pattern = f'C{CENTER_BOOST}-R{COMPRESSOR_RATIO}'
-                            if current_settings_pattern in track_title or 'Dialogue-' + current_settings_pattern in track_title:
-                                has_existing_enhanced_stereo = True
-                                logging.info(f"Found existing enhanced stereo track with current settings: '{track_title}'")
-                            elif 'English Stereo' in track_title and ('AAC-VBR' in track_title or 'Enhanced' in track_title):
-                                logging.info(f"Found enhanced stereo track with different settings: '{track_title}' - will be re-processed")
-                        elif other_channels == 6:
-                            has_existing_51 = True
-                
                 if channel_layout != 'unknown':
                     surround_has_processable_layout = True
                     
-                    # If we have 7.1 (8 channels) and no existing 5.1, create 5.1 from 7.1
-                    if channels == 8 and not has_existing_51:
+                    # 7.1 source: build the 5.1 from it
+                    if channels == 8:
                         should_create_51_from_71 = True
                         logging.info(f"Will create 5.1 from 7.1 surround stream {surround_idx}")
-                    
-                    # Create stereo if we don't have existing enhanced stereo OR if forced
-                    if not has_existing_enhanced_stereo or force_stereo:
-                        should_create_stereo = True
-                        if force_stereo and has_existing_enhanced_stereo:
-                            logging.info(f"Force creating enhanced stereo from processable surround stream {surround_idx} (existing enhanced stereo will be replaced)")
-                        elif has_existing_stereo and not has_existing_enhanced_stereo:
-                            logging.info(f"Will create enhanced stereo from processable surround stream {surround_idx} (upgrading basic stereo track)")
-                        else:
-                            logging.info(f"Will create enhanced stereo from processable surround stream {surround_idx}")
-                    else:
-                        logging.info(f"Skipping stereo creation - existing enhanced stereo track found")
-                        
+
+                    should_create_stereo = True
+                    logging.info(f"Will create enhanced stereo from surround stream {surround_idx}")
+
                 elif (channel_layout == 'unknown' or channel_layout == '' or 'channel_layout' not in stream) and channels == 6:
                     # 6-channel unknown or missing layout can be fixed with channelmap filter
                     surround_has_processable_layout = True
-                    if not has_existing_enhanced_stereo or force_stereo:
-                        should_create_stereo = True
-                        if force_stereo and has_existing_enhanced_stereo:
-                            logging.info(f"Force creating enhanced stereo from 6-channel unknown layout (fixable with channelmap) stream {surround_idx} (existing enhanced stereo will be replaced)")
-                        elif has_existing_stereo and not has_existing_enhanced_stereo:
-                            logging.info(f"Will create enhanced stereo from 6-channel unknown layout (fixable with channelmap) stream {surround_idx} (upgrading basic stereo track)")
-                        else:
-                            logging.info(f"Will create enhanced stereo from 6-channel unknown layout (fixable with channelmap) stream {surround_idx}")
-                    else:
-                        logging.info(f"Skipping stereo creation - existing enhanced stereo track found")
+                    should_create_stereo = True
+                    logging.info(f"Will create enhanced stereo from 6-channel unknown layout (fixable with channelmap) stream {surround_idx}")
                 elif channel_layout == 'unknown' and channels == 8:
                     # 8-channel unknown layout - could be 7.1, but we can't process unknown layouts safely
                     surround_has_processable_layout = True
@@ -774,78 +744,19 @@ def build_ffmpeg_command(input_file, probe=None, force_stereo=False, downgrade_r
                 stereo_title = ENHANCED_STEREO_TITLE
             audio_labels += [f'-metadata:s:a:{next_audio_idx}', f'title={stereo_title}', f'-metadata:s:a:{next_audio_idx}', 'language=eng']
     
-    # Handle existing stereo tracks if we have surround but didn't create stereo from it
-    if surround_idx is not None and not should_create_stereo:
-        # Map existing stereo tracks
-        stereo_mapped = False
-        stereo_audio_idx = 0
-        for stream in probe['streams']:
-            if stream['codec_type'] == 'audio':
-                idx = stream['index']
-                if int(stream.get('channels', 0)) == 2:
-                    original_lang = stream.get('tags', {}).get('language', '').lower()
-                    
-                    # Only accept English, unlabeled, or undefined streams
-                    if original_lang == 'eng' or not original_lang or original_lang == 'und':
-                        if original_lang == 'eng':
-                            logging.info(f"Mapping existing stereo stream {idx} (audio stream {stereo_audio_idx}, already English)")
-                        else:
-                            logging.info(f"Mapping existing stereo stream {idx} (audio stream {stereo_audio_idx}, tagging as English)")
-                        
-                        # Use audio-relative specifier
-                        audio_maps += ['-map', f'0:a:{stereo_audio_idx}']
-                    # Calculate correct audio stream index based on what we've already mapped
-                    current_audio_idx = 0 if not map_original_surround else 1  # Start after surround if mapped
-                    if should_create_51_from_71:
-                        current_audio_idx += 1  # Account for 5.1 track
-                    
-                        audio_labels += [f'-metadata:s:a:{current_audio_idx}', f'title={STANDARD_STEREO_TITLE}', f'-metadata:s:a:{current_audio_idx}', 'language=eng']
-                        stereo_mapped = True
-                        break
-                stereo_audio_idx += 1
-        
-        if not stereo_mapped:
-            logging.warning("Have surround but no processable stereo track found")
-    
-    elif surround_idx is None:
-        # Fallback: find first English or unlabeled audio stream
-        fallback_found = False
-        audio_counter = 0
-        for stream in probe['streams']:
-            if stream['codec_type'] == 'audio':
-                idx = stream['index']
-                original_lang = stream.get('tags', {}).get('language', '').lower()
-                
-                # Only accept English, unlabeled, or undefined streams
-                if original_lang == 'eng' or not original_lang or original_lang == 'und':
-                    if original_lang == 'eng':
-                        logging.info(f"Fallback: Using English audio stream {idx} (audio stream {audio_counter})")
-                    else:
-                        logging.info(f"Fallback: Using unlabeled audio stream {idx} (audio stream {audio_counter}, tagging as English)")
-                    
-                    # Use audio-relative specifier to avoid mapping wrong streams in files with unusual stream order
-                    audio_maps += ['-map', f'0:a:{audio_counter}']
-                    audio_labels += ['-metadata:s:a:0', f'title={STANDARD_STEREO_TITLE}', '-metadata:s:a:0', 'language=eng']
-                    fallback_found = True
-                    break
-                else:
-                    logging.debug(f"Skipping non-English audio stream {idx} (language: {original_lang})")
-                audio_counter += 1
-        
-        if not fallback_found:
-            logging.warning("No English or unlabeled audio streams found - no audio will be processed")
-            print("Warning: No English or unlabeled audio streams found")
+    if surround_idx is None and audio_source is not None:
+        # No surround source: keep the one best English (or unlabeled) track
+        audio_idx = audio_stream_map[audio_source['index']]
+        logging.info(f"Using audio stream {audio_source['index']} (audio stream {audio_idx}) as the only audio track")
+        audio_maps += ['-map', f'0:a:{audio_idx}']
+        audio_labels += ['-metadata:s:a:0', f'title={STANDARD_STEREO_TITLE}', '-metadata:s:a:0', 'language=eng']
 
-    # Subtitle mapping (English and unlabeled forced, only text-based), in
-    # source order; language tags address output subtitle positions
+    # Subtitle mapping (English only, text-based), in source order
     subtitle_maps = []
     subtitle_codecs = []
-    subtitle_lang_metadata = []
-    for sub_idx, (idx, unlabeled) in enumerate(kept_subs):
+    for sub_idx, idx in enumerate(kept_subs):
         subtitle_maps += ['-map', f'0:{idx}']
         subtitle_codecs += [f'-c:s:{sub_idx}', 'mov_text']
-        if unlabeled:
-            subtitle_lang_metadata += [f'-metadata:s:s:{sub_idx}', 'language=eng']
 
     # Detect video resolution and determine if scaling is needed
     video_width = 0
@@ -1034,7 +945,6 @@ def build_ffmpeg_command(input_file, probe=None, force_stereo=False, downgrade_r
         *audio_labels,
         *subtitle_maps,
         *subtitle_codecs,
-        *subtitle_lang_metadata,
         *video_args,
         '-threads', FFMPEG_THREADS,
         *audio_codec_args,  # Individual codec settings per audio stream

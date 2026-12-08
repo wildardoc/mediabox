@@ -54,9 +54,13 @@ pan=stereo|c0=0.35*c0+0.5*c2+0.25*c4|c1=0.35*c1+0.5*c2+0.25*c5,acompressor=level
 ### **Smart Detection and Processing**
 
 The system intelligently detects:
-- **Existing Tracks**: Won't duplicate if 5.1 or stereo already exist
+- **One Source Track**: A single English audio track is chosen (an unlabeled
+  one only when nothing is tagged English; it is tagged English). The best one
+  wins: not commentary, then most channels, then highest bitrate. The 7.1
+  (if the source is 7.1), 5.1 and dialogue stereo are all built from it, and
+  every other audio track is dropped
 - **Channel Layouts**: Only processes streams with known channel layouts
-- **Language Filtering**: Only processes English or unlabeled audio streams
+- **Subtitles**: Only text subtitles tagged English are kept
 - **Format Optimization**: Uses AAC encoding with appropriate channel layout metadata
 
 ### **Logging and Feedback**
