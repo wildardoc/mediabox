@@ -476,9 +476,7 @@ def build_ffmpeg_command(input_file, probe=None, force_stereo=False, downgrade_r
 
     surround_idx = None
     surround_candidates = []
-    eng_subs = []
-    forced_subs = []
-    subtitle_lang_metadata = []
+    kept_subs = []  # (input stream index, unlabeled) in source order
 
     # Build audio stream index mapping (absolute index -> audio-relative index)
     audio_stream_map = {}
@@ -489,7 +487,6 @@ def build_ffmpeg_command(input_file, probe=None, force_stereo=False, downgrade_r
             audio_counter += 1
 
     # Find surround sound audio streams and subtitle streams
-    subtitle_stream_counter = 0
     for stream in probe['streams']:
         if stream['codec_type'] == 'audio':
             idx = stream['index']
@@ -503,18 +500,15 @@ def build_ffmpeg_command(input_file, probe=None, force_stereo=False, downgrade_r
             lang = stream.get('tags', {}).get('language', '').lower()
             codec = stream.get('codec_name', '').lower()
             # Only include text-based subtitles for MP4
+            # Keep English tracks, and unlabeled forced tracks (assumed English,
+            # like unlabeled audio). A forced track in another language is for
+            # that language's dub (e.g. "Brazilian (Forced)"), so it goes
             if codec in ('subrip', 'srt', 'ass', 'ssa', 'mov_text'):
-                if not lang:
-                    subtitle_lang_metadata.extend([f'-metadata:s:s:{subtitle_stream_counter}', 'language=eng'])
-                disposition = stream.get('disposition', {})
-                if disposition.get('forced', 0) == 1:
-                    forced_subs.append(idx)
-                if lang == 'eng':
-                    eng_subs.append(idx)
-                subtitle_stream_counter += 1
+                forced = stream.get('disposition', {}).get('forced', 0) == 1
+                if lang == 'eng' or (not lang and forced):
+                    kept_subs.append((idx, not lang))
             elif codec == 'hdmv_pgs_subtitle':
                 logging.warning(f"Skipping PGS subtitle stream {idx} for MP4 output: will extract separately.")
-                subtitle_stream_counter += 1
 
     # Only accept English or unlabeled surround audio streams
     if surround_candidates:
@@ -842,16 +836,16 @@ def build_ffmpeg_command(input_file, probe=None, force_stereo=False, downgrade_r
             logging.warning("No English or unlabeled audio streams found - no audio will be processed")
             print("Warning: No English or unlabeled audio streams found")
 
-    # Subtitle mapping (forced and English, only text-based)
+    # Subtitle mapping (English and unlabeled forced, only text-based), in
+    # source order; language tags address output subtitle positions
     subtitle_maps = []
     subtitle_codecs = []
-    sub_idx = 0
-    subtitle_indices = list(set(forced_subs + eng_subs))
-    if subtitle_indices:
-        for idx in subtitle_indices:
-            subtitle_maps += ['-map', f'0:{idx}']
-            subtitle_codecs += [f'-c:s:{sub_idx}', 'mov_text']
-            sub_idx += 1
+    subtitle_lang_metadata = []
+    for sub_idx, (idx, unlabeled) in enumerate(kept_subs):
+        subtitle_maps += ['-map', f'0:{idx}']
+        subtitle_codecs += [f'-c:s:{sub_idx}', 'mov_text']
+        if unlabeled:
+            subtitle_lang_metadata += [f'-metadata:s:s:{sub_idx}', 'language=eng']
 
     # Detect video resolution and determine if scaling is needed
     video_width = 0
