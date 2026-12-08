@@ -483,6 +483,9 @@ class MediaDatabase:
                         # Remove legacy fields if present
                         entry.pop('file_path', None)
                         entry.pop('action', None)
+                        # The stored probe describes the source, not this file:
+                        # drop it so the file counts as uncached until re-probed
+                        entry.pop('probe', None)
                         new_cache_data[new_fingerprint['hash']] = entry
                         self._save_cache(new_cache_file, new_cache_data)
                         return
@@ -506,6 +509,8 @@ class MediaDatabase:
                         entry['file_name'] = new_fingerprint.get('filename', os.path.basename(new_fingerprint['path']))
                         entry['file_size'] = new_fingerprint['size']
                         entry['file_mtime'] = new_fingerprint['mtime']
+                        # The stored probe describes the source, not this file
+                        entry.pop('probe', None)
 
                         # Add as new entry
                         cache_data[new_fingerprint['hash']] = entry
