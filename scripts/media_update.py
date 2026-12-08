@@ -113,7 +113,8 @@ import env_config
 import busy_guard
 import transcode_queue
 from ffmpeg_probe import (detect_hdr_video, build_hdr_tonemap_filter, detect_hardware_acceleration, is_network_drive,
-                          vaapi_device, unconvertible_reason)
+                          vaapi_device, unconvertible_reason,
+                          select_audio_source, track_rule_issues)
 from plex_notify import processed_files, batch_notify_plex
 
 # Import media database for caching
@@ -454,38 +455,6 @@ def extract_pgs_subtitles(input_file, probe):
                 logging.warning(f"Error extracting PGS subtitle stream {idx}: {e}")
     
     return extracted_files
-def _stream_bitrate(stream):
-    for value in (stream.get('bit_rate'), stream.get('tags', {}).get('BPS'),
-                  stream.get('tags', {}).get('BPS-eng')):
-        try:
-            return int(value)
-        except (TypeError, ValueError):
-            pass
-    return 0
-
-
-def select_audio_source(probe):
-    """The audio stream every output audio track is built from, or None.
-
-    Tracks tagged English beat unlabeled ('und' counts as unlabeled), which
-    are only used when nothing is tagged English; other languages never
-    qualify. Among those: not a commentary track, then most channels, then
-    highest bitrate (so TrueHD/DTS-HD beats a same-layout lossy track).
-    """
-    def rank(stream):
-        tags = stream.get('tags', {})
-        title = (tags.get('title') or '').lower()
-        commentary = 'commentary' in title or stream.get('disposition', {}).get('comment', 0) == 1
-        return (not commentary, int(stream.get('channels', 0)), _stream_bitrate(stream))
-
-    audio = [s for s in probe.get('streams', []) if s.get('codec_type') == 'audio']
-    langs = {s['index']: (s.get('tags', {}).get('language') or '').lower() for s in audio}
-    english = [s for s in audio if langs[s['index']] == 'eng']
-    unlabeled = [s for s in audio if langs[s['index']] in ('', 'und')]
-    candidates = english or unlabeled
-    return max(candidates, key=rank) if candidates else None
-
-
 def build_ffmpeg_command(input_file, probe=None, force_stereo=False, downgrade_resolution=False):
     """
     Build ffmpeg command-line arguments for transcoding the input file.
@@ -533,9 +502,7 @@ def build_ffmpeg_command(input_file, probe=None, force_stereo=False, downgrade_r
 
     # One source track feeds every audio track in the output (7.1, 5.1 and
     # the dialogue stereo, as the source allows); all other audio is dropped.
-    # English tracks win; an unlabeled track is used (and tagged English) only
-    # when nothing is tagged English. Then the best: not commentary, most
-    # channels, highest bitrate.
+    # The rules for picking it are in ffmpeg_probe.select_audio_source().
     audio_source = select_audio_source(probe)
     if audio_source is None:
         logging.warning("No English or unlabeled audio stream found")
@@ -863,6 +830,16 @@ def build_ffmpeg_command(input_file, probe=None, force_stereo=False, downgrade_r
             video_args = ['-c:v', 'libx264', '-crf', '23', '-preset', 'fast',
                          '-color_primaries', 'bt709', '-color_trc', 'bt709', '-colorspace', 'bt709', '-color_range', 'tv']
         logging.info(f"Using basic software encoding{' with resolution scaling' if needs_scaling else ''}")
+
+    # 8-bit SDR H.264 that needs no scaling or tone mapping is already the
+    # target video: copy it (only the tracks change) and stamp BT.709 color
+    # tags in the bitstream, which is what the re-encode would have written
+    src_video = next((s for s in probe['streams'] if s['codec_type'] == 'video'), None)
+    if (src_video and src_video.get('codec_name') == 'h264' and src_video.get('pix_fmt') == 'yuv420p'
+            and not hdr_info['is_hdr'] and not video_filter):
+        video_args = ['-c:v', 'copy', '-bsf:v',
+                      'h264_metadata=colour_primaries=1:transfer_characteristics=1:matrix_coefficients=1']
+        logging.info("Source video is already 8-bit SDR H.264: copying it, no re-encode")
 
     # Check if we have any audio to process
     has_audio = bool(audio_maps)
@@ -1291,7 +1268,8 @@ def transcode_file(input_file, force_stereo=False, downgrade_resolution=False,
                 # Enhanced skip logic - only skip if format AND metadata are perfect AND not forcing stereo AND not downgrading resolution
                 # IMPORTANT: Only skip .mp4 files - always convert .mkv to .mp4 for space savings
                 is_already_mp4 = input_file.lower().endswith('.mp4')
-                if (vcodec == 'h264' and all_aac and is_already_mp4 and
+                track_issues = track_rule_issues(probe)
+                if (vcodec == 'h264' and all_aac and is_already_mp4 and not track_issues and
                     not needs_stereo_track and not needs_51_from_71 and not needs_audio_metadata_fix and not has_non_english_audio and
                     not force_stereo and not needs_resolution_downgrade and not needs_color_metadata_fix and not needs_10bit_conversion):
                     print(f"Skipping: {input_file} is already H.264/AAC MP4 with proper audio and color metadata.")
@@ -1328,6 +1306,8 @@ def transcode_file(input_file, force_stereo=False, downgrade_resolution=False,
                 elif needs_color_metadata_fix:
                     print(f"Transcoding: {input_file} needs color metadata correction (BT.709 colorspace).")
                     logging.info(f"Transcoding: {input_file} needs color metadata correction (BT.709 colorspace).")
+                elif track_issues:
+                    logging.info(f"Transcoding: {input_file} - tracks break the rules: {', '.join(track_issues)}")
         
             else:  # is_audio
                 # Audio file logic

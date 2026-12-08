@@ -61,6 +61,15 @@ The system intelligently detects:
   every other audio track is dropped
 - **Channel Layouts**: Only processes streams with known channel layouts
 - **Subtitles**: Only text subtitles tagged English are kept
+- **No Commentary**: Commentary tracks are never the source and never kept
+- **Wrong Audio Is Rejected**: A release with no usable English audio (only
+  other languages, or only commentary) is not converted; the transcode worker
+  blocklists it in Sonarr/Radarr and asks for another release
+- **Rules Apply to Every File**: The media database (stored ffprobe output,
+  read first) and a fresh probe both check the same rules
+  (`ffmpeg_probe.track_rule_issues`), so a finished MP4 with extra or foreign
+  tracks is reconverted. 8-bit SDR H.264 video is copied, not re-encoded, so
+  such a fix only rewrites the tracks
 - **Format Optimization**: Uses AAC encoding with appropriate channel layout metadata
 
 ### **Logging and Feedback**

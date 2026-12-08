@@ -92,8 +92,79 @@ def detect_hdr_video(probe):
         return hdr_info
 
 
+def _stream_bitrate(stream):
+    tags = stream.get('tags') or {}
+    for value in (stream.get('bit_rate'), tags.get('BPS'), tags.get('BPS-eng')):
+        try:
+            return int(value)
+        except (TypeError, ValueError):
+            pass
+    return 0
+
+
+def _language(stream):
+    lang = ((stream.get('tags') or {}).get('language') or '').lower()
+    return '' if lang == 'und' else lang
+
+
+def is_commentary(stream):
+    title = ((stream.get('tags') or {}).get('title') or '').lower()
+    return 'commentary' in title or (stream.get('disposition') or {}).get('comment', 0) == 1
+
+
+def select_audio_source(probe):
+    """The audio stream every output audio track is built from, or None.
+
+    Commentary never qualifies. Tracks tagged English beat unlabeled ones
+    ('und' counts as unlabeled), which are used only when nothing is tagged
+    English; other languages never qualify. Among those: most channels, then
+    highest bitrate (so TrueHD/DTS-HD beats a same-layout lossy track).
+    """
+    audio = [s for s in (probe or {}).get('streams', [])
+             if s.get('codec_type') == 'audio' and not is_commentary(s)]
+    english = [s for s in audio if _language(s) == 'eng']
+    candidates = english or [s for s in audio if _language(s) == '']
+    if not candidates:
+        return None
+    return max(candidates, key=lambda s: (int(s.get('channels', 0)), _stream_bitrate(s)))
+
+
+def track_rule_issues(probe):
+    """Ways a file's audio and subtitle tracks break the house rules.
+
+    A finished file carries only English tracks built from one source: the
+    7.1 (when the source is 7.1), a 5.1 and the dialogue stereo, all AAC, no
+    commentary; and only English subtitles. Returns reason strings (empty
+    when the file already complies).
+    """
+    streams = (probe or {}).get('streams', [])
+    audio = [s for s in streams if s.get('codec_type') == 'audio']
+    subs = [s for s in streams if s.get('codec_type') == 'subtitle']
+    issues = []
+    source = select_audio_source(probe)
+    if source is None:
+        return ['no_english_audio']
+    if any(is_commentary(s) for s in audio):
+        issues.append('commentary_audio')
+    if any(_language(s) != 'eng' for s in audio):
+        issues.append('audio_not_english_tagged')
+    if any(s.get('codec_name') != 'aac' for s in audio):
+        issues.append('audio_not_aac')
+    channels = sorted((int(s.get('channels', 0)) for s in audio), reverse=True)
+    top = channels[0] if channels else 0
+    expected = {8: [8, 6, 2], 6: [6, 2]}.get(top, [top])
+    if channels != expected:
+        issues.append('audio_tracks_not_' + '_'.join(str(c) for c in expected) + 'ch')
+    if any(_language(s) != 'eng' for s in subs):
+        issues.append('non_english_subtitles')
+    return issues
+
+
 def unconvertible_reason(probe):
-    """Why this source can't be converted to SDR here, or None.
+    """Why this source can't become a proper file here, or None.
+
+    A release with audio but no usable English track (only other languages,
+    or only commentary) is rejected so the *arr app fetches another.
 
     Dolby Vision profile 5 (dv_bl_signal_compatibility_id 0) has no HDR10/SDR
     base layer: the picture is in Dolby's IPTPQc2 color space and ffmpeg
@@ -101,6 +172,11 @@ def unconvertible_reason(probe):
     between colorspaces" (and forcing tags gives purple/green output). Only
     libplacebo with Vulkan can map it, and neither host has that.
     """
+    audio = [s for s in (probe or {}).get('streams', []) if s.get('codec_type') == 'audio']
+    if audio and select_audio_source(probe) is None:
+        found = ', '.join(f"{_language(s) or 'unlabeled'}{' commentary' if is_commentary(s) else ''}"
+                          for s in audio)
+        return f"no English audio (only: {found})"
     video = next((s for s in (probe or {}).get('streams', []) if s.get('codec_type') == 'video'), None)
     if not video:
         return None

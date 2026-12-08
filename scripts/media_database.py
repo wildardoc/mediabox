@@ -21,6 +21,9 @@ import json
 from datetime import datetime
 from pathlib import Path
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from ffmpeg_probe import track_rule_issues
+
 MEDIA_DATABASE_VERSION = "1.0.0"
 CACHE_FILENAME = ".mediabox_cache.json"
 
@@ -206,6 +209,13 @@ class MediaDatabase:
         if downgrade_resolution and entry.get('height', 0) > 1080:
             reasons.append('resolution_downgrade_requested')
 
+        # Rule 9: Audio and subtitle tracks (English only, one source track
+        # built into 7.1/5.1/stereo, no commentary) from the stored probe
+        if entry.get('probe'):
+            reasons.extend(track_rule_issues(entry['probe']))
+        else:
+            reasons.append('cache_outdated')
+
         return len(reasons) > 0, reasons
 
     def get_file_fingerprint(self, filepath):
@@ -266,10 +276,11 @@ class MediaDatabase:
         if not entry:
             return False
         
-        # Check if we have actual probe data
-        if not entry.get('codec_video'):
+        # Check if we have actual probe data; an entry from before the full
+        # probe was stored only has a summary, so the file is probed again
+        if not entry.get('codec_video') or not entry.get('probe'):
             return False
-        
+
         return True
     
     def get_cached_probe(self, fingerprint):
