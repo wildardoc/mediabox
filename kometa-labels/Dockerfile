@@ -3,7 +3,7 @@
 # After Kometa updates: docker compose build --pull kometa-labels
 FROM kometateam/kometa:latest
 
-COPY app.py channels.py /labeler/
+COPY app.py channels.py playlists.py /labeler/
 COPY static /labeler/static
 
 EXPOSE 8383

@@ -51,6 +51,7 @@ import yaml
 from plexapi.server import PlexServer
 
 import channels
+import playlists
 
 PLEX_URL = os.environ["KOMETA_MB_PLEX_URL"]
 PLEX_TOKEN = os.environ["KOMETA_MB_PLEX_TOKEN"]
@@ -1228,6 +1229,32 @@ def channels_view():
     return out
 
 
+# The test copy builds its playlists under this prefix, beside the real ones
+TEST_PREFIX = "TEST – "
+
+
+def playlist_prefix():
+    return TEST_PREFIX if PREVIEW else ""
+
+
+def build_playlists(only=None):
+    """Create or update the show and franchise playlists the channels play."""
+    defs = load_state()["channels"]
+    return playlists.build_all(plex(), defs, MOVIES, TV, prefix=playlist_prefix(), only=only,
+                               log=lambda line: print(line, flush=True))
+
+
+def compare_playlists():
+    return {"prefix": playlist_prefix(),
+            "playlists": playlists.compare(plex(), load_state()["channels"], MOVIES, TV, playlist_prefix())}
+
+
+def delete_test_playlists():
+    if not PREVIEW:
+        raise ValueError("Only the test copy deletes test playlists")
+    return {"ok": True, "deleted": playlists.delete_prefixed(plex(), TEST_PREFIX)}
+
+
 # ---------------------------------------------------------------- kometa ---
 
 run = {"running": False, "started": None, "finished": None, "code": None, "log": deque(maxlen=400)}
@@ -1301,8 +1328,9 @@ def run_status():
 
 # ---------------------------------------------------------------- http -----
 
-# What the test copy may do: these only change its own record
-PREVIEW_ALLOWED = {"/api/channels/import"}
+# What the test copy may do: change its own record, and make playlists in
+# Plex whose titles start with TEST_PREFIX (and delete them again)
+PREVIEW_ALLOWED = {"/api/channels/import", "/api/channels/playlists/build", "/api/channels/playlists/delete-test"}
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -1347,6 +1375,7 @@ class Handler(BaseHTTPRequestHandler):
             "/api/status": status,
             "/api/rotation": rotation_view,
             "/api/channels": channels_view,
+            "/api/channels/playlists/compare": compare_playlists,
         }
         if path in routes:
             return self.handle_safely(routes[path])
@@ -1372,6 +1401,8 @@ class Handler(BaseHTTPRequestHandler):
             "/api/copy": lambda: copy_list(body.get("source"), body.get("sourceType"), body.get("name")),
             "/api/run": lambda: start_run(bool(body.get("force"))),
             "/api/channels/import": import_channels,
+            "/api/channels/playlists/build": lambda: build_playlists(body.get("only")),
+            "/api/channels/playlists/delete-test": delete_test_playlists,
         }
         path = urlparse(self.path).path
         if PREVIEW and path in routes and path not in PREVIEW_ALLOWED:
