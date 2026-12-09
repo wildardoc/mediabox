@@ -158,6 +158,38 @@ tr.now td { background: #213528; }
 .src-n { text-align: right; font-variant-numeric: tabular-nums; color: var(--muted); font-size: 13px; }
 .src select, .src input { width: 100%; padding: 4px 8px; font-size: 13px; }
 .src-acts { display: flex; gap: 2px; }
+.src-open { all: unset; cursor: pointer; display: flex; gap: 8px; align-items: flex-start; min-width: 0; border-radius: 4px; }
+.src-open:focus-visible { outline: 2px solid var(--amber); outline-offset: 3px; }
+.src-open .chev { flex: none; margin-top: 4px; color: var(--muted); transition: transform .15s; }
+.src-open[aria-expanded="true"] .chev { transform: rotate(90deg); color: var(--amber); }
+.src-open:hover .src-title { color: #fff; text-decoration: underline; text-decoration-color: var(--line); text-underline-offset: 3px; }
+.src.is-open { border-radius: 8px 8px 0 0; margin-bottom: 0; background: var(--raised); }
+.contents { background: #16202b; border: 1px solid var(--raised); border-top: none; border-radius: 0 0 8px 8px;
+  padding: 12px 16px 14px; margin-bottom: 8px; }
+.contents .bar { margin-bottom: 8px; }
+.contents .count-line { flex: 1; color: var(--muted); font-size: 13px; }
+.contents .count-line b { color: var(--text); font-weight: 600; }
+.contents input[type=search] { width: 220px; padding: 4px 8px; font-size: 13px; }
+.contents h4 { font: 600 13px/1.2 var(--ui); color: var(--muted); margin: 12px 0 4px; }
+.tree { max-height: 460px; overflow: auto; padding-right: 4px; }
+.tree details { margin: 2px 0; }
+.tree summary { display: flex; align-items: center; gap: 8px; padding: 4px 6px; border-radius: 6px; cursor: pointer; list-style: none; }
+.tree summary::-webkit-details-marker { display: none; }
+.tree summary::before { content: "▸"; color: var(--muted); width: 10px; transition: transform .15s; }
+.tree details[open] > summary::before { transform: rotate(90deg); }
+.tree summary:hover, .tree .it:hover { background: #1d2936; }
+.tree details details { margin-left: 18px; }
+.tree .it { display: flex; align-items: center; gap: 8px; padding: 3px 6px 3px 24px; border-radius: 6px; font-size: 13.5px; }
+.tree details details .it { padding-left: 42px; }
+.tree input[type=checkbox] { accent-color: var(--amber); width: 15px; height: 15px; flex: none; margin: 0; cursor: pointer; }
+.tree .ep { color: var(--muted); font-variant-numeric: tabular-nums; width: 4.6em; flex: none; }
+.tree .t { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tree .d { color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; }
+.tree .n { margin-left: auto; color: var(--muted); font-size: 12px; }
+.tree .out .t, .tree .out .ep { text-decoration: line-through; text-decoration-color: #6b7a8c; color: #6f7d8f; }
+.plain-list { list-style: none; margin: 0; padding: 0; }
+.plain-list li { display: flex; gap: 10px; padding: 3px 6px; font-size: 13.5px; }
+.plain-list .d { color: var(--muted); }
 .empty-src { padding: 18px; border: 1px dashed var(--line); border-radius: 8px; color: var(--muted); }
 
 .adder { margin-top: 14px; background: #1a2532; border-radius: 10px; padding: 12px 14px 14px; }
@@ -989,6 +1021,7 @@ async function showChannel() {
   }
   if (draft.pad_minutes === undefined) draft.pad_minutes = 5;
   dirty = false;
+  openSrc = null;
   adderKind = draft.sources.length ? adderKind : "show";
   renderEditor();
   loadCatalog().then(() => { if (current.type === "channel" || current.type === "new") renderAdder(); }).catch(() => {});
@@ -1083,12 +1116,13 @@ function srcTitle(s) { return s.type === "show" ? s.show : s.type === "playlist"
 function srcSub(s) {
   if (s.type === "franchise") {
     const parts = [];
+    if (s.skip?.length) parts.push(`${s.skip.length} left out`);
     if (s.movies?.length) parts.push("films starting " + s.movies.map(p => `“${p}”`).join(" or "));
     if (s.episodes?.length) parts.push("shows starting " + s.episodes.map(p => `“${p}”`).join(" or "));
     return parts.join(", ");
   }
   if (s.type === "playlist") return s.missing ? "Not in Plex: this source plays nothing" : s.list ? `From the list ${s.list}` : "Plex playlist";
-  return "Every episode, in air-date order unless set";
+  return s.skip?.length ? `Every episode except ${s.skip.length} left out` : "Every episode";
 }
 
 function renderSources() {
@@ -1096,11 +1130,14 @@ function renderSources() {
   $("playsLede").textContent = !d.sources.length ? ""
     : weighted ? "Weight sets how often a source comes up; leave it blank to go by its size."
     : d.mix === "sequential" ? "Sources play in this order, top to bottom." : "Each marathon plays one whole source.";
+  if (openSrc !== null && openSrc >= d.sources.length) openSrc = null;
   $("srcList").innerHTML = d.sources.length ? d.sources.map((s, i) => `
-    <li class="src${weighted ? "" : " no-weight"}">
+    <li class="src${weighted ? "" : " no-weight"}${openSrc === i ? " is-open" : ""}">
       <span class="kind">${KIND[s.type]}</span>
-      <span style="min-width:0"><div class="src-title" title="${esc(srcTitle(s))}">${esc(srcTitle(s))}</div>
-        <div class="src-sub" title="${esc(srcSub(s))}">${esc(srcSub(s))}</div></span>
+      <button class="src-open" aria-expanded="${openSrc === i}" onclick="toggleContents(${i})" title="See what's in it">
+        <svg class="chev" width="10" height="10" viewBox="0 0 10 10" aria-hidden="true"><path d="M3 1.5L6.5 5 3 8.5" fill="none" stroke="currentColor" stroke-width="1.6"/></svg>
+        <span style="min-width:0"><div class="src-title">${esc(srcTitle(s))}</div>
+        <div class="src-sub" title="${esc(srcSub(s))}">${esc(srcSub(s))}</div></span></button>
       <span class="src-n">${s.size == null ? "" : plural(s.size, "item")}</span>
       <select aria-label="Order of ${esc(srcTitle(s))}" onchange="setSrc(${i},'order',this.value)">${orderOptions(s.order || "",
         d.order ? `Channel's (${ORDER[d.order].toLowerCase()})` : s.type === "playlist" ? "Playlist order" : "Air-date order")}</select>
@@ -1110,9 +1147,157 @@ function renderSources() {
         <button class="icon" title="Move up" aria-label="Move ${esc(srcTitle(s))} up" onclick="moveSrc(${i},-1)" ${i ? "" : "disabled"}>${ICON.up}</button>
         <button class="icon" title="Move down" aria-label="Move ${esc(srcTitle(s))} down" onclick="moveSrc(${i},1)" ${i < d.sources.length - 1 ? "" : "disabled"}>${ICON.down}</button>
         <button class="icon" title="Remove" aria-label="Remove ${esc(srcTitle(s))}" onclick="removeSrc(${i})">${ICON.x}</button>
-      </span></li>`).join("")
+      </span></li>${openSrc === i ? `<li class="contents" id="contents"></li>` : ""}`).join("")
     : `<li class="empty-src">Nothing yet. Add a show, a franchise or one of your lists below.</li>`;
+  drawContents();
 }
+// ---- what a source holds
+let openSrc = null;             // index of the source whose contents are open
+const contentsCache = new Map();
+const openKeys = new Set();     // shows and seasons expanded in the contents view
+let contentsFilter = "";
+let treeTop = 0;                // the contents list's scroll position, kept through redraws
+const srcId = s => JSON.stringify([s.type, s.show, s.playlist, s.name, s.movies, s.episodes]);
+
+function toggleContents(i) {
+  openSrc = openSrc === i ? null : i;
+  openKeys.clear(); contentsFilter = ""; treeTop = 0;
+  renderSources();
+}
+async function drawContents() {
+  const box = $("contents");
+  if (!box || openSrc === null) return;
+  const s = draft.sources[openSrc], id = srcId(s);
+  if (!contentsCache.has(id)) {
+    box.innerHTML = `<p class="muted" style="margin:4px 0">Loading what's in ${esc(srcTitle(s))}…</p>`;
+    try { contentsCache.set(id, await api("/api/channels/contents", {source: s})); }
+    catch (e) { box.innerHTML = `<div class="err">${esc(e.message)}</div>`; return; }
+    if (openSrc === null || srcId(draft.sources[openSrc] || {}) !== id) return;
+  }
+  const c = contentsCache.get(id);
+  (c.kind === "built" ? drawBuilt : drawPlaylist)(box, s, c);
+}
+
+const skipSet = s => new Set(s.skip || []);
+const epOut = (sk, show, e) => sk.has(e.key) || sk.has("show:" + show) || sk.has(`season:${show}|${e.s}`);
+function drawBuilt(box, s, c) {
+  const sk = skipSet(s), q = contentsFilter.toLowerCase();
+  const match = t => !q || String(t).toLowerCase().includes(q);
+  let total = c.films.length, out = c.films.filter(f => sk.has(f.key)).length;
+  for (const sh of c.shows) for (const se of sh.seasons) for (const e of se.episodes) { total++; if (epOut(sk, sh.title, e)) out++; }
+  const box3 = (checked, mixed, label, call) =>
+    `<input type="checkbox"${checked ? " checked" : ""}${mixed ? " data-mixed" : ""} aria-label="${esc(label)}" onclick="event.stopPropagation()" onchange="${call}">`;
+  let h = `<div class="bar"><span class="count-line"><b>Plays ${(total - out).toLocaleString()}</b> of ${plural(total, "item")}${out ? `, ${out.toLocaleString()} left out` : ""}.
+      Untick anything you don't want on this channel.</span>
+    <input type="search" id="cFilter" placeholder="Find a title" value="${esc(contentsFilter)}" aria-label="Find a title">
+    ${out ? `<button class="quiet" onclick="clearSkips()">Put everything back</button>` : ""}</div><div class="tree">`;
+  const films = c.films.map((f, fi) => [f, fi]).filter(([f]) => match(f.title));
+  if (films.length) {
+    if (c.shows.length) h += `<h4>Films</h4>`;
+    h += films.map(([f, fi]) => `<label class="it${sk.has(f.key) ? " out" : ""}">${box3(!sk.has(f.key), false, f.title, `toggleFilm(${fi})`)}
+      <span class="t">${esc(f.title)}</span><span class="d">${esc(f.year ?? "")}</span></label>`).join("");
+  }
+  if (c.shows.length && c.films.length) h += `<h4>Shows</h4>`;
+  const single = s.type === "show";
+  c.shows.forEach((sh, si) => {
+    let shAll = 0, shOut = 0, inner = "";
+    sh.seasons.forEach((se, ni) => {
+      const eps = se.episodes.map((e, ei) => [e, ei]).filter(([e]) => match(e.title) || match(sh.title));
+      const seOut = se.episodes.filter(e => epOut(sk, sh.title, e)).length;
+      shAll += se.episodes.length; shOut += seOut;
+      if (!eps.length) return;
+      const key = `${si}|${ni}`, open = q || openKeys.has(key);
+      inner += `<details data-key="${key}"${open ? " open" : ""}><summary>${box3(seOut < se.episodes.length, seOut && seOut < se.episodes.length,
+          `${sh.title} ${se.n ? "season " + se.n : "specials"}`, `toggleSeason(${si},${ni})`)}
+        <span class="t">${se.n ? "Season " + se.n : "Specials"}</span><span class="n">${seOut ? `${se.episodes.length - seOut} of ` : ""}${plural(se.episodes.length, "episode")}</span></summary>` +
+        (open ? eps.map(([e, ei]) => { const o = epOut(sk, sh.title, e);
+          return `<label class="it${o ? " out" : ""}">${box3(!o, false, `${sh.title} S${e.s}E${e.e}`, `toggleEp(${si},${ni},${ei})`)}
+            <span class="ep">S${String(e.s).padStart(2, "0")}E${String(e.e).padStart(2, "0")}</span><span class="t">${esc(e.title)}</span><span class="d">${esc(e.date ?? "")}</span></label>`; }).join("") : "") +
+        `</details>`;
+    });
+    if (!inner) return;
+    if (single) { h += inner.replace(/<details data-key/g, '<details style="margin-left:0" data-key'); return; }
+    const key = `${si}`, open = q || openKeys.has(key);
+    h += `<details data-key="${key}"${open ? " open" : ""}><summary>${box3(shOut < shAll, shOut && shOut < shAll, sh.title, `toggleShow(${si})`)}
+      <span class="t">${esc(sh.title)}</span><span class="n">${shOut ? `${shAll - shOut} of ` : ""}${plural(shAll, "episode")}</span></summary>${inner}</details>`;
+  });
+  if (!films.length && !c.shows.length) h += `<p class="muted">Nothing in Plex matches this source.</p>`;
+  else if (h.endsWith('<div class="tree">')) h += `<p class="muted">Nothing matches “${esc(contentsFilter)}”.</p>`;
+  box.innerHTML = h + "</div>";
+  wireContents(box);
+}
+function drawPlaylist(box, s, c) {
+  const q = contentsFilter.toLowerCase();
+  const rows = c.items.filter(x => !q || (x.title + " " + x.sub).toLowerCase().includes(q));
+  const where = c.list === "rotation" ? `<button onclick="go('rotation:')">Edit the holiday rotation</button>`
+    : c.list ? `<button onclick="go(${jsAttr("list:" + c.list).replace(/"/g, "&quot;")})">Edit the list</button>`
+    : c.kometa ? `<span class="muted">Kometa builds this one from a rule; change it in kometa/playlists.yml.</span>`
+    : `<span class="muted">Your own Plex playlist: change it in Plex.</span>`;
+  box.innerHTML = c.missing ? `<p class="muted">This playlist isn't in Plex, so the source plays nothing.</p>` :
+    `<div class="bar"><span class="count-line"><b>${plural(c.count, "item")}</b>, in playlist order.
+      To take something out, change the list itself.</span>
+      <input type="search" id="cFilter" placeholder="Find a title" value="${esc(contentsFilter)}" aria-label="Find a title">${where}</div>
+     <div class="tree"><ul class="plain-list">${rows.slice(0, 500).map(x => `<li><span class="t">${esc(x.title)}</span><span class="d">${esc(x.sub)}</span></li>`).join("")}</ul>
+     ${rows.length > 500 ? `<p class="muted">…and ${rows.length - 500} more. Type above to find one.</p>` : ""}</div>`;
+  wireContents(box);
+}
+function wireContents(box) {
+  const tree = box.querySelector(".tree");
+  if (tree) { tree.scrollTop = treeTop; tree.onscroll = () => { treeTop = tree.scrollTop; }; }
+  box.querySelectorAll("input[data-mixed]").forEach(b => b.indeterminate = true);
+  box.querySelectorAll("details[data-key]").forEach(d => d.ontoggle = () => {
+    const was = openKeys.has(d.dataset.key);
+    d.open ? openKeys.add(d.dataset.key) : openKeys.delete(d.dataset.key);
+    if (d.open && !was && !contentsFilter) drawContents();   // draw its rows now
+  });
+  const f = $("cFilter");
+  if (f) f.oninput = () => {
+    contentsFilter = f.value; treeTop = 0;
+    clearTimeout(f._t);
+    f._t = setTimeout(() => { drawContents().then(() => { const g = $("cFilter"); if (g) { g.focus(); g.setSelectionRange(g.value.length, g.value.length); } }); }, 200);
+  };
+}
+
+// Leaving things out. Each show is worked out episode by episode, then
+// written back as compactly as it goes: a whole show, whole seasons, or episodes.
+function contentsData() { return contentsCache.get(srcId(draft.sources[openSrc])); }
+function setShowSkips(si, decide) {
+  const s = draft.sources[openSrc], c = contentsData(), sh = c.shows[si], sk = skipSet(s);
+  const left = new Set();
+  sh.seasons.forEach((se, ni) => se.episodes.forEach((e, ei) => { if (decide(ni, ei, epOut(sk, sh.title, e))) left.add(`${ni}|${ei}`); }));
+  const keep = [...sk].filter(k => !(k === "show:" + sh.title || k.startsWith(`season:${sh.title}|`) || k.startsWith(`episode:${sh.title}|`)));
+  const all = sh.seasons.every((se, ni) => se.episodes.every((e, ei) => left.has(`${ni}|${ei}`)));
+  if (all && s.type === "franchise") keep.push("show:" + sh.title);
+  else sh.seasons.forEach((se, ni) => {
+    if (se.episodes.every((e, ei) => left.has(`${ni}|${ei}`))) keep.push(`season:${sh.title}|${se.n}`);
+    else se.episodes.forEach((e, ei) => { if (left.has(`${ni}|${ei}`)) keep.push(e.key); });
+  });
+  setSkips(keep);
+}
+function setSkips(keys) {
+  const s = draft.sources[openSrc];
+  if (keys.length) s.skip = [...new Set(keys)].sort(); else delete s.skip;
+  touch();
+  renderSources();
+}
+function toggleFilm(fi) {
+  const s = draft.sources[openSrc], key = contentsData().films[fi].key, sk = skipSet(s);
+  sk.has(key) ? sk.delete(key) : sk.add(key);
+  setSkips([...sk]);
+}
+function toggleEp(si, ni, ei) { setShowSkips(si, (n, e, out) => n === ni && e === ei ? !out : out); }
+function toggleSeason(si, ni) {
+  const c = contentsData(), sk = skipSet(draft.sources[openSrc]), sh = c.shows[si];
+  const allOut = sh.seasons[ni].episodes.every(e => epOut(sk, sh.title, e));
+  setShowSkips(si, (n, e, out) => n === ni ? !allOut : out);
+}
+function toggleShow(si) {
+  const c = contentsData(), sk = skipSet(draft.sources[openSrc]), sh = c.shows[si];
+  const allOut = sh.seasons.every(se => se.episodes.every(e => epOut(sk, sh.title, e)));
+  setShowSkips(si, () => !allOut);
+}
+function clearSkips() { setSkips([]); }
+
 function setSrc(i, key, value) {
   const s = draft.sources[i];
   if (value === "" || value == null) delete s[key]; else s[key] = key === "weight" ? +value : value;
@@ -1121,9 +1306,14 @@ function setSrc(i, key, value) {
 function moveSrc(i, by) {
   const a = draft.sources, j = i + by;
   [a[i], a[j]] = [a[j], a[i]];
+  if (openSrc === i) openSrc = j; else if (openSrc === j) openSrc = i;
   touch(); renderSources();
 }
-function removeSrc(i) { draft.sources.splice(i, 1); touch(); renderSources(); }
+function removeSrc(i) {
+  draft.sources.splice(i, 1);
+  if (openSrc === i) openSrc = null; else if (openSrc > i) openSrc--;
+  touch(); renderSources();
+}
 function addSrc(s) {
   draft.sources.push(s);
   touch(); renderSources();
@@ -1287,7 +1477,10 @@ async function saveDraft(apply) {
       dirty = false;
       current = {type: "channel", number: j.number, name: d.name};
       history.replaceState(null, "", "?show=channel:" + j.number);
-      if (!apply) msg(`Saved ${esc(d.name)}. Apply it when you're ready to change the channel.`);
+      if (!apply) msg(j.playlists_now
+        ? `Saved ${esc(d.name)}. Its playlist is being updated now; the channel keeps playing.`
+        : `Saved ${esc(d.name)}. Apply it when you're ready to change the channel.`);
+      if (j.also.length) msg(`The same playlist plays on ${j.also.map(esc).join(" and ")}, so it changes there too.`, "note");
     }
     if (apply) {
       msg(`Applying channel ${esc(current.number)}… this takes up to a minute.`, "note");

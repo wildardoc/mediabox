@@ -48,6 +48,27 @@ def wanted(defs):
     return out
 
 
+# Items left out of a show or franchise source (its "skip" list) are named,
+# not numbered: a converted file gets a new Plex ID but keeps its name.
+#   movie:<title> (<year>)   show:<show>   season:<show>|<n>   episode:<show>|<s>|<e>
+
+def movie_key(m):
+    return f"movie:{m.title} ({m.year})"
+
+
+def episode_key(e):
+    return f"episode:{e.grandparentTitle}|{e.parentIndex or 0}|{e.index or 0}"
+
+
+def is_skipped(x, skip):
+    if not skip:
+        return False
+    if x.TYPE == "movie":
+        return movie_key(x) in skip
+    return (episode_key(x) in skip or f"show:{x.grandparentTitle}" in skip
+            or f"season:{x.grandparentTitle}|{x.parentIndex or 0}" in skip)
+
+
 def _norm(title):
     return re.sub(r"[^a-z0-9]", "", (title or "").lower())
 
@@ -92,8 +113,36 @@ class Library:
                                            getattr(x, "grandparentTitle", "") or "",
                                            getattr(x, "parentIndex", 0) or 0, getattr(x, "index", 0) or 0))
 
-    def items(self, src):
+    def all_items(self, src):
         return self.show_items(src["show"]) if src["type"] == "show" else self.franchise_items(src)
+
+    def items(self, src):
+        """What the source's playlist holds: everything it matches, in order,
+        less what's left out."""
+        skip = set(src.get("skip") or [])
+        return [x for x in self.all_items(src) if not is_skipped(x, skip)]
+
+    def outline(self, src):
+        """Everything a source matches, for the editor: films, then shows
+        by season, each marked if it's left out."""
+        skip = set(src.get("skip") or [])
+        films, shows = [], {}
+        for x in self.all_items(src):
+            date = x._mb_date.isoformat()[:10] if x._mb_date else None
+            if x.TYPE == "movie":
+                films.append({"key": movie_key(x), "title": x.title, "year": x.year, "date": date,
+                              "skipped": is_skipped(x, skip)})
+                continue
+            show = shows.setdefault(x.grandparentTitle, {"title": x.grandparentTitle, "seasons": {}})
+            show["seasons"].setdefault(x.parentIndex or 0, []).append({
+                "key": episode_key(x), "s": x.parentIndex or 0, "e": x.index or 0, "title": x.title, "date": date,
+                "skipped": is_skipped(x, skip)})
+        out = []
+        for show in sorted(shows.values(), key=lambda s: s["title"]):
+            seasons = [{"n": n, "episodes": sorted(eps, key=lambda e: e["e"] or 0)}
+                       for n, eps in sorted(show["seasons"].items(), key=lambda kv: (kv[0] == 0, kv[0]))]
+            out.append({"title": show["title"], "seasons": seasons})
+        return {"films": films, "shows": out}
 
 
 def summary_for(src):

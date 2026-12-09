@@ -793,7 +793,7 @@ def overview():
 
     def pl_info(title):
         pl = playlists.get(title)
-        if not pl:
+        if pl is None:     # not "if not pl": that fetches every item to count them
             return {"title": title, "exists": False}
         used.add(title)
         copy = copies.get(str(pl.ratingKey))
@@ -1440,6 +1440,9 @@ def clean_channel(d, state, original=None):
             c["order"] = src["order"]
         if src.get("weight") not in (None, ""):
             c["weight"] = _int(src["weight"], "Weight", 1, 100000)
+        if kind != "playlist" and src.get("skip"):
+            c["skip"] = sorted({str(k) for k in src["skip"]
+                                if re.match(r"^(movie|show|season|episode):.", str(k))})
         sources.append(c)
     if not sources:
         raise ValueError("Add at least one show, franchise or list for the channel to play")
@@ -1449,8 +1452,17 @@ def clean_channel(d, state, original=None):
     return out
 
 
+def _without_skips(ch):
+    keep = {k: v for k, v in ch.items() if k not in ("pending", "id", "imported")}
+    keep.setdefault("pad_minutes", 5)
+    keep["sources"] = [{k: v for k, v in s.items() if k != "skip"} for s in ch["sources"]]
+    return keep
+
+
 def save_channel(channel, original=None):
-    """Keep an edited (or new) channel. It reaches Tunarr when applied."""
+    """Keep an edited (or new) channel. It reaches Tunarr when applied, but
+    when only what's left out changed, its playlists are updated straight
+    away instead (the lineup carries on)."""
     with lock:
         state = load_state()
         clean = clean_channel(channel or {}, state, original)
@@ -1463,10 +1475,44 @@ def save_channel(channel, original=None):
         else:
             state["channels"].append(clean)
         state["channels"].sort(key=lambda c: c["number"])
-        clean["pending"] = True
+        skips_only = bool(old) and _without_skips(old) == _without_skips(clean)
+        clean["pending"] = bool(old.get("pending")) if skips_only else True
+        # Channels sharing a show or franchise share its playlist, so what's
+        # left out is the same for all of them
+        changed_titles, also = set(), set()
+        for i, src in enumerate(clean["sources"]):
+            title = playlists.playlist_title(src)
+            if not title:
+                continue
+            before = old["sources"][i].get("skip") if skips_only else None
+            if skips_only and (before or []) != (src.get("skip") or []):
+                changed_titles.add(title)
+            for other in state["channels"]:
+                if other is clean:
+                    continue
+                for o in other["sources"]:
+                    if playlists.playlist_title(o) == title and (o.get("skip") or []) != (src.get("skip") or []):
+                        if src.get("skip"):
+                            o["skip"] = list(src["skip"])
+                        else:
+                            o.pop("skip", None)
+                        changed_titles.add(title)
+                        also.add(f"{other['number']} {other['name']}")
         note_change(state, f"Channel {clean['number']} {clean['name']} {'changed' if old else 'added'}")
         save_state(state)
-    return {"ok": True, "number": clean["number"]}
+    if skips_only and changed_titles:
+        threading.Thread(target=_update_playlists, args=(sorted(changed_titles),), daemon=True).start()
+    return {"ok": True, "number": clean["number"], "playlists_now": skips_only and bool(changed_titles),
+            "also": sorted(also)}
+
+
+def _update_playlists(titles):
+    log = lambda line: print(line, flush=True)  # noqa: E731
+    try:
+        build_playlists(only=set(titles))
+        channels.recopy(tunarr, [playlist_prefix() + t for t in titles], log)
+    except Exception as e:  # noqa: BLE001 - the jobs loop tries again
+        log(f"Updating {', '.join(titles)}: {type(e).__name__}: {e}")
 
 
 def apply_one(number):
@@ -1521,6 +1567,47 @@ def upload_logo(data_url, filename="logo"):
     name = tunarr_upload(f"{'TEST-' if PREVIEW else ''}logo-{stem}.png", out.getvalue(), "image/png")
     base = TUNARR_LOGO_URL.rstrip("/") + "/" if TUNARR_LOGO_URL else f"{TUNARR_URL}/images/uploads/"
     return {"ok": True, "logo": base + name}
+
+
+_full = {"at": 0, "lib": None}
+_full_lock = threading.Lock()
+
+
+def full_library(max_age=600):
+    """Every movie and episode (about 12 seconds to read), kept for the
+    editor's contents view."""
+    with _full_lock:
+        if _full["lib"] is None or time.time() - _full["at"] > max_age:
+            _full.update(lib=playlists.Library(plex(), MOVIES, TV), at=time.time())
+        return _full["lib"]
+
+
+def source_contents(src):
+    """What a source plays: a show or franchise with what's left out, or a
+    list or playlist's items."""
+    src = src or {}
+    if src.get("type") in ("show", "franchise"):
+        out = full_library().outline(src)
+        out.update(kind="built", playlist=playlist_prefix() + playlists.playlist_title(src))
+        return out
+    if src.get("type") == "playlist":
+        title = src.get("playlist")
+        pl = next((p for p in plex().playlists(playlistType="video") if p.title == title), None)
+        if pl is None:
+            return {"kind": "playlist", "missing": True, "items": []}
+        items = []
+        for x in pl.items()[:3000]:
+            if x.TYPE == "episode":
+                items.append({"title": x.grandparentTitle, "sub": f"S{x.parentIndex or 0:02d}E{x.index or 0:02d} {x.title}"})
+            else:
+                items.append({"title": x.title, "sub": str(x.year or "")})
+        state = load_state()
+        owner = next((name for name, info in all_lists(state).items() if title in list_playlists(info)), None)
+        if not owner and any(title == f"{p} {part}" for _, p in ROTATIONS for part in ("Movies", "Episodes")):
+            owner = "rotation"
+        return {"kind": "playlist", "items": items, "count": pl.leafCount, "list": owner,
+                "kometa": title in kometa_titles()}
+    raise ValueError("Unknown source")
 
 
 def catalog():
@@ -1746,7 +1833,8 @@ def run_status():
 # Plex whose titles start with TEST_PREFIX (and delete them again)
 PREVIEW_ALLOWED = {"/api/channels/import", "/api/channels/playlists/build", "/api/channels/playlists/delete-test",
                    "/api/channels/apply", "/api/channels/plex", "/api/channels/jobs/run",
-                   "/api/channels/save", "/api/channels/apply-one", "/api/channels/delete", "/api/channels/logo"}
+                   "/api/channels/save", "/api/channels/apply-one", "/api/channels/delete", "/api/channels/logo",
+                   "/api/channels/contents"}
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -1842,6 +1930,7 @@ class Handler(BaseHTTPRequestHandler):
             "/api/channels/apply-one": lambda: apply_one(body.get("number")),
             "/api/channels/delete": lambda: delete_channel(body.get("number")),
             "/api/channels/logo": lambda: upload_logo(body.get("data"), body.get("filename") or "logo"),
+            "/api/channels/contents": lambda: source_contents(body.get("source")),
         }
         path = urlparse(self.path).path
         if PREVIEW and path in routes and path not in PREVIEW_ALLOWED:
@@ -1859,8 +1948,9 @@ def main():
             migrate()
     except Exception as e:  # noqa: BLE001 - Plex may still be starting; retried next start
         print(f"Migration skipped: {e}", flush=True)
-    # Build the picker's library now, so the first page load doesn't wait
-    threading.Thread(target=lambda: library(), daemon=True).start()
+    # Read the library now (the picker's, and every episode for the channel
+    # editor's contents view), so the first page load doesn't wait
+    threading.Thread(target=lambda: (library(), full_library()), daemon=True).start()
     if not PREVIEW:
         threading.Thread(target=_fit_slots_forever, daemon=True).start()
     threading.Thread(target=_jobs_forever, daemon=True).start()
