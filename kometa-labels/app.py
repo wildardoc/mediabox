@@ -592,7 +592,8 @@ def apply_in_plex(item, kind, label, add):
 def tunarr(method, path, body=None):
     if not TUNARR_URL:
         return None
-    if PREVIEW and method != "GET" and not any(r in path for r in TUNARR_READS):
+    if PREVIEW and method != "GET" and not any(r in path for r in TUNARR_READS) \
+            and not _test_write(method, path, body):
         raise ValueError(f"Preview copy: not sending {method} {path} to Tunarr")
     req = urllib.request.Request(TUNARR_URL + path, method=method,
                                  data=json.dumps(body).encode() if body is not None else None,
@@ -606,6 +607,27 @@ def tunarr(method, path, body=None):
             return None
         raise
     return json.loads(raw) if raw else None
+
+
+def _test_write(method, path, body):
+    """The test copy may write to Tunarr only to make, or change, its own
+    channels and custom shows: named with TEST_PREFIX (channels numbered
+    channels.TEST_FIRST and up). Anything else is looked up first."""
+    if path == "/api/custom-shows" and method == "POST":
+        return str((body or {}).get("name", "")).startswith(TEST_PREFIX)
+    if path == "/api/channels" and method == "POST":
+        ch = (body or {}).get("channel") or {}
+        return str(ch.get("name", "")).startswith(TEST_PREFIX) and ch.get("number", 0) >= channels.TEST_FIRST
+    m = re.match(r"^/api/(channels|custom-shows)/([0-9a-fA-F-]{36})(/|$)", path)
+    if not m:
+        return False
+    try:
+        obj = tunarr("GET", f"/api/{m.group(1)}/{m.group(2)}") or {}
+    except (OSError, ValueError):
+        return False
+    if not str(obj.get("name", "")).startswith(TEST_PREFIX):
+        return False
+    return m.group(1) != "channels" or obj.get("number", 0) >= channels.TEST_FIRST
 
 
 def tunarr_copies():
@@ -1249,6 +1271,21 @@ def compare_playlists():
             "playlists": playlists.compare(plex(), load_state()["channels"], MOVIES, TV, playlist_prefix())}
 
 
+def apply_channels(only=None, force=False):
+    """Make Tunarr's channels match the app's (the test copy: its own hidden
+    test channels, from the TEST playlists)."""
+    with lock:
+        state = load_state()
+    applied = dict(state.get("applied") or {})
+    results = channels.apply_channels(tunarr, state["channels"], applied, test_prefix=playlist_prefix(),
+                                      only=only, force=force, log=lambda line: print(line, flush=True))
+    with lock:
+        state = load_state()
+        state["applied"] = applied
+        save_state(state)
+    return {"channels": results}
+
+
 def delete_test_playlists():
     if not PREVIEW:
         raise ValueError("Only the test copy deletes test playlists")
@@ -1330,7 +1367,8 @@ def run_status():
 
 # What the test copy may do: change its own record, and make playlists in
 # Plex whose titles start with TEST_PREFIX (and delete them again)
-PREVIEW_ALLOWED = {"/api/channels/import", "/api/channels/playlists/build", "/api/channels/playlists/delete-test"}
+PREVIEW_ALLOWED = {"/api/channels/import", "/api/channels/playlists/build", "/api/channels/playlists/delete-test",
+                   "/api/channels/apply"}
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -1403,6 +1441,7 @@ class Handler(BaseHTTPRequestHandler):
             "/api/channels/import": import_channels,
             "/api/channels/playlists/build": lambda: build_playlists(body.get("only")),
             "/api/channels/playlists/delete-test": delete_test_playlists,
+            "/api/channels/apply": lambda: apply_channels(body.get("only"), bool(body.get("force"))),
         }
         path = urlparse(self.path).path
         if PREVIEW and path in routes and path not in PREVIEW_ALLOWED:
