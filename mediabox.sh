@@ -1065,14 +1065,11 @@ show_tunarr_configuration() {
     echo "   1. Settings → Sources → Add Plex server (http://$locip:32400)"
     echo "   2. Only if the GPU can encode video: Settings → FFmpeg → Hardware acceleration"
     echo "      (VAAPI, /dev/dri/renderD128). Older or display-only GPUs can't; leave it off"
-    echo "   3. Channels → Add channel, then add programming from your libraries"
-    echo "   4. Create the themed channels (scripts/tunarr_channels.yml; needs Kometa's playlists):"
-    echo "      python3 $SCRIPTS_DIR/tunarr_channels.py"
+    echo "   3. Make and change channels in Plex Channel Creator (http://$locip:8383), not in"
+    echo "      Tunarr: it builds their playlists, sets them up in Tunarr, adds them to Plex"
+    echo "      Live TV with Tunarr's own guide, and keeps them up to date"
+    echo "      (Tunarr edits are overwritten the next time the app applies the channel)"
     echo "      Logos are in tunarr/channel-logos; upload each in Channels → Edit → Logo"
-    echo "   5. Add Tunarr to Plex Live TV with its own guide:"
-    echo "      python3 $SCRIPTS_DIR/plex_tunarr_dvr.py"
-    echo "      (Plex's setup wizard often hides the XMLTV guide option and maps Tunarr"
-    echo "       channels to an unrelated cable lineup; re-run after adding channels)"
     echo ""
 }
 

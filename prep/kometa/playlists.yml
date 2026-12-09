@@ -18,8 +18,8 @@
 ## (The Movie Marathons franchises were dropped 2026-12-06: they become
 ## outside lists made in the app.)
 ##
-## Tunarr channels are managed by scripts/tunarr_channels.py
-## (scripts/tunarr_channels.yml).
+## Tunarr channels are made and managed in Plex Channel Creator
+## (kometa-labels, http://<server>:8383).
 ## Docs: https://kometa.wiki/en/latest/files/playlists/
 
 templates:
@@ -33,7 +33,7 @@ playlists:
   # (http://<server>:8383) as an outside list: TMDb's MCU keyword, plus
   # always/never-include. It's written to manual_playlists.yml.
 
-  # ---- Movie parts of the themed Tunarr channels (scripts/tunarr_channels.yml) ----
+  # ---- Star Trek films (the Star Trek channel plays the app's own films-and-series playlist) ----
   Star Trek Movies:
     template: {name: Channel Movies, what: "Star Trek films (Original Series, Next Generation, Kelvin)"}
     plex_search:

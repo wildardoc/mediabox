@@ -584,10 +584,12 @@ services:
       - plex
 
   # ----------------------------------------
-  # KOMETA LISTS (kometa-labels) - Web UI for editing the playlists Kometa builds
+  # PLEX CHANNEL CREATOR (kometa-labels) - makes and manages the Tunarr channels
   # ----------------------------------------
-  # Writes its rules into kometa/ (manual_labels_*.yml, manual_playlists.yml)
-  # and runs Kometa on demand from the same image.
+  # Builds the channels' show and franchise playlists in Plex, sets the
+  # channels up in Tunarr and Plex Live TV, and runs their daily jobs. Also
+  # edits the lists Kometa builds: writes its rules into kometa/
+  # (manual_labels_*.yml, manual_playlists.yml) and runs Kometa on demand.
   kometa-labels:
     build: ./kometa-labels
     container_name: kometa-labels
@@ -607,8 +609,10 @@ services:
       - KOMETA_MB_MDBLIST_KEY=${MDBLIST_API_KEY:-}
       # Kometa's daily run time (same as the kometa service), for "updates at ..."
       - KOMETA_TIMES=05:00
-      # Tunarr: "Update playlists now" has it re-copy the playlists its channels use
+      # Tunarr: the app makes and manages the channels there
       - TUNARR_URL=http://${IP_ADDRESS}:8001
+      # Public proxy to Tunarr's logos (Plex won't load images from LAN addresses)
+      - TUNARR_LOGO_URL=${TUNARR_LOGO_URL:-}
     volumes:
       - './kometa:/config'
     depends_on:

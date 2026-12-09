@@ -404,8 +404,6 @@ scripts/
 ├── media_update.py          # Core media processing engine  
 ├── remove_files.py          # Download cleanup (Deluge-aware deletion)
 ├── deluge-cleanup-orphaned.py # Diagnostic: find/remove Deluge torrents with missing or mismatched files
-├── plex_tunarr_dvr.py       # Add Tunarr to Plex Live TV with its XMLTV guide (re-run after adding channels)
-├── tunarr_channels.py       # Create/update self-updating Tunarr channels from tunarr_channels.yml
 ├── audio_repair.py          # One-off: re-download files whose surround audio was flattened by the pre-Nov-2026 converter (nightly batches)
 ├── rotate-logs.sh           # Log rotation utility
 ├── mediabox_config.json     # Configuration file

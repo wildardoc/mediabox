@@ -5,7 +5,7 @@
 # PREVIEW mode: it reads Plex and Tunarr but changes nothing in them, runs no
 # Kometa, and keeps its state in kometa-labels/dev-config/ (a copy of the
 # live kometa/ files, made on first start). Kometa's logs are mounted
-# read-only, and the live scripts/tunarr_channels.yml is read for the import.
+# read-only.
 #
 #   ./dev.sh           build and (re)start
 #   ./dev.sh --fresh   copy the live state again first (drops the test state)
@@ -50,7 +50,6 @@ docker run -d --name "$NAME" --network bridge \
     -e KOMETA_TIMES=05:00 -e TUNARR_URL="http://$IP:8001" -e TUNARR_LOGO_URL="$(envval TUNARR_LOGO_URL)" \
     -v "$DEV_CONFIG:/config" \
     -v "$LIVE/kometa/logs:/config/logs:ro" \
-    -v "$LIVE/scripts/tunarr_channels.yml:/import/tunarr_channels.yml:ro" \
     -v "$LIVE/tunarr/offline_frames.json:/import/offline_frames.json:ro" \
     "$NAME" >/dev/null
 echo "Test copy running: http://$IP:$PORT"
