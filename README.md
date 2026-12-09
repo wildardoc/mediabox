@@ -204,12 +204,19 @@ by hand: the app overwrites changes made in Tunarr.
 
 - **Channels:** pick a channel in the left column to change its name, number, logo, what it plays
   (shows, franchises such as every *Star Trek* film and series in release order, or lists), how it mixes
-  them and when it's on. A channel can also **change with the calendar**: give it dates, each with its
-  own lists (Halloween in October, Christmas from late November, ...). Each morning it plays whatever
-  is on that day (overlapping dates play together) and it's hidden between them, always on the same
-  number; the Holiday and Kids Holiday channels work this way. Click a source to see what's in it and
+  them and when it's on. A channel can also **change with the calendar** (see below). Click a source to see what's in it and
   untick anything to leave out. **Save** keeps a change; **Apply to channel** updates Tunarr and Plex
   (the channel's lineup starts over). Leaving things out only updates the playlist, straight away.
+- **Calendar channels** play different things at different times of year, always on the same number;
+  the Holiday and Kids Holiday channels work this way. To make one: **New channel**, then under
+  **What it plays** choose **Changes with the calendar**. **Add other dates** adds a named set of
+  dates (MM-DD, may run over New Year); with it selected, add what plays then: any show, franchise,
+  list or Plex playlist, not just holiday lists. **Add a holiday list…** is a shortcut that fills in a
+  holiday's usual dates and its playlists. Each morning at 04:15 the channel plays every set of dates
+  that's on (overlaps play together, a source in both plays once; the lineup restarts only when the
+  day's sets change), and it's hidden in Plex when none is. To keep it on all year, add a set such as
+  "Everyday", 01-01 to 12-31, which then mixes in alongside the others. A list appears in the picker
+  once its playlist is in Plex (has something in it).
 - **Lists:** holiday lists, franchise lists and your own, which Kometa turns into Plex playlists
   (`kometa/labeler.json` holds the app's state; Kometa runs nightly).
 - **On its own**, every 10 minutes the app keeps each show and franchise playlist up to date (new
