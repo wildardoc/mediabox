@@ -434,7 +434,13 @@ def build_schedule(ch, t, prefix="", log=print):
     return schedule, hashlib.sha1(json.dumps(signature).encode()).hexdigest()[:12]
 
 
-def find_or_create_channel(t, number, name, hidden=False, log=print):
+def find_or_create_channel(t, number, name, hidden=False, channel_id=None, log=print):
+    """The Tunarr channel for a definition: by its Tunarr id when known (so a
+    renamed or renumbered channel stays the same channel), else by number;
+    made if missing."""
+    for c in t.channels:
+        if channel_id and c["id"] == channel_id:
+            return c, False
     for c in t.channels:
         if c["number"] == number:
             return c, False
@@ -454,6 +460,32 @@ def find_or_create_channel(t, number, name, hidden=False, log=print):
     return created, True
 
 
+def update_channel(t, live, name, number, logo, hidden, log=print):
+    """Bring a Tunarr channel's name, number, logo and visibility in line.
+    Returns the list of what changed."""
+    full = t.call("GET", f"/api/channels/{live['id']}") or {}
+    changed = []
+    if full.get("name", "").strip() != name:
+        full["name"] = name
+        changed.append("name")
+    if full.get("number") != number:
+        if any(c["number"] == number and c["id"] != live["id"] for c in t.channels):
+            raise ValueError(f"Tunarr already has a channel {number}")
+        full["number"] = number
+        changed.append("number")
+    if logo and (full.get("icon") or {}).get("path") != logo:
+        full["icon"] = {**(full.get("icon") or {}), "path": logo}
+        changed.append("logo")
+    if hidden is not None and bool(full.get("stealth")) != hidden:
+        full["stealth"] = hidden
+        changed.append("hidden" if hidden else "shown")
+    if changed:
+        t.call("PUT", f"/api/channels/{live['id']}", full)
+        live.update(name=name, number=number)
+        log(f"  updated: {', '.join(changed)}")
+    return changed
+
+
 def apply_schedule(t, channel_id, schedule):
     # Tunarr carries each slot's position over when a schedule is edited
     # (a changed order would keep its old place), so start clean
@@ -470,14 +502,17 @@ def apply_schedule(t, channel_id, schedule):
 
 
 def apply_channels(call, defs, applied, test_prefix="", only=None, force=False, log=print,
-                   upload=None, tunarr_url="", frames=None):
+                   upload=None, tunarr_url="", frames=None, rotation=None, today=None):
     """Make Tunarr match the definitions. applied: {channel id: signature}
     of schedules already applied (updated in place). test_prefix: the test
     copy's run, on hidden channels TEST_FIRST and up named with the prefix,
     playing the TEST playlists. upload(filename, bytes, mime) -> stored
     name: for the off-air pictures (frames: their record, updated in place).
-    Returns one result per channel."""
+    rotation/today: to show or hide a seasonal channel straight away.
+    Returns one result per channel; r["id"] is the Tunarr channel's id."""
+    import datetime
     t = Tunarr(call)
+    today = today or datetime.date.today()
     results = []
     for ch in defs:
         if only and ch["number"] not in only:
@@ -490,13 +525,18 @@ def apply_channels(call, defs, applied, test_prefix="", only=None, force=False, 
             schedule, signature = build_schedule(ch, t, test_prefix, log)
             if not schedule["slots"]:
                 raise ValueError("every source is empty")
-            live, created = find_or_create_channel(t, number, name, hidden=bool(test_prefix), log=log)
+            # The test copy's channels stay hidden; others follow their season
+            hidden = True if test_prefix else not in_season(ch.get("season"), rotation or [], today)
+            live, created = find_or_create_channel(t, number, name, hidden=hidden,
+                                                   channel_id=None if test_prefix else ch.get("id"), log=log)
             if test_prefix and not live["name"].startswith(test_prefix):
                 raise ValueError(f"channel {number} is “{live['name']}”, not a test channel")
+            r["id"] = live["id"]
+            r["updated"] = update_channel(t, live, name, number, ch.get("logo"), hidden, log)
             r["slots"] = len(schedule["slots"])
             if not created and not force and applied.get(live["id"]) == signature:
                 r["unchanged"] = True
-                log("  unchanged")
+                log("  schedule unchanged")
             else:
                 r["programs"] = apply_schedule(t, live["id"], schedule)
                 applied[live["id"]] = signature
@@ -513,6 +553,11 @@ def apply_channels(call, defs, applied, test_prefix="", only=None, force=False, 
             log(f"  ! {r['error']}")
         results.append(r)
     return results
+
+
+def delete_channel(call, channel_id, log=print):
+    call("DELETE", f"/api/channels/{channel_id}")
+    log(f"Deleted Tunarr channel {channel_id}")
 
 
 # ------------------------------------------------------------- off air -----

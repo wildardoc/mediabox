@@ -1266,6 +1266,15 @@ def channels_view():
     for _, prefix in ROTATIONS:
         for part in ("Movies", "Episodes"):
             list_of[f"{prefix} {part}"] = "Holiday rotation"
+    # Remember each channel's Tunarr id, so renaming or renumbering it later
+    # changes that channel instead of making a new one
+    if not PREVIEW and any(not c.get("id") and c["number"] in live for c in state["channels"]):
+        with lock:
+            state = load_state()
+            for c in state["channels"]:
+                if not c.get("id") and c["number"] in live:
+                    c["id"] = live[c["number"]]["id"]
+            save_state(state)
     out = channels.view(state["channels"], live, library(), playlists, state["rotation"], list_of)
     out["preview"] = PREVIEW
     return out
@@ -1305,19 +1314,253 @@ def apply_channels(only=None, force=False):
                 frames = json.load(f)
         except (OSError, ValueError):
             pass
+    # The show and franchise playlists these channels play must exist first
+    wanted = playlists.wanted([c for c in state["channels"] if not only or c["number"] in only])
+    if wanted:
+        playlists.build_all(plex(), state["channels"], MOVIES, TV, prefix=playlist_prefix(),
+                            only=set(wanted), log=log)
     results = channels.apply_channels(tunarr, state["channels"], applied, test_prefix=playlist_prefix(),
                                       only=only, force=force, log=log, upload=tunarr_upload,
-                                      tunarr_url=TUNARR_URL, frames=frames)
+                                      tunarr_url=TUNARR_URL, frames=frames, rotation=state["rotation"])
     with lock:
         state = load_state()
         state["applied"] = applied
         state["offline_frames"] = frames
+        by_number = {c["number"]: c for c in state["channels"]}
+        for r in results:
+            real = r["number"] - channels.TEST_FIRST + 1 if PREVIEW else r["number"]
+            ch = by_number.get(real)
+            if ch and not r.get("error"):
+                ch.pop("pending", None)
+                if not PREVIEW:
+                    ch["id"] = r["id"]
         save_state(state)
     out = {"channels": results}
-    # New lineups or channels: Plex's guide is stale until it's reloaded
-    if any(r.get("programs") or r.get("created") for r in results):
+    # New lineups, channels, names, numbers or logos: Plex's guide is stale until reloaded
+    if any(r.get("programs") or r.get("created") or r.get("updated") for r in results):
         out["plex"] = update_plex()
     return out
+
+
+# ---------------------------------------------------------------- editing --
+
+MD_RE = re.compile(r"^\d\d-\d\d$")
+
+
+def _int(v, what, lo, hi):
+    try:
+        n = int(v)
+    except (TypeError, ValueError):
+        raise ValueError(f"{what} must be a whole number") from None
+    if not lo <= n <= hi:
+        raise ValueError(f"{what} must be between {lo} and {hi}")
+    return n
+
+
+def clean_channel(d, state, original=None):
+    """Check a channel sent by the editor and return the definition to keep."""
+    name = str(d.get("name") or "").strip()
+    if not name or len(name) > 50:
+        raise ValueError("Give the channel a name (up to 50 characters)")
+    number = _int(d.get("number"), "Channel number", 1, 999)
+    for c in state["channels"]:
+        if c["number"] == number and c["number"] != original:
+            raise ValueError(f"Channel {number} is already {c['name']}")
+    mix = d.get("mix") or "weighted"
+    if mix not in channels.MIXES:
+        raise ValueError("Choose how the channel mixes its sources")
+    out = {"number": number, "name": name, "mix": mix}
+    if d.get("order"):
+        if d["order"] not in channels.ORDERS:
+            raise ValueError(f"Unknown order {d['order']}")
+        out["order"] = d["order"]
+    out["pad_minutes"] = _int(d.get("pad_minutes", 5), "Start programs every … minutes", 0, 60)
+    season = d.get("season") or None
+    if season and season != "rotation":
+        if isinstance(season, dict) and "holiday" in season:
+            if not any(r["holiday"] == season["holiday"] for r in state["rotation"]):
+                raise ValueError(f"There's no holiday called {season['holiday']} in the rotation")
+            season = {"holiday": season["holiday"]}
+        else:
+            ranges = season if isinstance(season, list) else [season]
+            clean = []
+            for r in ranges:
+                for key in ("from", "to"):
+                    v = str((r or {}).get(key) or "").strip()
+                    try:
+                        md(v)
+                    except (ValueError, TypeError):
+                        raise ValueError(f"“{v}” isn't a date: use month-day, like 10-01") from None
+                    if not MD_RE.match(v):
+                        raise ValueError(f"Write dates as MM-DD, like 10-01 (not {v})")
+                clean.append({"from": r["from"].strip(), "to": r["to"].strip()})
+            if not clean:
+                raise ValueError("Add the dates the channel is on")
+            season = clean
+    if season:
+        out["season"] = season
+    lib = library()
+    shows = {s["title"] for s in lib["shows"]}
+    plex_lists = {pl.title for pl in plex().playlists(playlistType="video")}
+    sources = []
+    for src in d.get("sources") or []:
+        kind = src.get("type")
+        if kind == "show":
+            if src.get("show") not in shows:
+                raise ValueError(f"There's no show called {src.get('show')} in Plex")
+            c = {"type": "show", "show": src["show"]}
+        elif kind == "franchise":
+            fname = str(src.get("name") or "").strip()
+            movies = [p.strip() for p in src.get("movies") or [] if str(p).strip()]
+            episodes = [p.strip() for p in src.get("episodes") or [] if str(p).strip()]
+            if not fname:
+                raise ValueError("Give the franchise a name")
+            if not movies and not episodes:
+                raise ValueError(f"{fname}: say what the film or show titles start with")
+            c = {"type": "franchise", "name": fname, "movies": movies, "episodes": episodes}
+            # One playlist per franchise name: another channel's franchise of
+            # the same name must pick the same titles
+            for other in state["channels"]:
+                if other["number"] == original:
+                    continue
+                for o in other["sources"]:
+                    if o["type"] == "franchise" and o["name"] == fname and \
+                            (o.get("movies") or [], o.get("episodes") or []) != (movies, episodes):
+                        raise ValueError(f"Channel {other['number']} has a franchise called {fname} that picks "
+                                         "different titles. Use the same beginnings, or another name.")
+        elif kind == "playlist":
+            if src.get("playlist") not in plex_lists:
+                raise ValueError(f"There's no playlist called {src.get('playlist')} in Plex")
+            c = {"type": "playlist", "playlist": src["playlist"]}
+        else:
+            raise ValueError("Each source is a show, a franchise or a list")
+        if src.get("order"):
+            if src["order"] not in channels.ORDERS:
+                raise ValueError(f"Unknown order {src['order']}")
+            c["order"] = src["order"]
+        if src.get("weight") not in (None, ""):
+            c["weight"] = _int(src["weight"], "Weight", 1, 100000)
+        sources.append(c)
+    if not sources:
+        raise ValueError("Add at least one show, franchise or list for the channel to play")
+    out["sources"] = sources
+    if d.get("logo"):
+        out["logo"] = str(d["logo"])
+    return out
+
+
+def save_channel(channel, original=None):
+    """Keep an edited (or new) channel. It reaches Tunarr when applied."""
+    with lock:
+        state = load_state()
+        clean = clean_channel(channel or {}, state, original)
+        old = next((c for c in state["channels"] if original is not None and c["number"] == original), None)
+        if old:
+            for key in ("id", "imported"):
+                if key in old:
+                    clean[key] = old[key]
+            state["channels"][state["channels"].index(old)] = clean
+        else:
+            state["channels"].append(clean)
+        state["channels"].sort(key=lambda c: c["number"])
+        clean["pending"] = True
+        note_change(state, f"Channel {clean['number']} {clean['name']} {'changed' if old else 'added'}")
+        save_state(state)
+    return {"ok": True, "number": clean["number"]}
+
+
+def apply_one(number):
+    number = int(number)
+    out = apply_channels(only=[number])
+    errors = [r["error"] for r in out["channels"] if r.get("error")]
+    if errors:
+        raise ValueError(errors[0])
+    return out
+
+
+def delete_channel(number):
+    """Delete a channel: from Tunarr (so from Plex too) and from the app."""
+    number = int(number)
+    with lock:
+        state = load_state()
+        ch = next((c for c in state["channels"] if c["number"] == number), None)
+    if not ch:
+        raise ValueError(f"There's no channel {number}")
+    live_number = channels.TEST_FIRST + number - 1 if PREVIEW else number
+    live = next((c for c in tunarr("GET", "/api/channels") or []
+                 if (not PREVIEW and ch.get("id") and c["id"] == ch["id"]) or c["number"] == live_number), None)
+    if live:
+        channels.delete_channel(tunarr, live["id"], log=lambda line: print(line, flush=True))
+    with lock:
+        state = load_state()
+        state["channels"] = [c for c in state["channels"] if c["number"] != number]
+        note_change(state, f"Deleted channel {number} {ch['name']}")
+        save_state(state)
+    return {"ok": True, "plex": update_plex() if live else None}
+
+
+def upload_logo(data_url, filename="logo"):
+    """A logo picked in the editor: stored in Tunarr as a PNG; returns the
+    address Plex can load it from (the public proxy)."""
+    import base64
+    import io
+    from PIL import Image
+    m = re.match(r"^data:image/[\w.+-]+;base64,(.+)$", data_url or "", re.S)
+    if not m:
+        raise ValueError("Choose a picture file (PNG, JPEG, WebP or GIF)")
+    try:
+        img = Image.open(io.BytesIO(base64.b64decode(m.group(1))))
+        img.load()
+    except Exception:  # noqa: BLE001
+        raise ValueError("That file isn't a picture the app can read") from None
+    img = img.convert("RGBA")
+    img.thumbnail((1024, 1024))
+    out = io.BytesIO()
+    img.save(out, "PNG")
+    stem = re.sub(r"[^A-Za-z0-9-]+", "-", os.path.splitext(filename)[0])[:40] or "logo"
+    name = tunarr_upload(f"{'TEST-' if PREVIEW else ''}logo-{stem}.png", out.getvalue(), "image/png")
+    base = TUNARR_LOGO_URL.rstrip("/") + "/" if TUNARR_LOGO_URL else f"{TUNARR_URL}/images/uploads/"
+    return {"ok": True, "logo": base + name}
+
+
+def catalog():
+    """What the source picker offers: shows, and lists and playlists."""
+    state = load_state()
+    lib = library()
+    own = set(playlists.wanted(state["channels"]))
+    counts = {pl.title: pl.leafCount for pl in plex().playlists(playlistType="video")}
+    lists = []
+    seen = set()
+    for name, info in sorted(all_lists(state).items(), key=lambda kv: kv[0].lower()):
+        for title in list_playlists(info):
+            if title in counts:
+                lists.append({"title": title, "count": counts[title], "group": info.get("group", "Lists"),
+                              "list": name})
+                seen.add(title)
+    for _, prefix in ROTATIONS:
+        for part in ("Movies", "Episodes"):
+            title = f"{prefix} {part}"
+            if title in counts:
+                lists.append({"title": title, "count": counts[title], "group": "Holiday rotation",
+                              "list": "Holiday rotation"})
+                seen.add(title)
+    for title in sorted(counts, key=str.lower):
+        if title not in seen and title not in own and not title.startswith(TEST_PREFIX) \
+                and title != "Kometa Labels placeholder":
+            lists.append({"title": title, "count": counts[title], "group": "Other playlists", "list": None})
+    return {"shows": [{"title": s["title"], "year": s["year"], "count": s.get("count")} for s in lib["shows"]],
+            "lists": lists, "holidays": [r["holiday"] for r in state["rotation"]],
+            "next_number": max([c["number"] for c in state["channels"]] + [0]) + 1}
+
+
+def franchise_preview(movies, episodes):
+    lib = library()
+    mp = [p for p in (movies or "").split("|") if p.strip()]
+    ep = [p for p in (episodes or "").split("|") if p.strip()]
+    films = [f"{m['title']} ({m['year']})" for m in lib["movies"] if any(m["title"].startswith(p) for p in mp)]
+    shows = [{"title": s["title"], "count": s.get("count")} for s in lib["shows"]
+             if any(s["title"].startswith(p) for p in ep)]
+    return {"films": films, "shows": shows, "total": len(films) + sum(s["count"] or 0 for s in shows)}
 
 
 def update_plex():
@@ -1502,7 +1745,8 @@ def run_status():
 # What the test copy may do: change its own record, and make playlists in
 # Plex whose titles start with TEST_PREFIX (and delete them again)
 PREVIEW_ALLOWED = {"/api/channels/import", "/api/channels/playlists/build", "/api/channels/playlists/delete-test",
-                   "/api/channels/apply", "/api/channels/plex", "/api/channels/jobs/run"}
+                   "/api/channels/apply", "/api/channels/plex", "/api/channels/jobs/run",
+                   "/api/channels/save", "/api/channels/apply-one", "/api/channels/delete", "/api/channels/logo"}
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -1537,6 +1781,19 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send(200, f.read(), "text/html; charset=utf-8")
         if path == "/health":
             return self.send(200, {"ok": True})
+        m = re.match(r"^/static/fonts/([A-Za-z0-9-]+\.(ttf|woff2))$", path)
+        if m:
+            try:
+                with open(os.path.join(STATIC, "fonts", m.group(1)), "rb") as f:
+                    data = f.read()
+            except OSError:
+                return self.send(404, {"error": "not found"})
+            self.send_response(200)
+            self.send_header("Content-Type", "font/ttf" if m.group(2) == "ttf" else "font/woff2")
+            self.send_header("Content-Length", str(len(data)))
+            self.send_header("Cache-Control", "max-age=604800")
+            self.end_headers()
+            return self.wfile.write(data)
         routes = {
             "/api/overview": overview,
             "/api/list": lambda: list_contents(q["name"]),
@@ -1549,6 +1806,8 @@ class Handler(BaseHTTPRequestHandler):
             "/api/channels": channels_view,
             "/api/channels/playlists/compare": compare_playlists,
             "/api/channels/jobs": jobs_status,
+            "/api/channels/catalog": catalog,
+            "/api/channels/franchise": lambda: franchise_preview(q.get("movies"), q.get("episodes")),
         }
         if path in routes:
             return self.handle_safely(routes[path])
@@ -1579,6 +1838,10 @@ class Handler(BaseHTTPRequestHandler):
             "/api/channels/apply": lambda: apply_channels(body.get("only"), bool(body.get("force"))),
             "/api/channels/plex": update_plex,
             "/api/channels/jobs/run": run_jobs,
+            "/api/channels/save": lambda: save_channel(body.get("channel"), body.get("original")),
+            "/api/channels/apply-one": lambda: apply_one(body.get("number")),
+            "/api/channels/delete": lambda: delete_channel(body.get("number")),
+            "/api/channels/logo": lambda: upload_logo(body.get("data"), body.get("filename") or "logo"),
         }
         path = urlparse(self.path).path
         if PREVIEW and path in routes and path not in PREVIEW_ALLOWED:

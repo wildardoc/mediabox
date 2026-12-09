@@ -5,102 +5,301 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Plex Channel Creator</title>
 <style>
-body { font-family: "Open Sans", sans-serif; background-color: lightblue; max-width: 1050px; margin: 0 auto; padding: 1em 1.5em 3em; line-height: 1.45; }
-h1 { margin-bottom: 0.2em; }
-h2 { margin-top: 1.4em; border-bottom: 1px solid #6a9fb5; padding-bottom: 0.2em; }
-h3 { margin: 1em 0 0.3em; }
-code { background: #e8f4f8; padding: 1px 5px; border-radius: 3px; font-size: 0.95em; }
-table { border-collapse: collapse; background: #f4fbfd; margin: 0.4em 0; width: 100%; }
-th, td { border: 1px solid #6a9fb5; padding: 3px 10px; text-align: left; vertical-align: top; }
-th { background: #cfe8f0; }
-td.act { width: 1%; white-space: nowrap; }
-.note { background: #fff8d6; border-left: 4px solid #e0b400; padding: 0.5em 1em; margin: 1em 0; }
-.ok { background: #e3f6df; border-left: 4px solid #3c9a2f; padding: 0.5em 1em; margin: 1em 0; }
-.err { background: #fde2e2; border-left: 4px solid #c0392b; padding: 0.5em 1em; margin: 1em 0; }
-.bar { display: flex; flex-wrap: wrap; gap: 0.5em; align-items: center; }
-button, select, input { font: inherit; padding: 3px 10px; border: 1px solid #6a9fb5; border-radius: 4px; background: #f4fbfd; }
-button { cursor: pointer; }
-button:hover { background: #cfe8f0; }
-button.primary { background: #2f6f8a; color: white; border-color: #2f6f8a; }
-button.primary:hover { background: #245a70; }
-button.del { border-color: #c0392b; color: #a12b1f; }
-button:disabled { opacity: 0.5; cursor: default; }
-.tag { font-size: 0.8em; padding: 0 6px; border-radius: 3px; background: #cfe8f0; margin-left: 0.4em; white-space: nowrap; }
-.tag.add { background: #d7f0d2; }
-.tag.auto { background: #e6e0f6; }
-.tag.rm { background: #fde2e2; }
-.tag.in { background: #2f6f8a; color: white; }
-.rot input[type=text] { width: 4.2em; }
+@font-face { font-family: "Barlow Condensed"; font-weight: 600; font-display: swap;
+  src: url("/static/fonts/BarlowCondensed-SemiBold.ttf") format("truetype"); }
+@font-face { font-family: "Barlow Condensed"; font-weight: 700; font-display: swap;
+  src: url("/static/fonts/BarlowCondensed-Bold.ttf") format("truetype"); }
+:root {
+  --rail: #101820;      /* the lineup column */
+  --bg: #17212d;        /* the work area */
+  --panel: #1e2a38;     /* rows, tables, inputs at rest */
+  --raised: #273648;    /* hover, chosen */
+  --line: #30425a;      /* edges */
+  --text: #e4eaf1;
+  --muted: #8f9eb1;
+  --amber: #e9a23b;     /* on air, the main action */
+  --amber-ink: #1d1404; /* text on amber */
+  --rust: #d0674a;      /* delete */
+  --green: #6fbf8b;     /* done */
+  --cond: "Barlow Condensed", "Arial Narrow", sans-serif;
+  --ui: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", sans-serif;
+  color-scheme: dark;
+}
+* { box-sizing: border-box; }
+html, body { height: 100%; }
+body { margin: 0; background: var(--bg); color: var(--text); font: 14px/1.5 var(--ui); display: grid;
+  grid-template-columns: 272px minmax(0, 1fr); }
+a { color: var(--amber); }
+:focus-visible { outline: 2px solid var(--amber); outline-offset: 2px; }
+.sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+.muted { color: var(--muted); }
+[hidden] { display: none !important; }
+
+/* ---- lineup column ---- */
+.rail { background: var(--rail); height: 100vh; position: sticky; top: 0; overflow-y: auto; display: flex; flex-direction: column;
+  border-right: 1px solid #0b1117; }
+.brand { padding: 18px 18px 14px; display: flex; align-items: center; gap: 10px; }
+.brand svg { flex: none; }
+.brand b { font: 700 21px/1 var(--cond); letter-spacing: 0.01em; }
+.rail h2 { font: 600 13px/1 var(--ui); color: var(--muted); margin: 18px 18px 6px; }
+.nav { list-style: none; margin: 0; padding: 0 8px; }
+.nav button { all: unset; box-sizing: border-box; width: 100%; display: flex; align-items: center; gap: 10px;
+  padding: 6px 10px; border-radius: 6px; cursor: pointer; color: var(--text); }
+.nav button:hover { background: #16212c; }
+.nav button[aria-current="page"] { background: var(--raised); box-shadow: inset 3px 0 0 var(--amber); }
+.nav button:focus-visible { outline: 2px solid var(--amber); outline-offset: -2px; }
+.chan-num { font: 700 22px/1 var(--cond); width: 30px; text-align: right; color: var(--amber); flex: none;
+  font-variant-numeric: tabular-nums; }
+.off .chan-num { color: var(--muted); }
+.chan-logo { width: 44px; height: 26px; flex: none; border-radius: 4px; background: #0b1117 center/contain no-repeat; }
+.chan-name { font: 600 16px/1.15 var(--cond); flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.off .chan-name { color: var(--muted); }
+.dot { width: 7px; height: 7px; border-radius: 50%; background: var(--amber); flex: none; }
+.nav .plain { font-size: 13.5px; padding: 5px 10px 5px 14px; }
+.nav .plain .count { margin-left: auto; color: var(--muted); font-size: 12px; }
+.new-chan { margin: 6px 16px 0; }
+.rail details { margin: 0 8px; }
+.rail summary { cursor: pointer; color: var(--muted); font-size: 13px; padding: 6px 10px; border-radius: 6px; list-style: none; }
+.rail summary::before { content: "▸"; display: inline-block; width: 1em; transition: transform .15s; }
+.rail details[open] > summary::before { transform: rotate(90deg); }
+.rail summary:hover { color: var(--text); }
+.rail-foot { margin-top: auto; padding: 14px 18px; font-size: 12px; color: var(--muted); border-top: 1px solid #16212c; }
+
+/* ---- work area ---- */
+main { min-width: 0; padding: 28px 40px 120px; max-width: 1100px; }
+h1, .h1 { font: 700 34px/1.1 var(--cond); margin: 0 0 6px; }
+main h2 { font: 700 21px/1.2 var(--cond); margin: 34px 0 10px; letter-spacing: 0.01em; }
+main h3 { font: 600 15px/1.3 var(--ui); margin: 22px 0 8px; }
+p { margin: 0.4em 0 0.8em; max-width: 72ch; }
+code { background: var(--panel); padding: 1px 6px; border-radius: 4px; font-size: 0.92em; }
+
+button, select, input, textarea { font: inherit; color: var(--text); }
+button { background: var(--panel); border: 1px solid var(--line); border-radius: 6px; padding: 6px 14px; cursor: pointer; }
+button:hover { background: var(--raised); }
+button:disabled { opacity: .45; cursor: default; }
+button.primary { background: var(--amber); color: var(--amber-ink); border-color: var(--amber); font-weight: 600; }
+button.primary:hover { background: #f2b456; }
+button.del, button.danger { color: #f0a08a; border-color: #6b3b31; background: transparent; }
+button.del:hover, button.danger:hover { background: #3a2420; }
+button.quiet { background: transparent; border-color: transparent; color: var(--muted); }
+button.quiet:hover { color: var(--text); background: var(--panel); }
+button.icon { padding: 4px 7px; line-height: 0; background: transparent; border-color: transparent; color: var(--muted); }
+button.icon:hover { color: var(--text); background: var(--raised); }
+input, select, textarea { background: #142029; border: 1px solid var(--line); border-radius: 6px; padding: 6px 10px; }
+input:hover, select:hover { border-color: #415873; }
+input::placeholder { color: #6c7c90; }
+.bar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.grow { flex: 1; }
+
+/* tables (lists pages) */
+table { border-collapse: collapse; width: 100%; margin: 6px 0; background: var(--panel); border-radius: 8px; overflow: hidden; }
+th, td { padding: 7px 12px; text-align: left; vertical-align: top; border-bottom: 1px solid #263549; }
+tr:last-child td { border-bottom: none; }
+th { color: var(--muted); font-weight: 600; font-size: 12.5px; background: #1a2532; }
+td.act { width: 1%; white-space: nowrap; text-align: right; }
+td button { padding: 3px 10px; font-size: 13px; }
+.tag { font-size: 11.5px; padding: 1px 7px; border-radius: 10px; background: var(--raised); color: var(--text); margin-left: 6px; white-space: nowrap; }
+.tag.add { background: #234235; color: #a9e3bf; }
+.tag.auto { background: #2f2c4a; color: #c9c2f2; }
+.tag.rm { background: #3a2420; color: #f0a08a; }
+.tag.in { background: #234235; color: #a9e3bf; }
+details.show { background: var(--panel); border-radius: 8px; margin: 6px 0; padding: 6px 12px; }
+details.show > summary { cursor: pointer; font-weight: 600; }
+details.show > summary .bar { display: inline-flex; font-weight: normal; margin-left: 8px; }
+details.show table { background: transparent; }
+.matches { margin: 4px 0 4px 14px; font-size: 13px; }
+.matches div { margin: 2px 0; }
+.ratings label { white-space: nowrap; margin-right: 10px; }
+pre { background: #0f171f; padding: 12px 14px; border-radius: 8px; overflow: auto; max-height: 24em; font-size: 12.5px; }
+.rot input[type=text] { width: 5.5em; }
 .rot td { vertical-align: middle; }
-tr.now { background: #e3f6df; }
-.chan { background: #f4fbfd; border: 1px solid #6a9fb5; border-radius: 6px; margin: 0.8em 0; padding: 0.3em 1em 0.6em; }
-.chan h3 { display: flex; align-items: center; gap: 0.5em; }
-.chan h3 img { height: 1.6em; background: #333; border-radius: 3px; }
-.chan ul { margin: 0.3em 0; }
-.tag.off { background: #e6e0f6; }
-.tag.warn { background: #fde2e2; }
-.muted { color: #4a6a78; font-size: 0.9em; }
-pre { background: #e8f4f8; padding: 0.7em 1em; border-radius: 4px; overflow: auto; max-height: 22em; font-size: 0.85em; }
-dialog { border: 1px solid #6a9fb5; border-radius: 6px; background: #f4fbfd; max-width: 32em; }
-dialog label { display: block; margin: 0.5em 0; }
-details.show { background: #f4fbfd; border: 1px solid #6a9fb5; border-radius: 4px; margin: 0.3em 0; padding: 0.2em 0.6em; }
-details.show > summary { cursor: pointer; font-weight: bold; }
-details.show > summary .bar { display: inline-flex; font-weight: normal; margin-left: 0.6em; }
-#status { position: sticky; top: 0; z-index: 2; }
-#status > div { margin: 0.6em 0; }
-.ratings label { white-space: nowrap; margin-right: 0.6em; }
-.matches { margin: 0.2em 0 0.2em 1.2em; font-size: 0.92em; }
-.matches div { margin: 0.1em 0; }
+tr.now td { background: #213528; }
+.note, .ok, .err { padding: 10px 14px; border-radius: 8px; margin: 12px 0; border-left: 3px solid; background: var(--panel); }
+.note { border-color: var(--amber); }
+.ok { border-color: var(--green); }
+.err { border-color: var(--rust); }
+#status > div { margin: 0 0 16px; }
+
+/* ---- channel editor ---- */
+.hero { display: grid; grid-template-columns: 200px minmax(0, 1fr); gap: 28px; align-items: center; margin-bottom: 8px; }
+.logo-tile { all: unset; box-sizing: border-box; width: 200px; aspect-ratio: 16 / 9; border-radius: 10px; cursor: pointer;
+  background: #0b1117 center/contain no-repeat; border: 1px dashed transparent; display: grid; place-items: center;
+  color: var(--muted); font-size: 13px; position: relative; overflow: hidden; }
+.logo-tile.empty { border-color: var(--line); }
+.logo-tile:hover { border-color: var(--amber); }
+.logo-tile:hover::after { content: "Change logo"; position: absolute; inset: auto 0 0 0; padding: 5px; text-align: center;
+  background: rgba(10, 16, 22, .82); color: var(--text); font-size: 12px; }
+.logo-tile.empty:hover::after { content: none; }
+.logo-tile:focus-visible { outline: 2px solid var(--amber); }
+.ident { display: flex; align-items: baseline; gap: 18px; min-width: 0; }
+.num-in { width: 3.2ch; background: transparent; border: none; border-bottom: 2px solid transparent; border-radius: 0; padding: 0;
+  font: 700 88px/0.9 var(--cond); color: var(--amber); font-variant-numeric: tabular-nums; -moz-appearance: textfield; }
+.num-in::-webkit-inner-spin-button { display: none; }
+.name-in { flex: 1; min-width: 0; background: transparent; border: none; border-bottom: 2px solid transparent; border-radius: 0;
+  padding: 0; font: 700 44px/1.05 var(--cond); }
+.num-in:hover, .name-in:hover { border-bottom-color: var(--line); }
+.num-in:focus, .name-in:focus { outline: none; border-bottom-color: var(--amber); }
+.state { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; font-size: 13px; color: var(--muted); }
+.pill { display: inline-flex; align-items: center; gap: 6px; padding: 2px 10px; border-radius: 999px; background: var(--panel); }
+.pill.on { color: var(--text); }
+.pill.on::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: var(--amber); }
+.pill.wait { background: #3a2f17; color: #f3c77c; }
+
+.sec { border-top: 1px solid var(--line); margin-top: 30px; }
+.sec > h2 { margin-top: 18px; }
+.sec .lede { color: var(--muted); margin-top: -4px; }
+.sources { list-style: none; margin: 10px 0 0; padding: 0; }
+.src { display: grid; grid-template-columns: 74px minmax(0, 1fr) 72px 132px 84px auto; gap: 12px; align-items: center;
+  padding: 9px 10px 9px 12px; border-radius: 8px; background: var(--panel); margin-bottom: 6px; }
+.src.no-weight { grid-template-columns: 74px minmax(0, 1fr) 72px 132px auto; }
+.kind { font-size: 12px; color: var(--muted); }
+.src-title { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.src-sub { font-size: 12.5px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.src-n { text-align: right; font-variant-numeric: tabular-nums; color: var(--muted); font-size: 13px; }
+.src select, .src input { width: 100%; padding: 4px 8px; font-size: 13px; }
+.src-acts { display: flex; gap: 2px; }
+.empty-src { padding: 18px; border: 1px dashed var(--line); border-radius: 8px; color: var(--muted); }
+
+.adder { margin-top: 14px; background: #1a2532; border-radius: 10px; padding: 12px 14px 14px; }
+.seg { display: inline-flex; background: #121b25; border-radius: 8px; padding: 3px; gap: 2px; }
+.seg button { border: none; background: transparent; padding: 5px 14px; border-radius: 6px; color: var(--muted); }
+.seg button[aria-selected="true"] { background: var(--raised); color: var(--text); }
+.adder .row { display: flex; gap: 10px; flex-wrap: wrap; margin-top: 12px; align-items: end; }
+.adder label { display: grid; gap: 4px; font-size: 12.5px; color: var(--muted); }
+.adder input[type=search], .adder input[type=text] { min-width: 260px; }
+.results { list-style: none; margin: 8px 0 0; padding: 0; max-height: 300px; overflow: auto; }
+.results li button { all: unset; box-sizing: border-box; width: 100%; display: flex; gap: 10px; padding: 7px 10px; border-radius: 6px; cursor: pointer; }
+.results li button:hover, .results li button:focus-visible { background: var(--raised); outline: none; }
+.results .r-sub { margin-left: auto; color: var(--muted); font-size: 12.5px; white-space: nowrap; }
+.preview { font-size: 13px; color: var(--muted); margin-top: 10px; }
+.preview ul { margin: 4px 0 0; padding-left: 18px; max-height: 150px; overflow: auto; }
+
+.tiles { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; margin-top: 10px; }
+.tile { position: relative; display: block; padding: 12px 14px; border-radius: 10px; background: var(--panel); border: 1px solid var(--line); cursor: pointer; }
+.tile input { position: absolute; opacity: 0; }
+.tile b { display: block; font: 600 18px/1.2 var(--cond); margin-bottom: 3px; }
+.tile span { color: var(--muted); font-size: 13px; }
+.tile:has(input:checked) { border-color: var(--amber); background: #2a2a24; }
+.tile:has(input:focus-visible) { outline: 2px solid var(--amber); outline-offset: 2px; }
+.fields { display: flex; flex-wrap: wrap; gap: 18px; margin-top: 14px; }
+.fields label { display: grid; gap: 4px; font-size: 12.5px; color: var(--muted); }
+.radios { display: grid; gap: 8px; margin-top: 10px; }
+.radios > label { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.radios input[type=radio] { accent-color: var(--amber); width: 16px; height: 16px; }
+.range { display: inline-flex; gap: 6px; align-items: center; }
+.range input { width: 5.5em; }
+.danger-zone { margin-top: 40px; display: flex; align-items: center; gap: 14px; color: var(--muted); font-size: 13px; }
+
+.savebar { position: fixed; left: 272px; right: 0; bottom: 0; background: #0f171f; border-top: 1px solid var(--line);
+  padding: 12px 40px; display: flex; align-items: center; gap: 10px; z-index: 5; transform: translateY(110%); transition: transform .2s ease; }
+.savebar.show { transform: none; }
+.savebar .what { flex: 1; color: var(--muted); }
+.savebar .what b { color: var(--text); font-weight: 600; }
+
+/* toasts and dialogs */
+#toasts { position: fixed; right: 20px; bottom: 76px; display: grid; gap: 8px; z-index: 20; max-width: 440px; }
+.toast { background: var(--raised); border-left: 3px solid var(--green); padding: 10px 36px 10px 14px; border-radius: 8px;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, .35); position: relative; }
+.toast.err { border-color: var(--rust); background: #3a2420; }
+.toast.note { border-color: var(--amber); }
+.toast button { position: absolute; top: 6px; right: 6px; }
+dialog { background: var(--panel); color: var(--text); border: 1px solid var(--line); border-radius: 12px; max-width: 34em; padding: 20px 22px; }
+dialog::backdrop { background: rgba(5, 9, 13, .6); }
+dialog h3 { font: 700 22px/1.2 var(--cond); margin: 0 0 10px; }
+dialog label { display: block; margin: 10px 0; }
+dialog .bar { justify-content: flex-end; margin-top: 16px; }
+
+@media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
+@media (max-width: 860px) {
+  body { grid-template-columns: 1fr; }
+  .rail { height: auto; position: static; max-height: 46vh; }
+  main { padding: 20px 16px 140px; }
+  .savebar { left: 0; padding: 10px 16px; }
+  .hero { grid-template-columns: 1fr; }
+  .num-in { font-size: 64px; } .name-in { font-size: 32px; }
+  .tiles { grid-template-columns: 1fr; }
+  .src, .src.no-weight { grid-template-columns: 1fr auto; }
+  .src .kind, .src .src-n { display: none; }
+}
 @media print {
-  body { background: white; max-width: none; }
-  .noprint, button, td.act, #status { display: none !important; }
-  table { background: white; }
-  details.show { border: none; } details.show > summary { list-style: none; }
+  body { display: block; background: white; color: black; }
+  .rail, .savebar, #toasts, button, td.act, #status, .noprint { display: none !important; }
+  table { background: white; } th { background: #eee; color: black; }
 }
 </style>
 </head>
 <body>
-<h1>Plex Channel Creator</h1>
-<p class="noprint muted">Build and manage the live TV channels you watch in Plex: pick what each channel plays and how it mixes,
-and the app keeps the channel up to date. The lists below (holidays, franchises, your own) are what channels play from;
-your edits are saved as you make them and reach the channels at the daily update, or straight away with <b>Update playlists now</b>.</p>
+<nav class="rail" aria-label="Channels and lists">
+  <div class="brand">
+    <svg width="30" height="30" viewBox="0 0 30 30" aria-hidden="true"><rect x="2" y="7" width="26" height="18" rx="3" fill="none" stroke="#e9a23b" stroke-width="2"/><path d="M10 2l5 5 5-5" fill="none" stroke="#e9a23b" stroke-width="2" stroke-linecap="round"/><circle cx="23" cy="20" r="1.6" fill="#e9a23b"/></svg>
+    <b>Plex Channel Creator</b>
+  </div>
+  <h2 id="chanHead">Channels</h2>
+  <ul class="nav" id="chanNav" aria-labelledby="chanHead"></ul>
+  <div class="new-chan"><button onclick="go('new:')">New channel</button></div>
+  <h2 id="listHead">Lists</h2>
+  <ul class="nav" id="listNav" aria-labelledby="listHead"></ul>
+  <div id="moreNav"></div>
+  <ul class="nav" style="margin-top:12px"><li><button class="plain" data-key="activity:" onclick="go('activity:')">Activity</button></li></ul>
+  <div class="rail-foot" id="railFoot"></div>
+</nav>
 
-<div id="status" class="noprint"></div>
-<div id="runBox" class="noprint" hidden>
-  <p id="runStatus" class="muted"></p>
-  <pre id="runLog"></pre>
-</div>
+<main>
+<section id="chanView" hidden></section>
 
-<div class="bar noprint">
-  <label>List <select id="pick"></select></label>
-  <button id="newList">New list…</button>
-  <button id="copyBtn">Copy this list…</button>
-  <button onclick="window.print()">Print</button>
-  <span style="flex:1"></span>
-  <button id="delBtn" class="del" hidden>Delete this list…</button>
-</div>
-<div id="msg"></div>
+<section id="activityView" hidden>
+  <h1>Activity</h1>
+  <p class="muted">What the app does on its own, and Kometa's updates of your lists.</p>
+  <h2>Channels</h2>
+  <div id="jobsBox"></div>
+  <h2>Lists</h2>
+  <div id="statusHere"></div>
+</section>
 
-<h2 id="title">…</h2>
-<div id="info" class="muted"></div>
-<div id="items"></div>
+<section id="listView" hidden>
+  <div id="status" class="noprint"></div>
+  <div class="bar" style="align-items:flex-end">
+    <h1 id="title" class="grow">…</h1>
+    <button id="newList" class="noprint">New list</button>
+    <button id="copyBtn" class="noprint">Copy this list</button>
+    <button class="noprint quiet" onclick="window.print()">Print</button>
+    <button id="delBtn" class="del noprint" hidden>Delete list</button>
+  </div>
+  <div id="info" class="muted"></div>
+  <div id="items"></div>
 
-<div id="addPanel" class="noprint" hidden>
-<h2 id="addHead">Add to this list</h2>
-<div class="bar">
-  <input id="q" type="search" placeholder="Filter by title, genre or label" size="40" autocomplete="off">
-  <button id="clearQ">Clear</button>
-</div>
-<div class="ratings muted" id="ratings"></div>
-<div class="bar" id="bulk" style="margin:0.5em 0"></div>
-<div id="showsBox"><h3 id="showsHead">Shows</h3>
-<div id="shows"></div></div>
-<h3 id="moviesHead">Movies</h3>
-<div id="movies"></div>
-</div>
+  <div id="addPanel" class="noprint" hidden>
+    <h2 id="addHead">Add to this list</h2>
+    <div class="bar">
+      <input id="q" type="search" placeholder="Filter by title, genre or label" size="40" autocomplete="off">
+      <button id="clearQ" class="quiet">Clear</button>
+    </div>
+    <div class="ratings muted" id="ratings" style="margin-top:8px"></div>
+    <div class="bar" id="bulk" style="margin:10px 0"></div>
+    <div id="showsBox"><h3 id="showsHead">Shows</h3><div id="shows"></div></div>
+    <h3 id="moviesHead">Movies</h3>
+    <div id="movies"></div>
+  </div>
+  <div id="keptOut" class="noprint"></div>
+  <div id="runBox" class="noprint" hidden>
+    <p id="runStatus" class="muted"></p>
+    <pre id="runLog"></pre>
+  </div>
+</section>
 
-<div id="keptOut" class="noprint"></div>
+</main>
 
+<div class="savebar" id="savebar" role="region" aria-label="Save changes"></div>
+<div id="toasts" aria-live="polite"></div>
+<input type="file" id="logoFile" accept="image/*" hidden>
+
+<dialog id="dlgAsk">
+  <form method="dialog">
+    <h3 id="askTitle"></h3>
+    <p id="askText"></p>
+    <div class="bar"><button value="cancel" formnovalidate>Cancel</button><button value="ok" id="askOk" class="primary"></button></div>
+  </form>
+</dialog>
 <dialog id="dlgNew">
   <form method="dialog" id="formNew">
     <h3>New list</h3>
@@ -116,7 +315,7 @@ your edits are saved as you make them and reach the channels at the daily update
       <label><input type="radio" name="newOrder" value="list"> The list's own order, e.g. a timeline (never-include only)</label>
     </div>
     <p class="muted" id="newHelp"></p>
-    <div class="bar"><button value="ok" class="primary">Create</button><button value="cancel" formnovalidate>Cancel</button></div>
+    <div class="bar"><button value="cancel" formnovalidate>Cancel</button><button value="ok" class="primary">Create list</button></div>
   </form>
 </dialog>
 <dialog id="dlgSource">
@@ -128,9 +327,8 @@ your edits are saved as you make them and reach the channels at the daily update
       <option value="release">Release date (you can always-include titles too)</option>
       <option value="list">The list's own order, e.g. a timeline (never-include only)</option></select></label>
     <p class="muted">Your always-include and never-include titles stay as they are (always-include
-    only applies in release-date order).
-    The playlist changes at the next update.</p>
-    <div class="bar"><button value="ok" class="primary">Save</button><button value="cancel" formnovalidate>Cancel</button></div>
+    only applies in release-date order). The playlist changes at the next update.</p>
+    <div class="bar"><button value="cancel" formnovalidate>Cancel</button><button value="ok" class="primary">Save</button></div>
   </form>
 </dialog>
 <dialog id="dlgCopy">
@@ -139,10 +337,9 @@ your edits are saved as you make them and reach the channels at the daily update
     <label>New list name<br><input id="copyName" size="30" required></label>
     <p class="muted">The new list starts with everything in this one right now. After that the two are
     separate: changing one doesn't change the other, and nothing is added to the copy automatically.</p>
-    <div class="bar"><button value="ok" class="primary">Copy</button><button value="cancel" formnovalidate>Cancel</button></div>
+    <div class="bar"><button value="cancel" formnovalidate>Cancel</button><button value="ok" class="primary">Copy list</button></div>
   </form>
 </dialog>
-
 <script>
 const $ = id => document.getElementById(id);
 const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
@@ -163,7 +360,19 @@ async function api(path, body) {
   if (!r.ok) throw new Error(j.error || r.statusText);
   return j;
 }
-function msg(text, cls = "ok") { $("msg").innerHTML = text ? `<div class="${cls}">${text}</div>` : ""; }
+// Messages appear as toasts; errors stay until closed, "note" until the next message
+function msg(text, cls = "ok") {
+  const box = $("toasts");
+  box.querySelectorAll(".toast.note").forEach(t => t.remove());
+  if (!text) return;
+  const t = document.createElement("div");
+  t.className = "toast " + cls;
+  t.setAttribute("role", cls === "err" ? "alert" : "status");
+  t.innerHTML = `${text}<button class="icon" aria-label="Close">&times;</button>`;
+  t.querySelector("button").onclick = () => t.remove();
+  box.appendChild(t);
+  if (cls === "ok") setTimeout(() => t.remove(), 7000);
+}
 async function guarded(fn) {
   try { await fn(); } catch (e) { msg(esc(e.message), "err"); }
 }
@@ -237,29 +446,53 @@ async function startRun(force = false) {
 
 // ----------------------------------------------------------- list picker --
 async function loadOverview() {
-  overview = await api("/api/overview");
-  const sel = $("pick"), opt = (type, name, text) =>
-    `<option value="${esc(type + ":" + name)}">${esc(text)}</option>`;
-  const lists = overview.lists;
-  sel.innerHTML = `<option value="channels:">Channels (all Tunarr channels)</option>` +
-    `<option value="rotation:">Holiday rotation (dates and lists)</option>` +
-    `<optgroup label="Lists you edit here">${lists.filter(l => l.group === "Lists").map(l => opt("list", l.name, l.name)).join("")}</optgroup>` +
-    `<optgroup label="Holiday lists you edit here">${lists.filter(l => l.group === "Holidays").map(l => opt("list", l.name, l.name)).join("")}</optgroup>` +
-    `<optgroup label="Kids holiday lists you edit here">${lists.filter(l => l.group === "Kids Holidays").map(l => opt("list", l.name, l.name)).join("")}</optgroup>` +
-    `<optgroup label="Kometa playlists (rules and outside lists: view only for now)">${overview.kometa.map(p => opt("playlist", p.title, p.title)).join("")}</optgroup>` +
-    `<optgroup label="Your Plex playlists (edit these in Plex)">${overview.plex.map(p => opt("playlist", p.title, p.title)).join("")}</optgroup>`;
-  const want = new URLSearchParams(location.search).get("show") || (current ? current.type + ":" + (["rotation", "channels"].includes(current.type) ? "" : current.name) : "channels:");
-  sel.value = [...sel.options].some(o => o.value === want) ? want : sel.options[0]?.value;
-  select(sel.value);
+  const [o, c] = await Promise.all([api("/api/overview"), api("/api/channels").catch(e => { msg(esc(e.message), "err"); return null; })]);
+  overview = o;
+  if (c) chans = c;
+  const item = (key, text, count) => `<li><button class="plain" data-key="${esc(key)}" onclick="go(this.dataset.key)">${esc(text)}${count != null ? `<span class="count">${count}</span>` : ""}</button></li>`;
+  const group = (title, rows, open) => rows.length ? `<details${open ? " open" : ""}><summary>${esc(title)}</summary><ul class="nav">${rows.join("")}</ul></details>` : "";
+  const lists = g => overview.lists.filter(l => l.group === g).map(l => item("list:" + l.name, l.name));
+  $("chanNav").innerHTML = channelNav();
+  $("listNav").innerHTML = item("rotation:", "Holiday rotation") + lists("Lists").join("");
+  $("moreNav").innerHTML = group("Holiday lists", lists("Holidays")) + group("Kids holiday lists", lists("Kids Holidays")) +
+    group("Kometa playlists", overview.kometa.map(p => item("playlist:" + p.title, p.title))) +
+    group("Plex playlists", overview.plex.map(p => item("playlist:" + p.title, p.title)));
+  $("railFoot").textContent = chans?.preview ? "Test copy: changes go to TEST channels only" : "";
+  const keys = [...document.querySelectorAll(".rail [data-key]")].map(b => b.dataset.key);
+  let want = new URLSearchParams(location.search).get("show") || (current ? keyOf(current) : firstChannelKey());
+  if (want !== "new:" && !keys.includes(want)) want = firstChannelKey();
+  select(want);
+}
+const keyOf = c => c.type === "channel" ? "channel:" + c.number : c.type === "list" || c.type === "playlist" ? c.type + ":" + c.name : c.type + ":";
+function markNav() {
+  const key = keyOf(current);
+  document.querySelectorAll(".rail [data-key]").forEach(b => {
+    const on = b.dataset.key === key;
+    if (on) { b.setAttribute("aria-current", "page"); const d = b.closest("details"); if (d) d.open = true; }
+    else b.removeAttribute("aria-current");
+  });
 }
 function select(value) {
   const i = value.indexOf(":"), type = value.slice(0, i), name = value.slice(i + 1);
-  const info = type === "list" ? overview.lists.find(l => l.name === name)
-             : [...overview.kometa, ...overview.plex].find(p => p.title === name);
-  if (type === "rotation") { current = {type, name: "Holiday rotation", info: {}}; history.replaceState(null, "", "?show=rotation:"); return; }
-  if (type === "channels") { current = {type, name: "Channels", info: {}}; history.replaceState(null, "", "?show=channels:"); return; }
-  current = {type, name, info, kometa: type === "playlist" && overview.kometa.some(p => p.title === name)};
-  history.replaceState(null, "", "?show=" + encodeURIComponent(value));
+  if (type === "channel") {
+    const c = liveOf(+name);
+    current = {type, number: +name, name: c ? c.name : name};
+  } else if (["rotation", "activity", "new"].includes(type)) {
+    current = {type, name: {rotation: "Holiday rotation", activity: "Activity", new: "New channel"}[type], info: {}};
+  } else {
+    const info = type === "list" ? overview.lists.find(l => l.name === name)
+               : [...overview.kometa, ...overview.plex].find(p => p.title === name);
+    current = {type, name, info, kometa: type === "playlist" && overview.kometa.some(p => p.title === name)};
+  }
+  history.replaceState(null, "", "?show=" + encodeURIComponent(keyOf(current)));
+  markNav();
+}
+async function go(key) {
+  if (dirty && !await ask("Leave without saving?", `Your changes to <b>${esc(draft.name || "this channel")}</b> haven't been saved.`, "Discard changes", true)) return;
+  dirty = false;
+  select(key);
+  await guarded(showCurrent);
+  document.querySelector("main").scrollTo?.(0, 0); window.scrollTo(0, 0);
 }
 function playlistLine(p) {
   if (!p.exists) return `<b>${esc(p.title)}</b> (not in Plex yet: it appears once something is in it and the playlists are updated)`;
@@ -271,8 +504,13 @@ function playlistLine(p) {
 async function showCurrent() {
   msg("");
   const c = current;
+  const view = c.type === "channel" || c.type === "new" ? "chanView" : c.type === "activity" ? "activityView" : "listView";
+  for (const v of ["chanView", "activityView", "listView"]) $(v).hidden = v !== view;
+  document.title = `${c.type === "channel" ? c.number + " " : ""}${c.name} · Plex Channel Creator`;
+  if (view !== "chanView") { draft = null; dirty = false; renderSavebar(); }
+  if (view === "chanView") return showChannel();
+  if (view === "activityView") return showActivity();
   if (c.type === "rotation") return showRotation();
-  if (c.type === "channels") return showChannels();
   $("copyBtn").hidden = false;
   $("title").textContent = c.name;
   $("items").innerHTML = "<p class='muted'>Loading…</p>";
@@ -537,7 +775,6 @@ $("q").oninput = () => {
 $("clearQ").onclick = () => { $("q").value = ""; epMatches = []; showAllMovies = false; renderPicker(); };
 
 // ------------------------------------------------------- new list, copy --
-$("pick").onchange = () => { select($("pick").value); guarded(showCurrent); };
 function sourceOptions(sel, chosen) {
   sel.innerHTML = overview.sources.map(o => `<option value="${o.type}"${o.type === chosen ? " selected" : ""}>${esc(o.name)}</option>`).join("");
 }
@@ -594,7 +831,7 @@ $("dlgNew").onclose = () => {
                                        source: type === "external" ? {type: $("newSource").value, value: $("newValue").value} : null,
                                        order: document.querySelector("input[name=newOrder]:checked").value});
     await loadOverview();
-    $("pick").value = "list:" + j.name; select($("pick").value);
+    select("list:" + j.name);
     await showCurrent();
     loadStatus();
     msg(`Created ${esc(j.name)}. Add shows, episodes or movies below.`);
@@ -612,7 +849,7 @@ $("dlgCopy").onclose = () => {
     msg("Copying…", "note");
     const j = await api("/api/copy", {source: current.name, sourceType: current.type, name: $("copyName").value.trim()});
     await loadOverview();
-    $("pick").value = "list:" + j.name; select($("pick").value);
+    select("list:" + j.name);
     await showCurrent();
     loadStatus();
     msg(`Copied ${plural(j.added, "item")} into the new list ${esc(j.name)}.`);
@@ -677,7 +914,7 @@ function addHoliday() {
     const j = await api("/api/rotation/lists", {holiday: name});
     const keep = rot.rows;
     await loadOverview();       // the new lists, for the menus
-    $("pick").value = "rotation:"; select("rotation:");
+    select("rotation:");
     rot = await api("/api/rotation");
     rot.rows = keep.concat([{holiday: name, from: "", to: "", main: j.main, kids: j.kids, on: true}]);
     drawRotation();
@@ -685,57 +922,448 @@ function addHoliday() {
   });
 }
 
-// ---- Channels page
-const MIX = {weighted: "Mixed: each slot picks a random source, bigger sources more often",
-             sequential: "In order: each source plays start to finish, then the next",
-             marathon: "Marathons: a random source is picked and played whole"};
-const ORDER = {chronological: "air-date order", next: "playlist order", shuffle: "shuffled",
-               ordered_shuffle: "shuffled in runs", alphanumeric: "A-Z"};
-async function showChannels() {
-  $("title").textContent = "Channels";
-  $("addPanel").hidden = true; $("delBtn").hidden = true; $("copyBtn").hidden = true;
-  $("keptOut").innerHTML = "";
-  $("info").innerHTML = `<p class="muted">Loading the channels from Tunarr…</p>`;
-  $("items").innerHTML = "";
-  const v = await api("/api/channels");
-  $("info").innerHTML = (v.preview ? `<div class="note"><b>Test copy.</b> This page reads Plex and Tunarr but changes nothing.</div>` : "") +
-    `<p>Every Tunarr channel, as the app understands it. <b>Nothing here changes Tunarr yet</b>: this is what the app
-    would manage. “When the app takes over” lists how each channel would differ from today.</p>
-    <div class="bar noprint"><button onclick="reimportChannels()">Re-read all channels from Tunarr</button></div>`;
-  let h = "";
-  for (const c of v.channels) {
-    const tags = [`<span class="tag">${esc(c.mix)}</span>`];
-    if (c.live.hidden) tags.push(`<span class="tag off">hidden (off season)</span>`);
-    if (!c.live.exists) tags.push(`<span class="tag warn">not in Tunarr</span>`);
-    if (!c.live.scheduled && c.live.exists) tags.push(`<span class="tag warn">fixed lineup</span>`);
-    if (c.needs) tags.push(`<span class="tag warn">needs ${esc(c.needs)}</span>`);
-    h += `<div class="chan"><h3>${c.live.icon ? `<img src="${esc(c.live.icon)}" alt="">` : ""}${esc(c.number)} ${esc(c.name)} ${tags.join("")}</h3>
-      <div class="muted">${esc(MIX[c.mix] || c.mix)}${c.order ? `; ${esc(ORDER[c.order] || c.order)} unless a source says otherwise` : ""}${c.pad_minutes !== undefined ? `; programs start on ${c.pad_minutes}-minute marks` : ""}${c.season_text ? `; <b>${esc(c.season_text)}</b>` : ""}</div>
-      <table><tr><th>Source</th><th>Kind</th><th>Order</th><th>Weight</th><th>Items</th></tr>` +
-      c.sources.map(s => `<tr><td>${esc(s.text)}${s.missing ? ` <span class="tag warn">no such playlist</span>` : ""}</td>
-        <td>${s.type === "playlist" ? (s.list ? `list <i>${esc(s.list)}</i>` : "playlist") : esc(s.type)}</td>
-        <td>${esc(ORDER[s.order || c.order] || (s.type === "playlist" ? "playlist order" : "air-date order"))}</td>
-        <td>${esc(s.weight ?? (c.mix === "weighted" ? "by size" : "-"))}</td><td>${esc(s.size ?? "?")}</td></tr>`).join("") +
-      `</table>` +
-      ((c.imported?.notes || []).length ? `<div class="muted">When the app takes over:<ul>${c.imported.notes.map(n => `<li>${esc(n)}</li>`).join("")}</ul></div>` : "") +
-      `<div class="muted">Read from ${esc(c.imported?.from || "?")}.</div></div>`;
-  }
-  try {
-    const j = await api("/api/channels/jobs");
-    h += `<h3>Background jobs</h3><p class="muted">Every ${Math.round(j.every / 60)} minutes the app brings the channels'
-      playlists up to date (Tunarr picks up any change right away); after Kometa's run, Tunarr re-copies its playlists;
-      each morning at ${esc(j.season_time)} seasonal channels switch on or off. Last run: ${j.last_run ? when(j.last_run) : "not yet"}.</p>` +
-      (j.log.length ? `<details><summary class="muted">Recent activity</summary><pre>${j.log.slice(-30).reverse()
-        .map(l => esc(new Date(l.ts * 1000).toLocaleString() + "  " + l.text)).join("\n")}</pre></details>` : "");
-  } catch (e) { /* jobs status is extra */ }
-  if (v.unknown.length)
-    h += `<div class="note">In Tunarr but not described here yet: ${v.unknown.map(u => esc(u.number + " " + u.name)).join(", ")}. Re-read the channels to add them.</div>`;
-  $("items").innerHTML = h;
-}
-function reimportChannels() {
-  guarded(async () => { const j = await api("/api/channels/import", {}); await showChannels(); msg(`Re-read ${j.count} channels from Tunarr.`); });
+// ================================================================ channels
+const MIX = {
+  weighted: ["Mixed", "Each program is picked at random, bigger sources more often"],
+  sequential: ["In order", "Each source plays start to finish, then the next one"],
+  marathon: ["Marathons", "A random source is picked and played all the way through"]};
+const ORDER = {chronological: "Air-date order", next: "Playlist order", shuffle: "Shuffled",
+               ordered_shuffle: "Shuffled in runs", alphanumeric: "A to Z"};
+const KIND = {show: "Show", franchise: "Franchise", playlist: "List"};
+
+let chans = null;               // /api/channels
+let cat = null;                 // shows and lists to pick from
+let draft = null;               // the channel being edited
+let original = null;            // its number when loaded (null: a new channel)
+let dirty = false;
+let adderKind = "show";
+
+const liveOf = n => (chans?.channels || []).find(c => c.number === n);
+const logoOf = c => c.logo || c.live?.icon || "";
+const cssUrl = u => `url("${String(u).replace(/["\\\n]/g, encodeURIComponent)}")`;
+
+async function loadCatalog() {
+  if (!cat) cat = await api("/api/channels/catalog");
+  return cat;
 }
 
+function ask(title, text, okText, danger = false) {
+  return new Promise(resolve => {
+    const d = $("dlgAsk");
+    $("askTitle").textContent = title;
+    $("askText").innerHTML = text;
+    $("askOk").textContent = okText;
+    $("askOk").className = danger ? "danger" : "primary";
+    d.onclose = () => resolve(d.returnValue === "ok");
+    d.returnValue = "";
+    d.showModal();
+  });
+}
+
+function channelNav() {
+  if (!chans) return "";
+  return chans.channels.map(c => {
+    const off = !c.live.exists || c.live.hidden;
+    const logo = logoOf(c);
+    const why = !c.live.exists ? "not in Tunarr yet" : c.live.hidden ? "off season" : "on air";
+    return `<li><button class="${off ? "off" : ""}" data-key="channel:${c.number}" onclick="go('channel:${c.number}')"
+        title="${esc(c.name)}: ${why}${c.pending ? ", changes not applied" : ""}">
+      <span class="chan-num">${c.number}</span>
+      <span class="chan-logo" style="${logo ? `background-image:${esc(cssUrl(logo))}` : ""}"></span>
+      <span class="chan-name">${esc(c.name)}</span>${c.pending ? `<span class="dot" aria-label="changes not applied"></span>` : ""}</button></li>`;
+  }).join("");
+}
+
+// ---------------------------------------------------------------- editor --
+async function showChannel() {
+  const view = $("chanView");
+  if (current.type === "new") {
+    await loadCatalog();
+    draft = {number: cat.next_number, name: "", mix: "weighted", pad_minutes: 5, sources: [], live: {}};
+    original = null;
+  } else {
+    const c = liveOf(current.number);
+    if (!c) { view.innerHTML = `<h1>No channel ${esc(current.number)}</h1><p class="muted">Pick a channel on the left.</p>`; return; }
+    draft = JSON.parse(JSON.stringify(c));
+    original = c.number;
+  }
+  if (draft.pad_minutes === undefined) draft.pad_minutes = 5;
+  dirty = false;
+  adderKind = draft.sources.length ? adderKind : "show";
+  renderEditor();
+  loadCatalog().then(() => { if (current.type === "channel" || current.type === "new") renderAdder(); }).catch(() => {});
+}
+
+function touch() { dirty = true; renderSavebar(); }
+
+function renderEditor() {
+  const d = draft, logo = logoOf(d), live = d.live || {};
+  const pills = [];
+  if (original === null) pills.push(`<span class="pill wait">New: not in Tunarr until you apply it</span>`);
+  else if (!live.exists) pills.push(`<span class="pill wait">Not in Tunarr yet</span>`);
+  else if (live.hidden) pills.push(`<span class="pill">Off season: hidden in Plex</span>`);
+  else pills.push(`<span class="pill on">On air</span>`);
+  if (live.exists && !live.scheduled) pills.push(`<span class="pill wait">Fixed lineup: apply to let the app run it</span>`);
+  if (d.season_text) pills.push(`<span class="pill">${esc(d.season_text[0].toUpperCase() + d.season_text.slice(1))}</span>`);
+  $("chanView").innerHTML = `
+    ${chans?.preview ? `<div class="note"><b>Test copy.</b> Saving changes only this copy. Applying builds a hidden
+      “TEST –” channel (${draft.number - 1 + 90}) instead of changing the real one.</div>` : ""}
+    <div class="hero">
+      <button class="logo-tile${logo ? "" : " empty"}" id="logoTile" style="${logo ? `background-image:${esc(cssUrl(logo))}` : ""}"
+        aria-label="${logo ? "Change the logo" : "Add a logo"}">${logo ? "" : "Add a logo"}</button>
+      <div>
+        <div class="ident">
+          <label class="sr" for="fNum">Channel number</label>
+          <input class="num-in" id="fNum" type="number" min="1" max="999" value="${esc(d.number)}">
+          <label class="sr" for="fName">Channel name</label>
+          <input class="name-in" id="fName" value="${esc(d.name)}" placeholder="Channel name" maxlength="50" autocomplete="off">
+        </div>
+        <div class="state">${pills.join("")}</div>
+      </div>
+    </div>
+
+    <section class="sec" aria-labelledby="hPlays">
+      <h2 id="hPlays">What it plays</h2>
+      <p class="lede" id="playsLede"></p>
+      <ul class="sources" id="srcList"></ul>
+      <div class="adder" id="adder"></div>
+    </section>
+
+    <section class="sec" aria-labelledby="hHow">
+      <h2 id="hHow">How it plays</h2>
+      <div class="tiles" role="radiogroup" aria-labelledby="hHow">${Object.entries(MIX).map(([k, [t, s]]) => `
+        <label class="tile"><input type="radio" name="mix" value="${k}"${d.mix === k ? " checked" : ""}><b>${t}</b><span>${s}</span></label>`).join("")}
+      </div>
+      <div class="fields">
+        <label>Order within each source
+          <select id="fOrder">${orderOptions(d.order || "", "Each source's own order")}</select></label>
+        <label>Programs start on the
+          <select id="fPad">${[0, 5, 10, 15, 30].concat([0, 5, 10, 15, 30].includes(+d.pad_minutes) ? [] : [+d.pad_minutes])
+            .map(m => `<option value="${m}"${+d.pad_minutes === m ? " selected" : ""}>${m ? `${m}-minute mark` : "minute (no gaps)"}</option>`).join("")}</select></label>
+      </div>
+    </section>
+
+    <section class="sec" aria-labelledby="hWhen">
+      <h2 id="hWhen">When it's on</h2>
+      <p class="lede">Off-season channels are hidden in Plex; the app switches them each morning.</p>
+      <div class="radios" id="seasonBox"></div>
+    </section>
+
+    ${original === null ? "" : `<div class="danger-zone"><button class="danger" id="delChan">Delete channel</button>
+      <span>Removes it from Tunarr and from Plex's guide. Its playlists stay.</span></div>`}
+    ${(d.imported?.notes || []).length ? `<details class="muted" style="margin-top:24px"><summary>Notes from when the app took this channel over</summary>
+      <ul>${d.imported.notes.map(n => `<li>${esc(n)}</li>`).join("")}</ul></details>` : ""}`;
+
+  $("fNum").oninput = e => { d.number = e.target.value === "" ? "" : +e.target.value; touch(); };
+  $("fName").oninput = e => { d.name = e.target.value; touch(); };
+  document.querySelectorAll("input[name=mix]").forEach(r => r.onchange = () => { d.mix = r.value; touch(); renderSources(); });
+  $("fOrder").onchange = e => { if (e.target.value) d.order = e.target.value; else delete d.order; touch(); renderSources(); };
+  $("fPad").onchange = e => { d.pad_minutes = +e.target.value; touch(); };
+  $("logoTile").onclick = () => $("logoFile").click();
+  if ($("delChan")) $("delChan").onclick = deleteChannel;
+  renderSources();
+  renderAdder();
+  renderSeason();
+  renderSavebar();
+  if (original === null) $("fName").focus();
+}
+
+function orderOptions(value, blank) {
+  const keys = Object.keys(ORDER).filter(k => k !== "chronological" || value === "chronological");
+  return (blank ? `<option value="">${blank}</option>` : "") +
+    keys.map(k => `<option value="${k}"${value === k ? " selected" : ""}>${ORDER[k]}</option>`).join("");
+}
+
+const ICON = {
+  up: `<svg width="14" height="14" viewBox="0 0 14 14" aria-hidden="true"><path d="M3 9l4-4 4 4" fill="none" stroke="currentColor" stroke-width="1.7"/></svg>`,
+  down: `<svg width="14" height="14" viewBox="0 0 14 14" aria-hidden="true"><path d="M3 5l4 4 4-4" fill="none" stroke="currentColor" stroke-width="1.7"/></svg>`,
+  x: `<svg width="14" height="14" viewBox="0 0 14 14" aria-hidden="true"><path d="M3.5 3.5l7 7M10.5 3.5l-7 7" fill="none" stroke="currentColor" stroke-width="1.7"/></svg>`};
+
+function srcTitle(s) { return s.type === "show" ? s.show : s.type === "playlist" ? s.playlist : s.name; }
+function srcSub(s) {
+  if (s.type === "franchise") {
+    const parts = [];
+    if (s.movies?.length) parts.push("films starting " + s.movies.map(p => `“${p}”`).join(" or "));
+    if (s.episodes?.length) parts.push("shows starting " + s.episodes.map(p => `“${p}”`).join(" or "));
+    return parts.join(", ");
+  }
+  if (s.type === "playlist") return s.missing ? "Not in Plex: this source plays nothing" : s.list ? `From the list ${s.list}` : "Plex playlist";
+  return "Every episode, in air-date order unless set";
+}
+
+function renderSources() {
+  const d = draft, weighted = d.mix === "weighted";
+  $("playsLede").textContent = !d.sources.length ? ""
+    : weighted ? "Weight sets how often a source comes up; leave it blank to go by its size."
+    : d.mix === "sequential" ? "Sources play in this order, top to bottom." : "Each marathon plays one whole source.";
+  $("srcList").innerHTML = d.sources.length ? d.sources.map((s, i) => `
+    <li class="src${weighted ? "" : " no-weight"}">
+      <span class="kind">${KIND[s.type]}</span>
+      <span style="min-width:0"><div class="src-title" title="${esc(srcTitle(s))}">${esc(srcTitle(s))}</div>
+        <div class="src-sub" title="${esc(srcSub(s))}">${esc(srcSub(s))}</div></span>
+      <span class="src-n">${s.size == null ? "" : plural(s.size, "item")}</span>
+      <select aria-label="Order of ${esc(srcTitle(s))}" onchange="setSrc(${i},'order',this.value)">${orderOptions(s.order || "",
+        d.order ? `Channel's (${ORDER[d.order].toLowerCase()})` : s.type === "playlist" ? "Playlist order" : "Air-date order")}</select>
+      ${weighted ? `<input type="number" min="1" placeholder="by size" aria-label="Weight of ${esc(srcTitle(s))}" value="${esc(s.weight ?? "")}"
+        oninput="setSrc(${i},'weight',this.value)">` : ""}
+      <span class="src-acts">
+        <button class="icon" title="Move up" aria-label="Move ${esc(srcTitle(s))} up" onclick="moveSrc(${i},-1)" ${i ? "" : "disabled"}>${ICON.up}</button>
+        <button class="icon" title="Move down" aria-label="Move ${esc(srcTitle(s))} down" onclick="moveSrc(${i},1)" ${i < d.sources.length - 1 ? "" : "disabled"}>${ICON.down}</button>
+        <button class="icon" title="Remove" aria-label="Remove ${esc(srcTitle(s))}" onclick="removeSrc(${i})">${ICON.x}</button>
+      </span></li>`).join("")
+    : `<li class="empty-src">Nothing yet. Add a show, a franchise or one of your lists below.</li>`;
+}
+function setSrc(i, key, value) {
+  const s = draft.sources[i];
+  if (value === "" || value == null) delete s[key]; else s[key] = key === "weight" ? +value : value;
+  touch();
+}
+function moveSrc(i, by) {
+  const a = draft.sources, j = i + by;
+  [a[i], a[j]] = [a[j], a[i]];
+  touch(); renderSources();
+}
+function removeSrc(i) { draft.sources.splice(i, 1); touch(); renderSources(); }
+function addSrc(s) {
+  draft.sources.push(s);
+  touch(); renderSources();
+  msg(`Added ${esc(srcTitle(s))}.`);
+}
+
+// The add panel: a show, a franchise, or a list
+function renderAdder() {
+  const box = $("adder");
+  if (!box) return;
+  const tabs = [["show", "Show"], ["franchise", "Franchise"], ["playlist", "List or playlist"]];
+  let body;
+  if (!cat) body = `<p class="muted" style="margin:12px 0 0">Loading your shows and lists…</p>`;
+  else if (adderKind === "show") body = `
+    <div class="row"><label>Find a show<input type="search" id="aQ" placeholder="Type part of a title" autocomplete="off"></label></div>
+    <ul class="results" id="aRes"></ul>`;
+  else if (adderKind === "franchise") body = `
+    <p class="muted" style="margin:10px 0 0">Every film and show whose title starts with these words, in release order: one playlist the app keeps up to date.</p>
+    <div class="row">
+      <label>Franchise name<input type="text" id="fzName" placeholder="Star Trek"></label>
+      <label>Films starting with<input type="text" id="fzMovies" placeholder="Star Trek; Trek"></label>
+      <label>Shows starting with<input type="text" id="fzEps" placeholder="Star Trek"></label>
+      <button class="primary" id="fzAdd" disabled>Add franchise</button>
+    </div>
+    <p class="muted" style="margin:6px 0 0;font-size:12.5px">Separate several beginnings with a semicolon.</p>
+    <div class="preview" id="fzPrev"></div>`;
+  else body = `
+    <div class="row"><label>Find a list or playlist<input type="search" id="aQ" placeholder="Holiday, Marvel, …" autocomplete="off"></label></div>
+    <ul class="results" id="aRes"></ul>`;
+  box.innerHTML = `<div class="bar"><b style="margin-right:6px">Add</b><div class="seg" role="tablist">${tabs.map(([k, t]) =>
+    `<button role="tab" aria-selected="${adderKind === k}" onclick="adderKind='${k}';renderAdder()">${t}</button>`).join("")}</div></div>${body}`;
+  if (!cat) return;
+  if (adderKind === "franchise") return wireFranchise();
+  $("aQ").oninput = drawResults;
+  drawResults();
+}
+
+function drawResults() {
+  const q = $("aQ").value.trim().toLowerCase();
+  let rows;
+  if (adderKind === "show") {
+    const have = new Set(draft.sources.filter(s => s.type === "show").map(s => s.show));
+    rows = q ? cat.shows.filter(s => s.title.toLowerCase().includes(q) && !have.has(s.title)).slice(0, 40)
+      .map(s => [`{type:"show",show:${jsAttr(s.title)},size:${s.count ?? "null"}}`, s.title, `${s.year ?? ""}${s.count ? ` · ${plural(s.count, "episode")}` : ""}`]) : [];
+  } else {
+    const have = new Set(draft.sources.filter(s => s.type === "playlist").map(s => s.playlist));
+    rows = cat.lists.filter(l => !have.has(l.title) && (!q || l.title.toLowerCase().includes(q) || l.group.toLowerCase().includes(q))).slice(0, 60)
+      .map(l => [`{type:"playlist",playlist:${jsAttr(l.title)},size:${l.count},list:${l.list ? jsAttr(l.list) : "null"}}`, l.title, `${l.group} · ${plural(l.count, "item")}`]);
+  }
+  $("aRes").innerHTML = rows.length ? rows.map(([obj, t, sub]) =>
+    `<li><button onclick='addSrc(${obj})'><span>${esc(t)}</span><span class="r-sub">${esc(sub)}</span></button></li>`).join("")
+    : `<li class="muted" style="padding:8px 10px">${q || adderKind !== "show" ? "Nothing matches." : "Start typing to find a show."}</li>`;
+}
+// A JS string literal safe inside a single-quoted HTML attribute
+const jsAttr = s => JSON.stringify(String(s)).replace(/&/g, "&amp;").replace(/'/g, "&#39;").replace(/</g, "&lt;");
+
+function wireFranchise() {
+  const parts = id => $(id).value.split(";").map(p => p.trim()).filter(Boolean);
+  let timer = null, seq = 0, last = null;
+  const update = () => {
+    clearTimeout(timer);
+    const m = parts("fzMovies"), e = parts("fzEps");
+    $("fzAdd").disabled = true;
+    if (!m.length && !e.length) { $("fzPrev").innerHTML = ""; return; }
+    timer = setTimeout(async () => {
+      const n = ++seq;
+      try {
+        const j = await api(`/api/channels/franchise?movies=${encodeURIComponent(m.join("|"))}&episodes=${encodeURIComponent(e.join("|"))}`);
+        if (n !== seq) return;
+        last = j;
+        $("fzAdd").disabled = !j.total || !$("fzName").value.trim();
+        $("fzPrev").innerHTML = j.total
+          ? `<b>${plural(j.films.length, "film")}</b>${j.films.length ? `<ul>${j.films.map(f => `<li>${esc(f)}</li>`).join("")}</ul>` : ""}
+             <b>${plural(j.shows.length, "show")}</b>${j.shows.length ? `<ul>${j.shows.map(s => `<li>${esc(s.title)} <span>(${plural(s.count || 0, "episode")})</span></li>`).join("")}</ul>` : ""}`
+          : "Nothing in Plex starts with that.";
+      } catch (err) { $("fzPrev").textContent = err.message; }
+    }, 300);
+  };
+  $("fzMovies").oninput = $("fzEps").oninput = update;
+  $("fzName").oninput = () => {
+    if (!$("fzEps").value && !$("fzMovies").dataset.touched) { /* suggest the name as a beginning */ }
+    $("fzAdd").disabled = !(last && last.total) || !$("fzName").value.trim();
+  };
+  $("fzName").onchange = () => {
+    if (!$("fzMovies").value && !$("fzEps").value && $("fzName").value.trim()) {
+      $("fzMovies").value = $("fzEps").value = $("fzName").value.trim(); update();
+    }
+  };
+  $("fzAdd").onclick = () => addSrc({type: "franchise", name: $("fzName").value.trim(), movies: parts("fzMovies"),
+                                     episodes: parts("fzEps"), size: last?.total});
+}
+
+// When it's on
+function seasonKind(s) {
+  if (!s) return "always";
+  if (s === "rotation") return "rotation";
+  if (s.holiday) return "holiday";
+  return "dates";
+}
+function renderSeason() {
+  const s = draft.season, kind = seasonKind(s);
+  const holidays = cat?.holidays || (s?.holiday ? [s.holiday] : []);
+  const ranges = kind === "dates" ? (Array.isArray(s) ? s : [s]) : [{from: "", to: ""}];
+  const opt = (k, label, extra = "") => `<label><input type="radio" name="season" value="${k}"${kind === k ? " checked" : ""}> ${label}${extra}</label>`;
+  $("seasonBox").innerHTML =
+    opt("always", "All year") +
+    opt("rotation", "During every holiday window", ` <span class="muted">(the holiday rotation's dates)</span>`) +
+    opt("holiday", "During one holiday", ` <select id="sHol" aria-label="Holiday"${kind === "holiday" ? "" : " disabled"}>${holidays.map(h =>
+      `<option${s?.holiday === h ? " selected" : ""}>${esc(h)}</option>`).join("")}</select>`) +
+    opt("dates", "On set dates", kind === "dates" ? `<span style="display:grid;gap:6px;flex-basis:100%;padding-left:26px">${ranges.map((r, i) => `
+      <span class="range">From <input value="${esc(r.from)}" placeholder="10-01" aria-label="From (month-day)" oninput="setRange(${i},'from',this.value)">
+        to <input value="${esc(r.to)}" placeholder="10-31" aria-label="To (month-day)" oninput="setRange(${i},'to',this.value)">
+        ${ranges.length > 1 ? `<button class="icon" aria-label="Remove these dates" onclick="draft.season.splice(${i},1);touch();renderSeason()">${ICON.x}</button>` : ""}</span>`).join("")}
+      <span><button class="quiet" onclick="draft.season.push({from:'',to:''});touch();renderSeason()">Add more dates</button>
+      <span class="muted" style="font-size:12.5px">Month-day, both days included; a range may run over New Year.</span></span></span>` : "");
+  document.querySelectorAll("input[name=season]").forEach(r => r.onchange = () => {
+    const k = r.value;
+    draft.season = k === "always" ? undefined : k === "rotation" ? "rotation"
+      : k === "holiday" ? {holiday: holidays[0]} : [{from: "", to: ""}];
+    if (!draft.season) delete draft.season;
+    touch(); renderSeason();
+  });
+  if ($("sHol")) $("sHol").onchange = e => { draft.season = {holiday: e.target.value}; touch(); };
+}
+function setRange(i, key, v) {
+  if (!Array.isArray(draft.season)) draft.season = [draft.season];
+  draft.season[i][key] = v.trim(); touch();
+}
+
+// Save and apply
+function renderSavebar() {
+  const bar = $("savebar");
+  const editing = current && (current.type === "channel" || current.type === "new");
+  const pending = draft && original !== null && draft.pending;
+  if (!editing || (!dirty && !pending)) { bar.classList.remove("show"); bar.innerHTML = ""; return; }
+  bar.innerHTML = dirty
+    ? `<span class="what"><b>Unsaved changes.</b> Save keeps them here; apply also updates the channel in Tunarr and Plex.</span>
+       <button class="quiet" id="sbDiscard">Discard</button><button id="sbSave">Save</button>
+       <button class="primary" id="sbApply">Save and apply</button>`
+    : `<span class="what"><b>Saved, not applied.</b> The channel still plays its old lineup until you apply.</span>
+       <button class="primary" id="sbApply">Apply to channel</button>`;
+  bar.classList.add("show");
+  if ($("sbDiscard")) $("sbDiscard").onclick = () => { dirty = false; current.type === "new" ? go(firstChannelKey()) : showChannel(); };
+  if ($("sbSave")) $("sbSave").onclick = () => saveDraft(false);
+  $("sbApply").onclick = () => saveDraft(true);
+}
+const firstChannelKey = () => chans?.channels.length ? "channel:" + chans.channels[0].number : "activity:";
+
+let busy = false;
+async function saveDraft(apply) {
+  if (busy) return;
+  const d = draft;
+  if (apply && !await ask(`Apply channel ${d.number}?`,
+      `Tunarr builds <b>${esc(d.name || "this channel")}</b>'s lineup again, so whatever is playing on it now stops and the
+       lineup starts over. Plex's guide is reloaded afterwards.`, "Apply to channel")) return;
+  busy = true;
+  document.querySelectorAll("#savebar button").forEach(b => b.disabled = true);
+  try {
+    if (dirty) {
+      const j = await api("/api/channels/save", {channel: d, original});
+      dirty = false;
+      current = {type: "channel", number: j.number, name: d.name};
+      history.replaceState(null, "", "?show=channel:" + j.number);
+      if (!apply) msg(`Saved ${esc(d.name)}. Apply it when you're ready to change the channel.`);
+    }
+    if (apply) {
+      msg(`Applying channel ${esc(current.number)}… this takes up to a minute.`, "note");
+      const j = await api("/api/channels/apply-one", {number: current.number});
+      const r = j.channels[0] || {};
+      msg(`Applied ${esc(r.name || d.name)}${r.programs ? `: ${plural(r.programs, "program")} in its lineup` : ""}${chans?.preview ? " (test channel)" : ""}.`);
+    }
+    await loadOverview();
+    await showCurrent();
+  } catch (e) {
+    msg(esc(e.message), "err");
+    await loadOverview().catch(() => {});
+    renderSavebar();
+  } finally {
+    busy = false;
+    document.querySelectorAll("#savebar button").forEach(b => b.disabled = false);
+  }
+}
+
+async function deleteChannel() {
+  const d = liveOf(original);
+  if (!await ask(`Delete channel ${original}?`,
+      `<b>${esc(d.name)}</b> is removed from Tunarr and disappears from Plex's guide. Its playlists stay in Plex.
+       This can't be undone.`, "Delete channel", true)) return;
+  await guarded(async () => {
+    await api("/api/channels/delete", {number: original});
+    dirty = false;
+    msg(`Deleted channel ${original} ${esc(d.name)}.`);
+    current = null;
+    history.replaceState(null, "", location.pathname);
+    await loadOverview();
+    await showCurrent();
+  });
+}
+
+$("logoFile").onchange = async () => {
+  const f = $("logoFile").files[0];
+  $("logoFile").value = "";
+  if (!f) return;
+  if (f.size > 8e6) return msg("That picture is over 8 MB. Choose a smaller one.", "err");
+  const data = await new Promise((ok, fail) => { const r = new FileReader(); r.onload = () => ok(r.result); r.onerror = fail; r.readAsDataURL(f); });
+  await guarded(async () => {
+    msg("Uploading the logo…", "note");
+    const j = await api("/api/channels/logo", {data, filename: f.name});
+    draft.logo = j.logo;
+    touch();
+    const t = $("logoTile");
+    t.style.backgroundImage = cssUrl(j.logo); t.classList.remove("empty"); t.textContent = "";
+    msg("Logo uploaded. Save to keep it.");
+  });
+};
+
+// ---------------------------------------------------------------- activity --
+async function showActivity() {
+  $("jobsBox").innerHTML = `<p class="muted">Loading…</p>`;
+  try {
+    const j = await api("/api/channels/jobs");
+    $("jobsBox").innerHTML = `<p>Every ${Math.round(j.every / 60)} minutes the app brings the channels' playlists up to date,
+      and Tunarr picks up any change straight away. After Kometa runs, Tunarr copies its playlists again. Each morning at
+      ${esc(j.season_time)} seasonal channels switch on or off.</p>
+      <div class="bar"><button id="jobsNow">Check now</button><button class="quiet" id="reread">Re-read every channel from Tunarr</button>
+      <span class="muted">Last check: ${j.last_run ? when(j.last_run) : "not yet"}</span></div>` +
+      (j.log.length ? `<pre>${j.log.slice(-60).reverse().map(l => esc(new Date(l.ts * 1000).toLocaleString() + "  " + l.text)).join("\n")}</pre>` : "");
+    $("jobsNow").onclick = () => guarded(async () => { msg("Checking the channels' playlists…", "note"); await api("/api/channels/jobs/run", {}); await showActivity(); msg("Checked."); });
+    $("reread").onclick = async () => {
+      if (!await ask("Re-read every channel from Tunarr?", "This replaces the app's channels with what Tunarr has now. Edits you saved but haven't applied are lost.", "Re-read channels", true)) return;
+      guarded(async () => { const j = await api("/api/channels/import", {}); await loadOverview(); msg(`Re-read ${j.count} channels from Tunarr.`); });
+    };
+  } catch (e) { $("jobsBox").innerHTML = `<div class="err">${esc(e.message)}</div>`; }
+  if (chans?.unknown?.length)
+    $("jobsBox").insertAdjacentHTML("afterbegin", `<div class="note">In Tunarr but not in the app: ${chans.unknown.map(u => esc(u.number + " " + u.name)).join(", ")}. Re-read the channels to add them.</div>`);
+  $("statusHere").innerHTML = `<p class="muted">The lists' updates and Kometa's log are on any list's page.</p>`;
+}
+
+// ---------------------------------------------------------------- startup --
+window.addEventListener("beforeunload", e => { if (dirty) { e.preventDefault(); e.returnValue = ""; } });
 guarded(async () => { loadStatus(); await loadOverview(); await showCurrent(); });
 </script>
 </body>
