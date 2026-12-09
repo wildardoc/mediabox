@@ -179,6 +179,10 @@ if [ -e 1.env ]; then
     musicdirectory=$(grep MUSICDIR 1.env | cut -d = -f2)
     photodirectory=$(grep PHOTODIR 1.env | cut -d = -f2)
     recordingsdirectory=$(grep RECORDINGSDIR 1.env | cut -d = -f2)
+    # Optional keys, kept across re-runs
+    tmdbkey=$(grep '^TMDB_API_KEY=' 1.env | cut -d = -f2-)
+    mdblistkey=$(grep '^MDBLIST_API_KEY=' 1.env | cut -d = -f2-)
+    tunarrlogourl=$(grep '^TUNARR_LOGO_URL=' 1.env | cut -d = -f2-)
     # Echo back the media directioies, and other info to see if changes are needed
     printf "These are the Media Directory paths currently configured.\\n"
     printf "Your DOWNLOAD Directory is: %s \\n" "$dldirectory"
@@ -509,21 +513,24 @@ for kometa_file in config.yml playlists.yml holiday_labels_movies.yml holiday_la
         cp "prep/kometa/$kometa_file" "kometa/$kometa_file"
     fi
 done
-# Older configs: load the Kometa Labels app's files right after the holiday rules
+# Older configs: load the Plex Channel Creator app's files right after the holiday rules
 if ! grep -q "manual_labels_movies" kometa/config.yml; then
     perl -0pi -e 's{^(\s*- file: config/)holiday_labels_movies\.yml\n}{$&$1manual_labels_movies.yml\n}m;
                   s{^(\s*- file: config/)holiday_labels_tv\.yml\n}{$&$1manual_labels_tv.yml\n}m;
                   s{^(\s*- file: config/)playlists\.yml\n}{$&$1manual_playlists.yml\n}m' kometa/config.yml
 fi
-# Older configs: automatic rules for Kometa Lists lists, before the app's own rules
+# Older configs: automatic rules for Plex Channel Creator lists, before the app's own rules
 if ! grep -q "list_rules_movies" kometa/config.yml; then
     perl -0pi -e 's{^(\s*- file: config/)holiday_labels_movies\.yml\n}{$&$1list_rules_movies.yml\n}m' kometa/config.yml
 fi
+# Older configs: the channels' playlists are built by Plex Channel Creator now
+sed -i '/channel_playlists\.yml/d' kometa/config.yml
+rm -f kometa/channel_playlists.yml
 if ! grep -q "outside_lists_movies" kometa/config.yml; then
     perl -0pi -e 's{^(\s*- file: config/)list_rules_movies\.yml\n}{$&$1outside_lists_movies.yml\n}m' kometa/config.yml
 fi
 
-# Tunarr channel logos (upload them in Tunarr: Channels -> Edit -> Logo)
+# Starter channel logos (upload them in Plex Channel Creator: click a channel's logo)
 mkdir -p tunarr/channel-logos
 cp -n prep/tunarr/channel-logos/*.png tunarr/channel-logos/ 2>/dev/null || true
 
@@ -576,9 +583,12 @@ echo "TZ=$time_zone"
 echo "PMSTAG=$pmstag"
 echo ""
 echo "# TMDb v3 API key for Kometa (free: https://www.themoviedb.org/settings/api)"
-echo "TMDB_API_KEY="
+echo "TMDB_API_KEY=${tmdbkey:-}"
 echo "# MDBList API key for Kometa (free: sign in at https://mdblist.com, Preferences → API)"
-echo "MDBLIST_API_KEY="
+echo "MDBLIST_API_KEY=${mdblistkey:-}"
+echo "# Public address that serves Tunarr's /images/uploads/ (e.g. a Caddy proxy), so Plex can"
+echo "# load channel logos: Plex won't load pictures from a LAN address. Leave empty to skip."
+echo "TUNARR_LOGO_URL=${tunarrlogourl:-}"
 } >> .env
 echo ".env file creation complete"
 printf "\\n\\n"
@@ -1069,7 +1079,9 @@ show_tunarr_configuration() {
     echo "      Tunarr: it builds their playlists, sets them up in Tunarr, adds them to Plex"
     echo "      Live TV with Tunarr's own guide, and keeps them up to date"
     echo "      (Tunarr edits are overwritten the next time the app applies the channel)"
-    echo "      Logos are in tunarr/channel-logos; upload each in Channels → Edit → Logo"
+    echo "      Starter logos are in tunarr/channel-logos: click a channel's logo in the app"
+    echo "      to upload one. Plex shows them only if TUNARR_LOGO_URL in .env is a public"
+    echo "      address for Tunarr's /images/uploads/ (Plex won't load LAN pictures)"
     echo ""
 }
 
@@ -1097,7 +1109,8 @@ show_kometa_configuration() {
     echo "   3. Edit kometa/config.yml, playlists.yml and holiday_labels_*.yml to taste"
     echo "      (holiday rules add Holiday-<name> labels in Plex; the per-holiday, rotating"
     echo "       'Holiday Season' and kids' playlists for the Tunarr channels are built from them)"
-    echo "   4. To add or remove titles, or make a new label: Kometa Labels, http://$locip:8383"
+    echo "   4. To add or remove titles, make a new list, or change the TV channels: Plex Channel"
+    echo "      Creator, http://$locip:8383"
     echo "      (saves them as Kometa rules, and can run Kometa). See 'Holiday Tagging' on Homer"
     echo "   5. Run now instead of waiting: docker compose run --rm kometa --run"
     echo "   6. Logs: kometa/logs/meta.log"
@@ -1109,7 +1122,7 @@ validate_installation() {
     echo "🔍 INSTALLATION VALIDATION"
     
     # Check containers are running
-    local containers=("sonarr" "radarr" "lidarr" "plex" "homer" "portainer" "flaresolverr" "prowlarr" "bazarr" "tunarr" "kometa")
+    local containers=("sonarr" "radarr" "lidarr" "plex" "homer" "portainer" "flaresolverr" "prowlarr" "bazarr" "tunarr" "kometa" "kometa-labels")
     echo "Checking container status..."
     for container in "${containers[@]}"; do
         if docker ps --format "table {{.Names}}" | grep -q "^$container$"; then

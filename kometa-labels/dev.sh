@@ -31,7 +31,7 @@ if [[ "${1:-}" == "--fresh" ]]; then
 fi
 if [[ ! -f "$DEV_CONFIG/labeler.json" ]]; then
     mkdir -p "$DEV_CONFIG/logs"
-    for f in labeler.json config.yml playlists.yml manual_playlists.yml channel_playlists.yml \
+    for f in labeler.json config.yml playlists.yml manual_playlists.yml \
              outside_lists_movies.yml manual_labels_movies.yml manual_labels_tv.yml tunarr_counts.json; do
         [[ -f "$LIVE/kometa/$f" ]] && cp -p "$LIVE/kometa/$f" "$DEV_CONFIG/"
     done

@@ -4,7 +4,7 @@
 ## (Library → Playlists → Sync with external playlist). Kometa keeps them
 ## up to date on every run; items not in your library are simply skipped.
 ##
-## Most playlists are edited in the Kometa Lists app (http://<server>:8383),
+## Most playlists are edited in the Plex Channel Creator app (http://<server>:8383),
 ## which writes them to manual_playlists.yml:
 ##   - the holiday lists (<Holiday> Movies / <Holiday> Episodes, label
 ##     Holiday-<tag>, also filled by the rules in holiday_labels_*.yml), and a
@@ -29,7 +29,7 @@ templates:
     libraries: Movies
 
 playlists:
-  # Marvel Movies (feeds the Marvel channel) is managed in the Kometa Lists app
+  # Marvel Movies (feeds the Marvel channel) is managed in the Plex Channel Creator app
   # (http://<server>:8383) as an outside list: TMDb's MCU keyword, plus
   # always/never-include. It's written to manual_playlists.yml.
 
@@ -40,10 +40,10 @@ playlists:
       any:
         collection: ["Star Trek: The Original Series Collection", "Star Trek: The Next Generation Collection", "Star Trek: Alternate Reality Collection"]
       sort_by: release.asc
-  # Edited in the Kometa Lists app: everything with the label. The rule that
+  # Edited in the Plex Channel Creator app: everything with the label. The rule that
   # adds new animated kids' movies is in list_rules_movies.yml.
   Kids Animated Movies:
-    template: {name: Channel Movies, what: "animated kids' movies (edit in the Kometa Lists app)"}
+    template: {name: Channel Movies, what: "animated kids' movies (edit in the Plex Channel Creator app)"}
     plex_search:
       all:
         label: List-Kids Animated Movies

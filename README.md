@@ -17,7 +17,8 @@ Your current Mediabox deployment includes:
 * **[Portainer Docker Container Manager](https://portainer.io/)** ✅
 * **[Maintainerr Media Manager](https://maintainerr.info/)** ✅
 * **[Tautulli Plex Media Server Monitor](https://github.com/tautulli/tautulli)** ✅
-* **[Tunarr Live TV Channels](https://github.com/chrisbenincasa/tunarr)** - custom channels from your Plex libraries (port 8001) ✅
+* **Plex Channel Creator** - make and edit the live TV channels you watch in Plex, and the lists they play (port 8383) ✅
+* **[Tunarr Live TV Channels](https://github.com/chrisbenincasa/tunarr)** - plays the channels; managed by Plex Channel Creator, not by hand (port 8001) ✅
 * **[Kometa](https://kometa.wiki)** - Plex collections & playlists from curated lists (seasonal Christmas, etc.; needs a free TMDb key) ✅
 * **Plex Antenna** - optional second Plex server (port 32402) for an HDHomeRun antenna DVR, since Plex can't mix local listings and Tunarr's XMLTV guide on one server ✅
 
@@ -134,6 +135,7 @@ docker-compose ps
 open http://your-ip-address    # Homer dashboard
 open http://your-ip-address:8989    # Sonarr (TV)
 open http://your-ip-address:7878    # Radarr (Movies)  
+open http://your-ip-address:8383    # Plex Channel Creator (live TV channels)
 ```
 
 ### **🎯 Plex Integration Status**
@@ -164,7 +166,7 @@ Mediabox now supports Docker Compose profiles for resource-efficient deployments
 **Available Profiles:**
 - **`core`**: Essential media management services (sonarr, radarr, prowlarr, delugevpn, homer)
 - **`full`**: All services - complete mediabox experience (default behavior)
-- **`plex`**: Plex Media Server with Tautulli monitoring, Tunarr live TV channels and Kometa collections
+- **`plex`**: Plex Media Server with Tautulli monitoring, live TV channels (Plex Channel Creator and Tunarr) and Kometa collections
 - **`monitoring`**: Plex with Tautulli for usage statistics (same as plex profile)
 - **`music`**: Lidarr for music management
 - **`usenet`**: NZBGet for Usenet downloads  
@@ -194,6 +196,28 @@ docker compose --profile core --profile music --profile requests up -d
 - **🔧 Flexible Deployment**: Perfect for different hardware configurations
 - **⚡ Faster Startup**: Fewer containers = quicker initialization
 - **📊 Better Performance**: Optimized resource allocation
+
+### **Live TV Channels (Plex Channel Creator)**
+Plex Channel Creator (`kometa-labels/`, port 8383, in the `plex` profile) is where the live TV channels
+are made and changed. Tunarr plays them and Plex shows them in its Live TV guide, but neither is edited
+by hand: the app overwrites changes made in Tunarr.
+
+- **Channels:** pick a channel in the left column to change its name, number, logo, what it plays
+  (shows, franchises such as every *Star Trek* film and series in release order, or lists), how it mixes
+  them and when it's on (all year, holiday windows or set dates). Click a source to see what's in it and
+  untick anything to leave out. **Save** keeps a change; **Apply to channel** updates Tunarr and Plex
+  (the channel's lineup starts over). Leaving things out only updates the playlist, straight away.
+- **Lists:** holiday lists, franchise lists and your own, which Kometa turns into Plex playlists
+  (`kometa/labeler.json` holds the app's state; Kometa runs nightly). The **Holiday rotation** sets which
+  holiday's list the Holiday channels play and when.
+- **On its own**, every 10 minutes the app keeps each show and franchise playlist up to date (new
+  episodes, converted files) and has Tunarr re-copy it; after Kometa's run Tunarr re-copies Kometa's
+  playlists; at 04:15 seasonal channels are switched on or off. The **Activity** page shows what it did.
+
+Logos uploaded in the app are served to Plex through `TUNARR_LOGO_URL` (a public address that proxies
+Tunarr's `/images/uploads/`), because Plex won't load pictures from a LAN address. To try changes to the
+app without touching the real channels, run `kometa-labels/dev.sh`: a test copy on port 8384 that only
+makes hidden `TEST –` channels (90 and up) and playlists.
 
 ### **Automated Media Processing**
 Mediabox includes intelligent media processing that automatically triggers when new content is downloaded:

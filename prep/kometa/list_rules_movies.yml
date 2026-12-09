@@ -1,4 +1,4 @@
-## Automatic rules for lists edited in the Kometa Lists app (http://<server>:8383).
+## Automatic rules for lists edited in the Plex Channel Creator app (http://<server>:8383).
 ##
 ## Each rule adds a list's label (List-<name>) to the movies it finds; the
 ## list's playlist (playlists.yml) is "everything with that label". Edits made
