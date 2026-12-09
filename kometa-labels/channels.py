@@ -572,3 +572,76 @@ def offline_logo(call, upload, tunarr_url, channel_id, frames, name_prefix="", l
     call("PUT", f"/api/channels/{channel_id}", full)
     log("  off-air screen now shows the channel logo (1080p)")
     return True
+
+
+# ------------------------------------------------------------- daily -------
+
+def season_ranges(season, rotation):
+    """A season as [{from, to}] (MM-DD): one range or a list, "rotation"
+    (every holiday window that's on), or {holiday: name} (its window)."""
+    if not season:
+        return []
+    if season == "rotation" or (isinstance(season, dict) and "holiday" in season):
+        rows = [r for r in rotation if r.get("on", True)
+                and (season == "rotation" or r["holiday"] == season["holiday"])]
+        if not rows:
+            raise ValueError(f"no holiday window for {season}")
+        return [{"from": r["from"], "to": r["to"]} for r in rows]
+    return season if isinstance(season, list) else [season]
+
+
+def in_season(season, rotation, today):
+    """True if a channel with this season should be on today (both days
+    included; a range like 12-26 to 01-04 runs over New Year)."""
+    ranges = season_ranges(season, rotation)
+    if not ranges:
+        return True
+    day = (today.month, today.day)
+    for r in ranges:
+        start = tuple(int(x) for x in r["from"].split("-"))
+        end = tuple(int(x) for x in r["to"].split("-"))
+        if (start <= day <= end) if start <= end else (day >= start or day <= end):
+            return True
+    return False
+
+
+def apply_seasons(call, defs, rotation, today, dry_run=False, log=print):
+    """Hide seasonal channels outside their season (Tunarr's stealth: off
+    the tuner lineup and guide) and show them in season. Returns the
+    channels switched (or that would be, in a dry run)."""
+    live = {c["number"]: c for c in call("GET", "/api/channels") or []}
+    switched = []
+    for ch in defs:
+        if not ch.get("season") or ch["number"] not in live:
+            continue
+        hide = not in_season(ch["season"], rotation, today)
+        lv = live[ch["number"]]
+        if bool(lv.get("stealth")) == hide:
+            continue
+        verb = "hiding (off season)" if hide else "showing (in season)"
+        switched.append(f"{ch['number']} {ch['name']}: {verb}")
+        if dry_run:
+            log(f"(would be) {ch['number']} {ch['name']}: {verb}")
+            continue
+        full = call("GET", f"/api/channels/{lv['id']}")
+        full["stealth"] = hide
+        call("PUT", f"/api/channels/{lv['id']}", full)
+        log(f"{ch['number']} {ch['name']}: {verb}")
+    return switched
+
+
+def recopy(call, titles, log=print):
+    """Have Tunarr re-copy the Plex playlists with these titles now (instead
+    of at its next scan, up to 12 hours away). Returns the titles copied."""
+    t = Tunarr(call)
+    done = []
+    for title in titles:
+        pid = t.playlist_ids.get(title)
+        cs = t.customs.get(pid) if pid else None
+        if not cs:
+            continue
+        call("POST", f"/api/custom-shows/{cs['id']}/sync")
+        done.append(title)
+    if done:
+        log(f"Tunarr re-copied {len(done)} playlist(s): {', '.join(done[:5])}{' ...' if len(done) > 5 else ''}")
+    return done

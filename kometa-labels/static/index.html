@@ -720,6 +720,14 @@ async function showChannels() {
       ((c.imported?.notes || []).length ? `<div class="muted">When the app takes over:<ul>${c.imported.notes.map(n => `<li>${esc(n)}</li>`).join("")}</ul></div>` : "") +
       `<div class="muted">Read from ${esc(c.imported?.from || "?")}.</div></div>`;
   }
+  try {
+    const j = await api("/api/channels/jobs");
+    h += `<h3>Background jobs</h3><p class="muted">Every ${Math.round(j.every / 60)} minutes the app brings the channels'
+      playlists up to date (Tunarr picks up any change right away); after Kometa's run, Tunarr re-copies its playlists;
+      each morning at ${esc(j.season_time)} seasonal channels switch on or off. Last run: ${j.last_run ? when(j.last_run) : "not yet"}.</p>` +
+      (j.log.length ? `<details><summary class="muted">Recent activity</summary><pre>${j.log.slice(-30).reverse()
+        .map(l => esc(new Date(l.ts * 1000).toLocaleString() + "  " + l.text)).join("\n")}</pre></details>` : "");
+  } catch (e) { /* jobs status is extra */ }
   if (v.unknown.length)
     h += `<div class="note">In Tunarr but not described here yet: ${v.unknown.map(u => esc(u.number + " " + u.name)).join(", ")}. Re-read the channels to add them.</div>`;
   $("items").innerHTML = h;

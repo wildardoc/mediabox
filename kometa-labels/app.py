@@ -1327,6 +1327,99 @@ def update_plex():
                                log=lambda line: print(line, flush=True))
 
 
+# ---------------------------------------------------------------- daily jobs
+#
+# What cron and memory used to do, every JOBS_EVERY seconds:
+#   - bring the show and franchise playlists up to date, and have Tunarr
+#     re-copy any that changed now (a converted episode gets a new Plex ID;
+#     Tunarr would otherwise copy it at its next scan, up to 12 hours away)
+#   - after a Kometa run, have Tunarr re-copy the Kometa playlists channels
+#     play (lists, holidays)
+#   - once a day from SEASON_TIME, switch seasonal channels on or off and
+#     update Plex (was: cron, tunarr_channels.py --seasons-only at 4:15)
+# The test copy does the first for its TEST playlists only, and just
+# reports the rest.
+
+JOBS_FILE = os.path.join(CONFIG, "channel_jobs.json")
+JOBS_EVERY = int(os.environ.get("JOBS_EVERY", "600"))
+SEASON_TIME = os.environ.get("SEASON_TIME", "04:15")
+_jobs_lock = threading.Lock()
+
+
+def _load_jobs():
+    try:
+        with open(JOBS_FILE) as f:
+            return json.load(f)
+    except (OSError, ValueError):
+        return {"log": []}
+
+
+def run_jobs(now=None):
+    """One pass of the daily jobs. Returns what it did."""
+    if not _jobs_lock.acquire(blocking=False):
+        raise ValueError("The channel jobs are already running")
+    try:
+        return _run_jobs(now or datetime.datetime.now())
+    finally:
+        _jobs_lock.release()
+
+
+def _run_jobs(now):
+    jobs = _load_jobs()
+    lines = []
+    log = lambda line: (lines.append(line), print(line, flush=True))  # noqa: E731
+    state = load_state()
+    defs = state["channels"]
+    if not defs or not TUNARR_URL:
+        return {"log": ["No channels yet"]}
+    # 1. Playlists the app builds
+    built = playlists.build_all(plex(), defs, MOVIES, TV, prefix=playlist_prefix(), log=log)
+    changed = [r["title"] for r in built["playlists"]
+               if any(r.get(k) for k in ("created", "added", "removed", "moved"))]
+    if changed:
+        channels.recopy(tunarr, changed, log)
+    # 2. After a Kometa run: its playlists
+    finished = last_kometa_finish()
+    if finished and finished > jobs.get("kometa_seen", 0):
+        titles = sorted({s["playlist"] for c in defs for s in c["sources"] if s["type"] == "playlist"})
+        if PREVIEW:
+            log(f"(would have Tunarr re-copy {len(titles)} Kometa playlists after Kometa's run)")
+        else:
+            channels.recopy(tunarr, titles, log)
+        jobs["kometa_seen"] = finished
+    # 3. Seasons, once a day
+    h, m = (int(x) for x in SEASON_TIME.split(":"))
+    today = now.date().isoformat()
+    if (now.hour, now.minute) >= (h, m) and jobs.get("season_day") != today:
+        switched = channels.apply_seasons(tunarr, defs, state["rotation"], now.date(), dry_run=PREVIEW, log=log)
+        if switched and not PREVIEW:
+            update_plex()
+        if not switched:
+            log("Seasons: no channel to switch today")
+        jobs["season_day"] = today
+    jobs["last_run"] = time.time()
+    jobs["log"] = (jobs.get("log") or []) + [{"ts": time.time(), "text": l} for l in lines]
+    del jobs["log"][:-200]
+    write_atomic(JOBS_FILE, json.dumps(jobs, indent=1))
+    return {"log": lines, "playlists_changed": changed, "seconds": built["seconds"]}
+
+
+def jobs_status():
+    jobs = _load_jobs()
+    return {"last_run": jobs.get("last_run"), "season_day": jobs.get("season_day"),
+            "every": JOBS_EVERY, "season_time": SEASON_TIME, "log": (jobs.get("log") or [])[-50:]}
+
+
+def _jobs_forever():
+    time.sleep(60)          # let Plex and Tunarr settle after a restart
+    while True:
+        try:
+            run_jobs()
+        except Exception as e:  # noqa: BLE001
+            print(f"Channel jobs failed: {type(e).__name__}: {e}", flush=True)
+        time.sleep(JOBS_EVERY)
+
+
 def delete_test_playlists():
     if not PREVIEW:
         raise ValueError("Only the test copy deletes test playlists")
@@ -1409,7 +1502,7 @@ def run_status():
 # What the test copy may do: change its own record, and make playlists in
 # Plex whose titles start with TEST_PREFIX (and delete them again)
 PREVIEW_ALLOWED = {"/api/channels/import", "/api/channels/playlists/build", "/api/channels/playlists/delete-test",
-                   "/api/channels/apply", "/api/channels/plex"}
+                   "/api/channels/apply", "/api/channels/plex", "/api/channels/jobs/run"}
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -1455,6 +1548,7 @@ class Handler(BaseHTTPRequestHandler):
             "/api/rotation": rotation_view,
             "/api/channels": channels_view,
             "/api/channels/playlists/compare": compare_playlists,
+            "/api/channels/jobs": jobs_status,
         }
         if path in routes:
             return self.handle_safely(routes[path])
@@ -1484,6 +1578,7 @@ class Handler(BaseHTTPRequestHandler):
             "/api/channels/playlists/delete-test": delete_test_playlists,
             "/api/channels/apply": lambda: apply_channels(body.get("only"), bool(body.get("force"))),
             "/api/channels/plex": update_plex,
+            "/api/channels/jobs/run": run_jobs,
         }
         path = urlparse(self.path).path
         if PREVIEW and path in routes and path not in PREVIEW_ALLOWED:
@@ -1505,6 +1600,7 @@ def main():
     threading.Thread(target=lambda: library(), daemon=True).start()
     if not PREVIEW:
         threading.Thread(target=_fit_slots_forever, daemon=True).start()
+    threading.Thread(target=_jobs_forever, daemon=True).start()
     print(f"Plex Channel Creator on port {PORT}{' (PREVIEW: changes nothing)' if PREVIEW else ''}", flush=True)
     ThreadingHTTPServer(("0.0.0.0", PORT), Handler).serve_forever()
 
