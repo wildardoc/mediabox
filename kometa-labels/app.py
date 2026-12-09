@@ -52,10 +52,15 @@ from plexapi.server import PlexServer
 
 import channels
 import playlists
+import plexdvr
 
 PLEX_URL = os.environ["KOMETA_MB_PLEX_URL"]
 PLEX_TOKEN = os.environ["KOMETA_MB_PLEX_TOKEN"]
 TUNARR_URL = os.environ.get("TUNARR_URL", "").rstrip("/")
+# Public proxy to Tunarr's /images/uploads/ (Plex won't load logos from LAN addresses)
+TUNARR_LOGO_URL = os.environ.get("TUNARR_LOGO_URL", "")
+# The off-air pictures scripts/tunarr_channels.py made, so they aren't made again
+FRAMES_IMPORT = os.environ.get("FRAMES_IMPORT", "/import/offline_frames.json")
 KOMETA_TIMES = os.environ.get("KOMETA_TIMES", "05:00")
 MOVIES = os.environ.get("MOVIES_LIBRARY", "Movies")
 TV = os.environ.get("TV_LIBRARY", "TV Shows")
@@ -628,6 +633,21 @@ def _test_write(method, path, body):
     if not str(obj.get("name", "")).startswith(TEST_PREFIX):
         return False
     return m.group(1) != "channels" or obj.get("number", 0) >= channels.TEST_FIRST
+
+
+def tunarr_upload(filename, data, mime):
+    """Upload a picture to Tunarr; returns the name it's stored under. The
+    test copy uploads only files named TEST-..."""
+    if PREVIEW and not filename.startswith("TEST-"):
+        raise ValueError(f"Preview copy: not uploading {filename} to Tunarr")
+    import uuid
+    boundary = uuid.uuid4().hex
+    body = (f'--{boundary}\r\nContent-Disposition: form-data; name="file"; filename="{filename}"\r\n'
+            f"Content-Type: {mime}\r\n\r\n").encode() + data + f"\r\n--{boundary}--\r\n".encode()
+    req = urllib.request.Request(f"{TUNARR_URL}/api/upload/image", data=body, method="POST",
+                                 headers={"Content-Type": f"multipart/form-data; boundary={boundary}"})
+    with urllib.request.urlopen(req, timeout=120) as resp:
+        return json.loads(resp.read())["name"]
 
 
 def tunarr_copies():
@@ -1274,16 +1294,37 @@ def compare_playlists():
 def apply_channels(only=None, force=False):
     """Make Tunarr's channels match the app's (the test copy: its own hidden
     test channels, from the TEST playlists)."""
+    log = lambda line: print(line, flush=True)  # noqa: E731
     with lock:
         state = load_state()
     applied = dict(state.get("applied") or {})
+    frames = dict(state.get("offline_frames") or {})
+    if not frames:
+        try:
+            with open(FRAMES_IMPORT) as f:
+                frames = json.load(f)
+        except (OSError, ValueError):
+            pass
     results = channels.apply_channels(tunarr, state["channels"], applied, test_prefix=playlist_prefix(),
-                                      only=only, force=force, log=lambda line: print(line, flush=True))
+                                      only=only, force=force, log=log, upload=tunarr_upload,
+                                      tunarr_url=TUNARR_URL, frames=frames)
     with lock:
         state = load_state()
         state["applied"] = applied
+        state["offline_frames"] = frames
         save_state(state)
-    return {"channels": results}
+    out = {"channels": results}
+    # New lineups or channels: Plex's guide is stale until it's reloaded
+    if any(r.get("programs") or r.get("created") for r in results):
+        out["plex"] = update_plex()
+    return out
+
+
+def update_plex():
+    """Show the channels in Plex with their logos, and reload its guide. The
+    test copy only reports what it would do."""
+    return plexdvr.update_plex(PLEX_URL, PLEX_TOKEN, tunarr, TUNARR_URL, TUNARR_LOGO_URL, dry_run=PREVIEW,
+                               log=lambda line: print(line, flush=True))
 
 
 def delete_test_playlists():
@@ -1368,7 +1409,7 @@ def run_status():
 # What the test copy may do: change its own record, and make playlists in
 # Plex whose titles start with TEST_PREFIX (and delete them again)
 PREVIEW_ALLOWED = {"/api/channels/import", "/api/channels/playlists/build", "/api/channels/playlists/delete-test",
-                   "/api/channels/apply"}
+                   "/api/channels/apply", "/api/channels/plex"}
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -1442,6 +1483,7 @@ class Handler(BaseHTTPRequestHandler):
             "/api/channels/playlists/build": lambda: build_playlists(body.get("only")),
             "/api/channels/playlists/delete-test": delete_test_playlists,
             "/api/channels/apply": lambda: apply_channels(body.get("only"), bool(body.get("force"))),
+            "/api/channels/plex": update_plex,
         }
         path = urlparse(self.path).path
         if PREVIEW and path in routes and path not in PREVIEW_ALLOWED:

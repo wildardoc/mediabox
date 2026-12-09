@@ -47,9 +47,10 @@ docker run -d --name "$NAME" --network bridge \
     -e TZ="$(envval TZ)" -e HOME=/config -e PORT=$PORT -e PREVIEW=1 \
     -e KOMETA_MB_PLEX_URL="$(envval PLEX_URL)" -e KOMETA_MB_PLEX_TOKEN="$(envval PLEX_TOKEN)" \
     -e KOMETA_MB_TMDB_KEY="$(envval TMDB_API_KEY)" -e KOMETA_MB_MDBLIST_KEY="$(envval MDBLIST_API_KEY)" \
-    -e KOMETA_TIMES=05:00 -e TUNARR_URL="http://$IP:8001" \
+    -e KOMETA_TIMES=05:00 -e TUNARR_URL="http://$IP:8001" -e TUNARR_LOGO_URL="$(envval TUNARR_LOGO_URL)" \
     -v "$DEV_CONFIG:/config" \
     -v "$LIVE/kometa/logs:/config/logs:ro" \
     -v "$LIVE/scripts/tunarr_channels.yml:/import/tunarr_channels.yml:ro" \
+    -v "$LIVE/tunarr/offline_frames.json:/import/offline_frames.json:ro" \
     "$NAME" >/dev/null
 echo "Test copy running: http://$IP:$PORT"

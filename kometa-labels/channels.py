@@ -21,6 +21,7 @@ app keeps in labeler.json; nothing in Tunarr changes until the app applies
 them (a later step).
 """
 import json
+import urllib.request
 import os
 import re
 import time
@@ -468,11 +469,14 @@ def apply_schedule(t, channel_id, schedule):
     return len(ids)
 
 
-def apply_channels(call, defs, applied, test_prefix="", only=None, force=False, log=print):
+def apply_channels(call, defs, applied, test_prefix="", only=None, force=False, log=print,
+                   upload=None, tunarr_url="", frames=None):
     """Make Tunarr match the definitions. applied: {channel id: signature}
     of schedules already applied (updated in place). test_prefix: the test
     copy's run, on hidden channels TEST_FIRST and up named with the prefix,
-    playing the TEST playlists. Returns one result per channel."""
+    playing the TEST playlists. upload(filename, bytes, mime) -> stored
+    name: for the off-air pictures (frames: their record, updated in place).
+    Returns one result per channel."""
     t = Tunarr(call)
     results = []
     for ch in defs:
@@ -497,8 +501,74 @@ def apply_channels(call, defs, applied, test_prefix="", only=None, force=False, 
                 r["programs"] = apply_schedule(t, live["id"], schedule)
                 applied[live["id"]] = signature
                 log(f"  schedule applied: {r['slots']} slots, {r['programs']} programs (rebuilt daily)")
+            r["created"] = created
+            if upload and frames is not None:
+                try:
+                    r["offline_logo"] = offline_logo(call, upload, tunarr_url, live["id"], frames,
+                                                     "TEST-" if test_prefix else "", log)
+                except Exception as e:  # noqa: BLE001 - cosmetic: report, don't fail the channel
+                    log(f"  ! off-air picture: {type(e).__name__}: {e}")
         except Exception as e:  # noqa: BLE001 - report and carry on
             r["error"] = f"{type(e).__name__}: {e}"
             log(f"  ! {r['error']}")
         results.append(r)
     return results
+
+
+# ------------------------------------------------------------- off air -----
+#
+# During gaps between programs a channel shows a picture. It's encoded at the
+# picture's own size and pixel format, so a 512x512 RGBA logo became a
+# 512x512 High 4:4:4 stream in the middle of a 1080p channel, and Plex's live
+# session died at every hand-over ("live session has ended"). A 1920x1080
+# 4:2:0 JPEG encodes like the shows.
+
+OFFLINE_SIZE = (1920, 1080)
+
+
+def offline_picture(logo_bytes):
+    """A 1080p JPEG of the logo, centred on black, half the frame tall."""
+    import io
+    from PIL import Image
+    logo = Image.open(io.BytesIO(logo_bytes)).convert("RGBA")
+    w, h = OFFLINE_SIZE
+    scale = (h // 2) / logo.height
+    logo = logo.resize((max(1, round(logo.width * scale)), h // 2), Image.LANCZOS)
+    frame = Image.new("RGB", OFFLINE_SIZE, "black")
+    frame.paste(logo, ((w - logo.width) // 2, (h - logo.height) // 2), logo)   # transparency onto black
+    out = io.BytesIO()
+    frame.save(out, "JPEG", quality=92, subsampling=2)                         # 2 = 4:2:0
+    return out.getvalue()
+
+
+def offline_logo(call, upload, tunarr_url, channel_id, frames, name_prefix="", log=print):
+    """Show the channel's logo while it's off air instead of Tunarr's
+    "Channel Offline" card. frames: {logo file: picture URL}, so each logo
+    is drawn and uploaded once. Returns True if the channel changed."""
+    full = call("GET", f"/api/channels/{channel_id}") or {}
+    icon = (full.get("icon") or {}).get("path") or ""
+    if not icon:
+        return False
+    if "/tunarr-logos/" in icon or "/images/uploads/" in icon:
+        # Uploaded to Tunarr, which draws this screen itself: read it from
+        # Tunarr, not the public proxy
+        key = icon.rsplit("/", 1)[-1]
+        source = f"{tunarr_url}/images/uploads/{key}"
+    else:
+        # A logo on another website (Wikimedia, ...)
+        import hashlib
+        key = "url-" + hashlib.sha1(icon.encode()).hexdigest()[:16]
+        source = icon
+    if not frames.get(key):
+        req = urllib.request.Request(source, headers={"User-Agent": "Mozilla/5.0 (Plex Channel Creator)"})
+        with urllib.request.urlopen(req, timeout=60) as resp:
+            picture = offline_picture(resp.read())
+        name = upload(f"{name_prefix}offline-{key.rsplit('.', 1)[0]}.jpg", picture, "image/jpeg")
+        frames[key] = f"{tunarr_url}/images/uploads/{name}"
+    offline = full.get("offline") or {}
+    if offline.get("mode") == "pic" and offline.get("picture") == frames[key]:
+        return False
+    full["offline"] = {**offline, "mode": "pic", "picture": frames[key]}
+    call("PUT", f"/api/channels/{channel_id}", full)
+    log("  off-air screen now shows the channel logo (1080p)")
+    return True
