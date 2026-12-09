@@ -192,6 +192,24 @@ tr.now td { background: #213528; }
 .plain-list .d { color: var(--muted); }
 .empty-src { padding: 18px; border: 1px dashed var(--line); border-radius: 8px; color: var(--muted); }
 
+.cal-mode { margin: 4px 0 14px; }
+.cal { list-style: none; margin: 0 0 14px; padding: 0; display: grid; gap: 6px; }
+.cal button.row { all: unset; box-sizing: border-box; width: 100%; display: grid; grid-template-columns: 14px minmax(0, 1fr) 130px 70px;
+  gap: 12px; align-items: center; padding: 9px 14px; border-radius: 8px; background: var(--panel); cursor: pointer; border: 1px solid transparent; }
+.cal button.row:hover { background: var(--raised); }
+.cal button.row:focus-visible { outline: 2px solid var(--amber); outline-offset: 2px; }
+.cal button.row[aria-current="true"] { border-color: var(--amber); background: #26303a; }
+.cal .live { width: 9px; height: 9px; border-radius: 50%; background: transparent; border: 1.5px solid var(--line); }
+.cal .live.on { background: var(--amber); border-color: var(--amber); }
+.cal .c-name { font: 600 17px/1.2 var(--cond); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cal .c-dates, .cal .c-n { color: var(--muted); font-size: 13px; font-variant-numeric: tabular-nums; }
+.cal .c-n { text-align: right; }
+.cal-add { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin-bottom: 18px; }
+.row-edit { display: flex; flex-wrap: wrap; gap: 14px; align-items: end; padding: 14px 0 4px; border-top: 1px solid var(--line); }
+.row-edit label { display: grid; gap: 4px; font-size: 12.5px; color: var(--muted); }
+.row-edit input { width: 7em; }
+.row-edit input.rn { width: 16em; }
+.row-edit .grow { flex: 1; }
 .adder { margin-top: 14px; background: #1a2532; border-radius: 10px; padding: 12px 14px 14px; }
 .seg { display: inline-flex; background: #121b25; border-radius: 8px; padding: 3px; gap: 2px; }
 .seg button { border: none; background: transparent; padding: 5px 14px; border-radius: 6px; color: var(--muted); }
@@ -485,7 +503,7 @@ async function loadOverview() {
   const group = (title, rows, open) => rows.length ? `<details${open ? " open" : ""}><summary>${esc(title)}</summary><ul class="nav">${rows.join("")}</ul></details>` : "";
   const lists = g => overview.lists.filter(l => l.group === g).map(l => item("list:" + l.name, l.name));
   $("chanNav").innerHTML = channelNav();
-  $("listNav").innerHTML = item("rotation:", "Holiday rotation") + lists("Lists").join("");
+  $("listNav").innerHTML = (overview.rotation ? item("rotation:", "Holiday rotation") : "") + lists("Lists").join("");
   $("moreNav").innerHTML = group("Holiday lists", lists("Holidays")) + group("Kids holiday lists", lists("Kids Holidays")) +
     group("Kometa playlists", overview.kometa.map(p => item("playlist:" + p.title, p.title))) +
     group("Plex playlists", overview.plex.map(p => item("playlist:" + p.title, p.title)));
@@ -1022,7 +1040,8 @@ async function showChannel() {
   if (draft.pad_minutes === undefined) draft.pad_minutes = 5;
   dirty = false;
   openSrc = null;
-  adderKind = draft.sources.length ? adderKind : "show";
+  calRow = 0;
+  adderKind = srcs().length ? adderKind : "show";
   renderEditor();
   loadCatalog().then(() => { if (current.type === "channel" || current.type === "new") renderAdder(); }).catch(() => {});
 }
@@ -1057,6 +1076,7 @@ function renderEditor() {
 
     <section class="sec" aria-labelledby="hPlays">
       <h2 id="hPlays">What it plays</h2>
+      <div id="calBox"></div>
       <p class="lede" id="playsLede"></p>
       <ul class="sources" id="srcList"></ul>
       <div class="adder" id="adder"></div>
@@ -1094,8 +1114,7 @@ function renderEditor() {
   $("fPad").onchange = e => { d.pad_minutes = +e.target.value; touch(); };
   $("logoTile").onclick = () => $("logoFile").click();
   if ($("delChan")) $("delChan").onclick = deleteChannel;
-  renderSources();
-  renderAdder();
+  renderCalendar();
   renderSeason();
   renderSavebar();
   if (original === null) $("fName").focus();
@@ -1125,13 +1144,113 @@ function srcSub(s) {
   return s.skip?.length ? `Every episode except ${s.skip.length} left out` : "Every episode";
 }
 
+// ---- calendar: different sources at different times of year
+let calRow = 0;                 // the calendar row whose sources are being edited
+function srcs() {
+  if (!draft.calendar) return draft.sources;
+  return draft.calendar[calRow]?.sources || [];
+}
+const MONTHS = "Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec".split(" ");
+const mdText = v => /^\d\d-\d\d$/.test(v || "") ? `${MONTHS[+v.slice(0, 2) - 1] || "?"} ${+v.slice(3)}` : "?";
+function rowOn(r, day = new Date()) {
+  if (!/^\d\d-\d\d$/.test(r.from || "") || !/^\d\d-\d\d$/.test(r.to || "")) return false;
+  const d = (day.getMonth() + 1) * 100 + day.getDate(), a = +r.from.replace("-", ""), b = +r.to.replace("-", "");
+  return a <= b ? a <= d && d <= b : d >= a || d <= b;
+}
+
+function renderCalendar() {
+  const box = $("calBox"), d = draft, cal = d.calendar;
+  const mode = `<div class="seg cal-mode" role="tablist" aria-label="What it plays">
+    <button role="tab" aria-selected="${!cal}" onclick="setCalendar(false)">The same all year</button>
+    <button role="tab" aria-selected="${!!cal}" onclick="setCalendar(true)">Changes with the calendar</button></div>`;
+  if (!cal) {
+    box.innerHTML = mode;
+    $("srcList").hidden = $("adder").hidden = false;
+    renderSources(); renderAdder();
+    return;
+  }
+  if (calRow >= cal.length) calRow = Math.max(0, cal.length - 1);
+  const holidayOpts = (cat?.holiday_lists || []).map((h, i) =>
+    `<option value="${i}">${esc(h.list)}${h.from ? ` (${mdText(h.from)} – ${mdText(h.to)})` : ""}</option>`).join("");
+  box.innerHTML = mode + `<p class="lede">Each morning the channel plays whatever is on today; dates that overlap play together.
+      Between them it's hidden in Plex, and it comes back on channel ${esc(d.number)}.</p>
+    <ol class="cal" id="calRows"></ol>
+    <div class="cal-add"><select id="calAddPick" aria-label="Holiday list to add"><option value="">Add a holiday list…</option>${holidayOpts}</select>
+      <button class="quiet" onclick="addRow()">Add other dates</button></div>` +
+    (cal.length ? (() => { const r = cal[calRow]; return `<div class="row-edit">
+      <label>Name<input class="rn" id="rName" value="${esc(r.name)}" placeholder="Christmas"></label>
+      <label>From<input id="rFrom" value="${esc(r.from)}" placeholder="11-29" aria-describedby="rHint"></label>
+      <label>To<input id="rTo" value="${esc(r.to)}" placeholder="12-25" aria-describedby="rHint"></label>
+      <span class="grow muted" id="rHint" style="font-size:12.5px">Month-day; may run over New Year.</span>
+      <button class="danger" onclick="removeRow()">Remove these dates</button></div>
+      <h3 style="margin:14px 0 0" id="rHead"></h3>`; })() : `<p class="muted">Add a holiday list or some dates to start.</p>`);
+  if ($("calAddPick")) $("calAddPick").onchange = e => { if (e.target.value !== "") addHolidayRow(+e.target.value); };
+  if (cal.length) {
+    const r = cal[calRow];
+    $("rName").oninput = e => { r.name = e.target.value; touch(); drawCalRows(); };
+    $("rFrom").oninput = e => { r.from = e.target.value.trim(); touch(); drawCalRows(); };
+    $("rTo").oninput = e => { r.to = e.target.value.trim(); touch(); drawCalRows(); };
+  }
+  drawCalRows();
+  $("srcList").hidden = $("adder").hidden = !cal.length;
+  if (cal.length) { renderSources(); renderAdder(); }
+}
+// The rows, in date order; redrawn alone so typing in the fields keeps its place
+function drawCalRows() {
+  const cal = draft.calendar;
+  const sorted = cal.map((r, i) => [r, i]).sort(([a], [b]) => (a.from || "99").localeCompare(b.from || "99"));
+  $("calRows").innerHTML = sorted.map(([r, i]) => `<li><button class="row" aria-current="${i === calRow}" onclick="pickRow(${i})">
+      <span class="live${rowOn(r) ? " on" : ""}" title="${rowOn(r) ? "On today" : ""}"></span>
+      <span class="c-name">${esc(r.name || "Unnamed dates")}</span>
+      <span class="c-dates">${mdText(r.from)} – ${mdText(r.to)}</span>
+      <span class="c-n">${plural(r.sources.length, "source")}</span></button></li>`).join("");
+  if ($("rHead")) $("rHead").textContent = `During ${cal[calRow]?.name || "these dates"} it plays`;
+}
+async function setCalendar(on) {
+  if (on === !!draft.calendar) return;
+  if (on) {
+    draft.calendar = draft.sources.length ? [{name: draft.name || "Dates", from: "", to: "", sources: draft.sources}] : [];
+    draft.sources = [];
+    delete draft.season;
+  } else {
+    if (draft.calendar.length > 1 && !await ask("Play the same all year?",
+        `Only <b>${esc(draft.calendar[calRow].name)}</b>'s sources are kept; the other dates are removed.`, "Keep one set")) return;
+    draft.sources = draft.calendar[calRow]?.sources || [];
+    delete draft.calendar;
+  }
+  calRow = 0; openSrc = null;
+  touch(); renderCalendar(); renderSeason();
+}
+function pickRow(i) { calRow = i; openSrc = null; renderCalendar(); }
+function addRow(row) {
+  draft.calendar.push(row || {name: "", from: "", to: "", sources: []});
+  calRow = draft.calendar.length - 1; openSrc = null;
+  touch(); renderCalendar();
+  if (!row) $("rName")?.focus();
+}
+function addHolidayRow(i) {
+  const h = cat.holiday_lists[i], two = h.playlists.length > 1;
+  addRow({name: h.list, from: h.from, to: h.to,
+          sources: h.playlists.map(t => ({type: "playlist", playlist: t, list: h.list,
+                                          ...(two ? {weight: /Movies$/.test(t) ? 80 : 20} : {})}))});
+  msg(`Added ${esc(h.list)}${h.from ? ` for ${mdText(h.from)} – ${mdText(h.to)}` : ": fill in its dates"}.`);
+}
+async function removeRow() {
+  const r = draft.calendar[calRow];
+  if (r.sources.length && !await ask(`Remove ${r.name || "these dates"}?`, "The channel stops playing these sources on these dates.", "Remove dates", true)) return;
+  draft.calendar.splice(calRow, 1);
+  calRow = 0; openSrc = null;
+  touch(); renderCalendar();
+}
+
 function renderSources() {
+  if (draft.calendar && $("calRows")) drawCalRows();
   const d = draft, weighted = d.mix === "weighted";
-  $("playsLede").textContent = !d.sources.length ? ""
+  $("playsLede").textContent = !srcs().length ? ""
     : weighted ? "Weight sets how often a source comes up; leave it blank to go by its size."
     : d.mix === "sequential" ? "Sources play in this order, top to bottom." : "Each marathon plays one whole source.";
-  if (openSrc !== null && openSrc >= d.sources.length) openSrc = null;
-  $("srcList").innerHTML = d.sources.length ? d.sources.map((s, i) => `
+  if (openSrc !== null && openSrc >= srcs().length) openSrc = null;
+  $("srcList").innerHTML = srcs().length ? srcs().map((s, i) => `
     <li class="src${weighted ? "" : " no-weight"}${openSrc === i ? " is-open" : ""}">
       <span class="kind">${KIND[s.type]}</span>
       <button class="src-open" aria-expanded="${openSrc === i}" onclick="toggleContents(${i})" title="See what's in it">
@@ -1145,7 +1264,7 @@ function renderSources() {
         oninput="setSrc(${i},'weight',this.value)">` : ""}
       <span class="src-acts">
         <button class="icon" title="Move up" aria-label="Move ${esc(srcTitle(s))} up" onclick="moveSrc(${i},-1)" ${i ? "" : "disabled"}>${ICON.up}</button>
-        <button class="icon" title="Move down" aria-label="Move ${esc(srcTitle(s))} down" onclick="moveSrc(${i},1)" ${i < d.sources.length - 1 ? "" : "disabled"}>${ICON.down}</button>
+        <button class="icon" title="Move down" aria-label="Move ${esc(srcTitle(s))} down" onclick="moveSrc(${i},1)" ${i < srcs().length - 1 ? "" : "disabled"}>${ICON.down}</button>
         <button class="icon" title="Remove" aria-label="Remove ${esc(srcTitle(s))}" onclick="removeSrc(${i})">${ICON.x}</button>
       </span></li>${openSrc === i ? `<li class="contents" id="contents"></li>` : ""}`).join("")
     : `<li class="empty-src">Nothing yet. Add a show, a franchise or one of your lists below.</li>`;
@@ -1167,12 +1286,12 @@ function toggleContents(i) {
 async function drawContents() {
   const box = $("contents");
   if (!box || openSrc === null) return;
-  const s = draft.sources[openSrc], id = srcId(s);
+  const s = srcs()[openSrc], id = srcId(s);
   if (!contentsCache.has(id)) {
     box.innerHTML = `<p class="muted" style="margin:4px 0">Loading what's in ${esc(srcTitle(s))}…</p>`;
     try { contentsCache.set(id, await api("/api/channels/contents", {source: s})); }
     catch (e) { box.innerHTML = `<div class="err">${esc(e.message)}</div>`; return; }
-    if (openSrc === null || srcId(draft.sources[openSrc] || {}) !== id) return;
+    if (openSrc === null || srcId(srcs()[openSrc] || {}) !== id) return;
   }
   const c = contentsCache.get(id);
   (c.kind === "built" ? drawBuilt : drawPlaylist)(box, s, c);
@@ -1260,9 +1379,9 @@ function wireContents(box) {
 
 // Leaving things out. Each show is worked out episode by episode, then
 // written back as compactly as it goes: a whole show, whole seasons, or episodes.
-function contentsData() { return contentsCache.get(srcId(draft.sources[openSrc])); }
+function contentsData() { return contentsCache.get(srcId(srcs()[openSrc])); }
 function setShowSkips(si, decide) {
-  const s = draft.sources[openSrc], c = contentsData(), sh = c.shows[si], sk = skipSet(s);
+  const s = srcs()[openSrc], c = contentsData(), sh = c.shows[si], sk = skipSet(s);
   const left = new Set();
   sh.seasons.forEach((se, ni) => se.episodes.forEach((e, ei) => { if (decide(ni, ei, epOut(sk, sh.title, e))) left.add(`${ni}|${ei}`); }));
   const keep = [...sk].filter(k => !(k === "show:" + sh.title || k.startsWith(`season:${sh.title}|`) || k.startsWith(`episode:${sh.title}|`)));
@@ -1275,47 +1394,47 @@ function setShowSkips(si, decide) {
   setSkips(keep);
 }
 function setSkips(keys) {
-  const s = draft.sources[openSrc];
+  const s = srcs()[openSrc];
   if (keys.length) s.skip = [...new Set(keys)].sort(); else delete s.skip;
   touch();
   renderSources();
 }
 function toggleFilm(fi) {
-  const s = draft.sources[openSrc], key = contentsData().films[fi].key, sk = skipSet(s);
+  const s = srcs()[openSrc], key = contentsData().films[fi].key, sk = skipSet(s);
   sk.has(key) ? sk.delete(key) : sk.add(key);
   setSkips([...sk]);
 }
 function toggleEp(si, ni, ei) { setShowSkips(si, (n, e, out) => n === ni && e === ei ? !out : out); }
 function toggleSeason(si, ni) {
-  const c = contentsData(), sk = skipSet(draft.sources[openSrc]), sh = c.shows[si];
+  const c = contentsData(), sk = skipSet(srcs()[openSrc]), sh = c.shows[si];
   const allOut = sh.seasons[ni].episodes.every(e => epOut(sk, sh.title, e));
   setShowSkips(si, (n, e, out) => n === ni ? !allOut : out);
 }
 function toggleShow(si) {
-  const c = contentsData(), sk = skipSet(draft.sources[openSrc]), sh = c.shows[si];
+  const c = contentsData(), sk = skipSet(srcs()[openSrc]), sh = c.shows[si];
   const allOut = sh.seasons.every(se => se.episodes.every(e => epOut(sk, sh.title, e)));
   setShowSkips(si, () => !allOut);
 }
 function clearSkips() { setSkips([]); }
 
 function setSrc(i, key, value) {
-  const s = draft.sources[i];
+  const s = srcs()[i];
   if (value === "" || value == null) delete s[key]; else s[key] = key === "weight" ? +value : value;
   touch();
 }
 function moveSrc(i, by) {
-  const a = draft.sources, j = i + by;
+  const a = srcs(), j = i + by;
   [a[i], a[j]] = [a[j], a[i]];
   if (openSrc === i) openSrc = j; else if (openSrc === j) openSrc = i;
   touch(); renderSources();
 }
 function removeSrc(i) {
-  draft.sources.splice(i, 1);
+  srcs().splice(i, 1);
   if (openSrc === i) openSrc = null; else if (openSrc > i) openSrc--;
   touch(); renderSources();
 }
 function addSrc(s) {
-  draft.sources.push(s);
+  srcs().push(s);
   touch(); renderSources();
   msg(`Added ${esc(srcTitle(s))}.`);
 }
@@ -1355,11 +1474,11 @@ function drawResults() {
   const q = $("aQ").value.trim().toLowerCase();
   let rows;
   if (adderKind === "show") {
-    const have = new Set(draft.sources.filter(s => s.type === "show").map(s => s.show));
+    const have = new Set(srcs().filter(s => s.type === "show").map(s => s.show));
     rows = q ? cat.shows.filter(s => s.title.toLowerCase().includes(q) && !have.has(s.title)).slice(0, 40)
       .map(s => [`{type:"show",show:${jsAttr(s.title)},size:${s.count ?? "null"}}`, s.title, `${s.year ?? ""}${s.count ? ` · ${plural(s.count, "episode")}` : ""}`]) : [];
   } else {
-    const have = new Set(draft.sources.filter(s => s.type === "playlist").map(s => s.playlist));
+    const have = new Set(srcs().filter(s => s.type === "playlist").map(s => s.playlist));
     rows = cat.lists.filter(l => !have.has(l.title) && (!q || l.title.toLowerCase().includes(q) || l.group.toLowerCase().includes(q))).slice(0, 60)
       .map(l => [`{type:"playlist",playlist:${jsAttr(l.title)},size:${l.count},list:${l.list ? jsAttr(l.list) : "null"}}`, l.title, `${l.group} · ${plural(l.count, "item")}`]);
   }
@@ -1414,15 +1533,20 @@ function seasonKind(s) {
   return "dates";
 }
 function renderSeason() {
+  if (draft.calendar) {
+    $("seasonBox").innerHTML = `<p style="margin:0">On whenever one of its dates is today (see <b>What it plays</b>);
+      hidden in Plex the rest of the year.</p>`;
+    return;
+  }
   const s = draft.season, kind = seasonKind(s);
   const holidays = cat?.holidays || (s?.holiday ? [s.holiday] : []);
   const ranges = kind === "dates" ? (Array.isArray(s) ? s : [s]) : [{from: "", to: ""}];
   const opt = (k, label, extra = "") => `<label><input type="radio" name="season" value="${k}"${kind === k ? " checked" : ""}> ${label}${extra}</label>`;
   $("seasonBox").innerHTML =
     opt("always", "All year") +
-    opt("rotation", "During every holiday window", ` <span class="muted">(the holiday rotation's dates)</span>`) +
-    opt("holiday", "During one holiday", ` <select id="sHol" aria-label="Holiday"${kind === "holiday" ? "" : " disabled"}>${holidays.map(h =>
-      `<option${s?.holiday === h ? " selected" : ""}>${esc(h)}</option>`).join("")}</select>`) +
+    (cat?.rotation === false && kind !== "rotation" ? "" : opt("rotation", "During every holiday window", ` <span class="muted">(the holiday rotation's dates)</span>`)) +
+    (cat?.rotation === false && kind !== "holiday" ? "" : opt("holiday", "During one holiday", ` <select id="sHol" aria-label="Holiday"${kind === "holiday" ? "" : " disabled"}>${holidays.map(h =>
+      `<option${s?.holiday === h ? " selected" : ""}>${esc(h)}</option>`).join("")}</select>`)) +
     opt("dates", "On set dates", kind === "dates" ? `<span style="display:grid;gap:6px;flex-basis:100%;padding-left:26px">${ranges.map((r, i) => `
       <span class="range">From <input value="${esc(r.from)}" placeholder="10-01" aria-label="From (month-day)" oninput="setRange(${i},'from',this.value)">
         to <input value="${esc(r.to)}" placeholder="10-31" aria-label="To (month-day)" oninput="setRange(${i},'to',this.value)">

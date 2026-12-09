@@ -9,8 +9,9 @@
 ##   - the holiday lists (<Holiday> Movies / <Holiday> Episodes, label
 ##     Holiday-<tag>, also filled by the rules in holiday_labels_*.yml), and a
 ##     kids list for each (Kids <Holiday> Movies / Episodes, label Kids-<tag>)
-##   - the rotating "Holiday Season" and "Kids Holiday Season" playlists, which
-##     follow the holiday rotation set on the app's Holiday rotation page
+##   - while the app has a holiday rotation (new installs start with one), the
+##     rotating "Holiday Season" and "Kids Holiday Season" playlists; channels
+##     can instead play the holiday lists by date (a calendar channel)
 ##   - Marvel Movies (an outside list: TMDb's MCU keyword) and lists made there
 ##
 ## This file keeps the rest: Kids Animated Movies (edited in the app too; its

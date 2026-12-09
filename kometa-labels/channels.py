@@ -310,19 +310,37 @@ def season_text(season, rotation):
     return "on " + ", ".join(f"{r['from']} to {r['to']}" for r in ranges)
 
 
-def view(defs, live, lib, playlists, rotation, list_of_playlist):
+def view(defs, live, lib, playlists, rotation, list_of_playlist, today=None):
     """The Channels page: each definition with what Tunarr has now."""
-    rows = []
-    for ch in defs:
-        lv = live.get(ch["number"]) or {}
-        sources = []
-        for src in ch["sources"]:
+    import datetime
+    today = today or datetime.date.today()
+
+    def described(srcs):
+        out = []
+        for src in srcs:
             entry = dict(src, text=describe_source(src), size=source_size(src, lib, playlists))
             if src["type"] == "playlist":
                 entry["list"] = list_of_playlist.get(src["playlist"])
                 entry["missing"] = src["playlist"] not in playlists
-            sources.append(entry)
-        rows.append(dict(ch, sources=sources, season_text=season_text(ch.get("season"), rotation),
+            out.append(entry)
+        return out
+
+    rows = []
+    for ch in defs:
+        lv = live.get(ch["number"]) or {}
+        extra = {}
+        if ch.get("calendar"):
+            extra["calendar"] = [dict(r, sources=described(r["sources"]), on=in_range(r, today))
+                                 for r in ch["calendar"]]
+            now = [r["name"] for r in active_rows(ch, today)]
+            if now:
+                text = "playing " + " and ".join(now)
+            else:
+                nxt, day = next_row(ch, today)
+                text = f"off until {nxt['name']} ({md_text(nxt['from'])})" if nxt else "off"
+        else:
+            text = season_text(ch.get("season"), rotation)
+        rows.append(dict(ch, sources=described(ch["sources"]), season_text=text, **extra,
                          live={"exists": bool(lv), "hidden": lv.get("stealth"), "icon": lv.get("icon"),
                                "programs": lv.get("programs"), "scheduled": bool(lv.get("schedule"))}))
     extra = [{"number": n, "name": lv["name"]} for n, lv in sorted(live.items())
@@ -405,10 +423,17 @@ def build_schedule(ch, t, prefix="", log=print):
     if mix not in MIXES:
         raise ValueError(f"{ch['name']}: unknown mix “{mix}”")
     slots, signature = [], []
+    whole_count = len(ch["sources"])
     for src in ch["sources"]:
         title = source_playlist_title(src, prefix)
         own = src["type"] in ("show", "franchise")
-        cid, count = t.custom_show(title, title, sync=own, log=log)
+        try:
+            # The test copy names any copy it makes as its own
+            name = prefix + title if prefix and not title.startswith(prefix) else title
+            cid, count = t.custom_show(title, name, sync=own, log=log)
+        except LookupError:
+            log(f"  ! {title} isn't in Plex (yet) - left out")
+            continue
         if not count:
             log(f"  ! {title} is empty - left out")
             continue
@@ -419,7 +444,7 @@ def build_schedule(ch, t, prefix="", log=print):
         # already in air-date order, so playing them in order is the same
         if order == "chronological":
             order = "next"
-        whole = mix == "marathon" or (mix == "sequential" and len(ch["sources"]) > 1)
+        whole = mix == "marathon" or (mix == "sequential" and whole_count > 1)
         weight = src.get("weight") or (count if mix == "weighted" else 1)
         slots.append({"type": "custom-show", "customShowId": cid, "id": str(__import__("uuid").uuid4()),
                       "order": order, "direction": "asc", "weight": weight, "cooldownMs": 0,
@@ -521,12 +546,27 @@ def apply_channels(call, defs, applied, test_prefix="", only=None, force=False, 
         name = test_prefix + ch["name"]
         log(f"{number} {name}")
         r = {"number": number, "name": name}
+        on = channel_on(ch, rotation, today)
+        ch = effective(ch, today)
         try:
+            if not ch["sources"]:
+                # A calendar channel between its dates: hide it, keep its lineup
+                live = next((c for c in t.channels if (not test_prefix and ch.get("id") and c["id"] == ch["id"])
+                             or c["number"] == number), None)
+                if live:
+                    if test_prefix and not live["name"].startswith(test_prefix):
+                        raise ValueError(f"channel {number} is “{live['name']}”, not a test channel")
+                    r["id"] = live["id"]
+                    r["updated"] = update_channel(t, live, name, number, ch.get("logo"), True, log)
+                r["off"] = True
+                log("  none of its dates is today: hidden")
+                results.append(r)
+                continue
             schedule, signature = build_schedule(ch, t, test_prefix, log)
             if not schedule["slots"]:
                 raise ValueError("every source is empty")
             # The test copy's channels stay hidden; others follow their season
-            hidden = True if test_prefix else not in_season(ch.get("season"), rotation or [], today)
+            hidden = True if test_prefix else not on
             live, created = find_or_create_channel(t, number, name, hidden=hidden,
                                                    channel_id=None if test_prefix else ch.get("id"), log=log)
             if test_prefix and not live["name"].startswith(test_prefix):
@@ -620,6 +660,69 @@ def offline_logo(call, upload, tunarr_url, channel_id, frames, name_prefix="", l
 
 
 # ------------------------------------------------------------- daily -------
+
+# ------------------------------------------------------------- calendar ----
+#
+# A calendar channel plays different sources at different times of year:
+# ch["calendar"] = [{name, from, to, sources}] (MM-DD, both days included).
+# Each morning it plays the sources of every row that's on (rows that
+# overlap mix), and it's hidden when none is.
+
+def all_sources(ch):
+    """Every source a channel can play: its own and its calendar's."""
+    return list(ch.get("sources") or []) + [s for r in ch.get("calendar") or [] for s in r["sources"]]
+
+
+def in_range(r, today):
+    day = (today.month, today.day)
+    start = tuple(int(x) for x in r["from"].split("-"))
+    end = tuple(int(x) for x in r["to"].split("-"))
+    return (start <= day <= end) if start <= end else (day >= start or day <= end)
+
+
+def active_rows(ch, today):
+    return [r for r in ch.get("calendar") or [] if in_range(r, today)]
+
+
+def effective(ch, today):
+    """The channel as it plays today: a calendar channel's sources are those
+    of the rows that are on (a source in two of them plays once)."""
+    if not ch.get("calendar"):
+        return ch
+    seen, sources = set(), []
+    for r in active_rows(ch, today):
+        for src in r["sources"]:
+            key = json.dumps({k: v for k, v in src.items() if k != "weight"}, sort_keys=True)
+            if key not in seen:
+                seen.add(key)
+                sources.append(src)
+    out = {k: v for k, v in ch.items() if k not in ("calendar", "season")}
+    out["sources"] = sources
+    return out
+
+
+def channel_on(ch, rotation, today):
+    if ch.get("calendar"):
+        return bool(active_rows(ch, today))
+    return in_season(ch.get("season"), rotation or [], today)
+
+
+def md_text(v):
+    months = "Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec".split()
+    m, d = (int(x) for x in v.split("-"))
+    return f"{months[m - 1]} {d}"
+
+
+def next_row(ch, today):
+    """The calendar row that starts next after today."""
+    import datetime
+    for i in range(1, 367):
+        day = today + datetime.timedelta(days=i)
+        rows = active_rows(ch, day)
+        if rows:
+            return rows[0], day
+    return None, None
+
 
 def season_ranges(season, rotation):
     """A season as [{from, to}] (MM-DD): one range or a list, "rotation"

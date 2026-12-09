@@ -41,7 +41,7 @@ def wanted(defs):
     """{playlist title: source} for every show and franchise source."""
     out = {}
     for ch in defs:
-        for src in ch["sources"]:
+        for src in list(ch["sources"]) + [x for r in ch.get("calendar") or [] for x in r["sources"]]:
             title = playlist_title(src)
             if title:
                 out.setdefault(title, src)

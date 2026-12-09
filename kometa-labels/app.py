@@ -801,7 +801,7 @@ def overview():
                 "tunarr": {"name": copy["name"], "synced": (copy.get("lastSyncedAt") or 0) / 1000,
                            "channels": usage.get(copy["id"], [])} if copy else None}
 
-    out = {"lists": [], "kometa": [], "plex": [],
+    out = {"lists": [], "kometa": [], "plex": [], "rotation": bool(state["rotation"]),
            "sources": [{"type": k, "name": v["name"], "hint": v["hint"]} for k, v in SOURCES.items()]}
     order = {"Lists": 0, "Holidays": 1, "Kids Holidays": 2}
     for name, info in sorted(lists.items(), key=lambda kv: (order.get(kv[1]["group"], 3), kv[0].lower())):
@@ -1402,48 +1402,82 @@ def clean_channel(d, state, original=None):
     lib = library()
     shows = {s["title"] for s in lib["shows"]}
     plex_lists = {pl.title for pl in plex().playlists(playlistType="video")}
-    sources = []
-    for src in d.get("sources") or []:
-        kind = src.get("type")
-        if kind == "show":
-            if src.get("show") not in shows:
-                raise ValueError(f"There's no show called {src.get('show')} in Plex")
-            c = {"type": "show", "show": src["show"]}
-        elif kind == "franchise":
-            fname = str(src.get("name") or "").strip()
-            movies = [p.strip() for p in src.get("movies") or [] if str(p).strip()]
-            episodes = [p.strip() for p in src.get("episodes") or [] if str(p).strip()]
-            if not fname:
-                raise ValueError("Give the franchise a name")
-            if not movies and not episodes:
-                raise ValueError(f"{fname}: say what the film or show titles start with")
-            c = {"type": "franchise", "name": fname, "movies": movies, "episodes": episodes}
-            # One playlist per franchise name: another channel's franchise of
-            # the same name must pick the same titles
-            for other in state["channels"]:
-                if other["number"] == original:
-                    continue
-                for o in other["sources"]:
-                    if o["type"] == "franchise" and o["name"] == fname and \
-                            (o.get("movies") or [], o.get("episodes") or []) != (movies, episodes):
-                        raise ValueError(f"Channel {other['number']} has a franchise called {fname} that picks "
-                                         "different titles. Use the same beginnings, or another name.")
-        elif kind == "playlist":
-            if src.get("playlist") not in plex_lists:
-                raise ValueError(f"There's no playlist called {src.get('playlist')} in Plex")
-            c = {"type": "playlist", "playlist": src["playlist"]}
-        else:
-            raise ValueError("Each source is a show, a franchise or a list")
-        if src.get("order"):
-            if src["order"] not in channels.ORDERS:
-                raise ValueError(f"Unknown order {src['order']}")
-            c["order"] = src["order"]
-        if src.get("weight") not in (None, ""):
-            c["weight"] = _int(src["weight"], "Weight", 1, 100000)
-        if kind != "playlist" and src.get("skip"):
-            c["skip"] = sorted({str(k) for k in src["skip"]
-                                if re.match(r"^(movie|show|season|episode):.", str(k))})
-        sources.append(c)
+    # A list's playlist appears in Plex once something is in it: allow it before
+    for info in all_lists(state).values():
+        plex_lists.update(list_playlists(info))
+
+    def clean_sources(given):
+        sources = []
+        for src in given or []:
+            kind = src.get("type")
+            if kind == "show":
+                if src.get("show") not in shows:
+                    raise ValueError(f"There's no show called {src.get('show')} in Plex")
+                c = {"type": "show", "show": src["show"]}
+            elif kind == "franchise":
+                fname = str(src.get("name") or "").strip()
+                movies = [p.strip() for p in src.get("movies") or [] if str(p).strip()]
+                episodes = [p.strip() for p in src.get("episodes") or [] if str(p).strip()]
+                if not fname:
+                    raise ValueError("Give the franchise a name")
+                if not movies and not episodes:
+                    raise ValueError(f"{fname}: say what the film or show titles start with")
+                c = {"type": "franchise", "name": fname, "movies": movies, "episodes": episodes}
+                # One playlist per franchise name: another channel's franchise of
+                # the same name must pick the same titles
+                for other in state["channels"]:
+                    if other["number"] == original:
+                        continue
+                    for o in channels.all_sources(other):
+                        if o["type"] == "franchise" and o["name"] == fname and \
+                                (o.get("movies") or [], o.get("episodes") or []) != (movies, episodes):
+                            raise ValueError(f"Channel {other['number']} has a franchise called {fname} that picks "
+                                             "different titles. Use the same beginnings, or another name.")
+            elif kind == "playlist":
+                if src.get("playlist") not in plex_lists:
+                    raise ValueError(f"There's no playlist called {src.get('playlist')} in Plex")
+                c = {"type": "playlist", "playlist": src["playlist"]}
+            else:
+                raise ValueError("Each source is a show, a franchise or a list")
+            if src.get("order"):
+                if src["order"] not in channels.ORDERS:
+                    raise ValueError(f"Unknown order {src['order']}")
+                c["order"] = src["order"]
+            if src.get("weight") not in (None, ""):
+                c["weight"] = _int(src["weight"], "Weight", 1, 100000)
+            if kind != "playlist" and src.get("skip"):
+                c["skip"] = sorted({str(k) for k in src["skip"]
+                                    if re.match(r"^(movie|show|season|episode):.", str(k))})
+            sources.append(c)
+        return sources
+
+    if d.get("calendar"):
+        rows = []
+        for r in d["calendar"]:
+            rname = str(r.get("name") or "").strip()
+            if not rname or len(rname) > 40:
+                raise ValueError("Give each set of dates a name, like Christmas (up to 40 characters)")
+            row = {"name": rname}
+            for key in ("from", "to"):
+                v = str(r.get(key) or "").strip()
+                try:
+                    md(v)
+                except (ValueError, TypeError):
+                    raise ValueError(f"{rname}: “{v}” isn't a date: use month-day, like 10-01") from None
+                if not MD_RE.match(v):
+                    raise ValueError(f"{rname}: write dates as MM-DD, like 10-01 (not {v})")
+                row[key] = v
+            row["sources"] = clean_sources(r.get("sources"))
+            if not row["sources"]:
+                raise ValueError(f"{rname}: add something for the channel to play then")
+            rows.append(row)
+        out.pop("season", None)
+        out["calendar"] = rows
+        out["sources"] = []
+        if d.get("logo"):
+            out["logo"] = str(d["logo"])
+        return out
+    sources = clean_sources(d.get("sources"))
     if not sources:
         raise ValueError("Add at least one show, franchise or list for the channel to play")
     out["sources"] = sources
@@ -1452,10 +1486,53 @@ def clean_channel(d, state, original=None):
     return out
 
 
+def rotation_to_calendars(main, kids, drop=(), log=print):
+    """One-off: the holiday rotation becomes the calendars of channels
+    `main` and `kids` (each holiday's list for its window); channels in
+    `drop` are deleted (their holiday is in the calendar now); the rotation
+    is emptied, so Kometa stops building the Holiday Season playlists.
+    Apply the two channels afterwards."""
+    with lock:
+        state = load_state()
+        lists = all_lists(state)
+
+        def rows(feed):
+            out = []
+            for r in state["rotation"]:
+                info = lists.get(r.get(feed) or "")
+                if not r.get("on", True) or not info:
+                    continue
+                titles = list_playlists(info)
+                out.append({"name": r[feed], "from": r["from"], "to": r["to"], "sources": [
+                    dict({"type": "playlist", "playlist": t},
+                         **({"weight": 80 if t.endswith(" Movies") else 20} if len(titles) > 1 else {}))
+                    for t in titles]})
+            return out
+
+        for ch in state["channels"]:
+            if ch["number"] in (main, kids):
+                ch["calendar"] = rows("main" if ch["number"] == main else "kids")
+                ch["sources"] = []
+                ch.pop("season", None)
+                ch["pending"] = True
+                log(f"{ch['number']} {ch['name']}: " + ", ".join(
+                    f"{r['name']} {r['from']}–{r['to']}" for r in ch["calendar"]))
+        state["rotation"] = []
+        note_change(state, "Holiday rotation moved into the Holiday channels' calendars")
+        save_state(state)
+        write_yaml(state)
+    for number in drop:
+        delete_channel(number)
+        log(f"Deleted channel {number}")
+
+
 def _without_skips(ch):
     keep = {k: v for k, v in ch.items() if k not in ("pending", "id", "imported")}
     keep.setdefault("pad_minutes", 5)
     keep["sources"] = [{k: v for k, v in s.items() if k != "skip"} for s in ch["sources"]]
+    if ch.get("calendar"):
+        keep["calendar"] = [dict(r, sources=[{k: v for k, v in s.items() if k != "skip"} for s in r["sources"]])
+                            for r in ch["calendar"]]
     return keep
 
 
@@ -1480,17 +1557,18 @@ def save_channel(channel, original=None):
         # Channels sharing a show or franchise share its playlist, so what's
         # left out is the same for all of them
         changed_titles, also = set(), set()
-        for i, src in enumerate(clean["sources"]):
+        old_all = channels.all_sources(old) if old else []
+        for i, src in enumerate(channels.all_sources(clean)):
             title = playlists.playlist_title(src)
             if not title:
                 continue
-            before = old["sources"][i].get("skip") if skips_only else None
+            before = old_all[i].get("skip") if skips_only else None
             if skips_only and (before or []) != (src.get("skip") or []):
                 changed_titles.add(title)
             for other in state["channels"]:
                 if other is clean:
                     continue
-                for o in other["sources"]:
+                for o in channels.all_sources(other):
                     if playlists.playlist_title(o) == title and (o.get("skip") or []) != (src.get("skip") or []):
                         if src.get("skip"):
                             o["skip"] = list(src["skip"])
@@ -1635,7 +1713,22 @@ def catalog():
         if title not in seen and title not in own and not title.startswith(TEST_PREFIX) \
                 and title != "Kometa Labels placeholder":
             lists.append({"title": title, "count": counts[title], "group": "Other playlists", "list": None})
-    return {"shows": [{"title": s["title"], "year": s["year"], "count": s.get("count")} for s in lib["shows"]],
+    # Holiday lists, with the holiday's usual dates, for a calendar's quick add
+    dates = {name: (frm, to) for name, _, frm, to, _ in HOLIDAYS_SEED}
+    dates.update({r["holiday"]: (r["from"], r["to"]) for r in state["rotation"]})
+    for c in state["channels"]:
+        for r in c.get("calendar") or []:
+            dates.setdefault(r["name"], (r["from"], r["to"]))
+    holiday_lists = []
+    for name, info in sorted(all_lists(state).items()):
+        if info.get("group") not in ("Holidays", "Kids Holidays"):
+            continue
+        holiday = name[5:] if name.startswith("Kids ") else name
+        frm, to = dates.get(holiday, ("", ""))
+        holiday_lists.append({"list": name, "holiday": holiday, "from": frm, "to": to,
+                              "playlists": list_playlists(info)})
+    return {"holiday_lists": holiday_lists, "rotation": bool(state["rotation"]),
+            "shows": [{"title": s["title"], "year": s["year"], "count": s.get("count")} for s in lib["shows"]],
             "lists": lists, "holidays": [r["holiday"] for r in state["rotation"]],
             "next_number": max([c["number"] for c in state["channels"]] + [0]) + 1}
 
@@ -1711,7 +1804,7 @@ def _run_jobs(now):
     # 2. After a Kometa run: its playlists
     finished = last_kometa_finish()
     if finished and finished > jobs.get("kometa_seen", 0):
-        titles = sorted({s["playlist"] for c in defs for s in c["sources"] if s["type"] == "playlist"})
+        titles = sorted({s["playlist"] for c in defs for s in channels.all_sources(c) if s["type"] == "playlist"})
         if PREVIEW:
             log(f"(would have Tunarr re-copy {len(titles)} Kometa playlists after Kometa's run)")
         else:
@@ -1726,6 +1819,16 @@ def _run_jobs(now):
             update_plex()
         if not switched:
             log("Seasons: no channel to switch today")
+        # Calendar channels: play today's dates (unchanged ones are left alone)
+        cal = [c["number"] for c in defs if c.get("calendar")]
+        if cal:
+            try:
+                for r in apply_channels(only=cal)["channels"]:
+                    what = ("hidden: none of its dates is today" if r.get("off") else
+                            f"now playing {r['programs']} programs" if r.get("programs") else "no change")
+                    log(f"Calendar {r['number']} {r['name']}: " + (f"! {r['error']}" if r.get("error") else what))
+            except Exception as e:  # noqa: BLE001 - tried again tomorrow; Apply works meanwhile
+                log(f"Calendar channels: {type(e).__name__}: {e}")
         jobs["season_day"] = today
     jobs["last_run"] = time.time()
     jobs["log"] = (jobs.get("log") or []) + [{"ts": time.time(), "text": l} for l in lines]
