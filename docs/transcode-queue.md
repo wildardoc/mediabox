@@ -25,7 +25,8 @@ library only), `scripts/transcode_worker.py` (the service), tests in
 | Playback | Pauses its job (busy_guard) and claims nothing new while viewers are busy | Ignores busy_guard |
 | Takeover | Hands over a job that has been paused for a while when mercury asks | When idle, asks for a job media has had paused `TRANSCODE_TAKEOVER_AFTER` minutes (default 15) |
 
-Oldest first within each preference. Each worker runs one job at a time.
+Oldest first within each preference. Library-scan jobs (`priority: low`) come after every
+download, on both hosts. Each worker runs one job at a time.
 
 ## Commands
 
@@ -37,6 +38,8 @@ scripts/.venv/bin/python scripts/transcode_worker.py retry <id>     # failed -> 
 scripts/.venv/bin/python scripts/transcode_worker.py reject <id>    # blocklist a failed job's release (+ delete file)
 python3 scripts/arr_client.py reject <path> [--delete] [--dry-run]  # same, for any library file
 python3 scripts/transcode_queue.py enqueue --path <file or dir> --type video --force-stereo
+scripts/.venv/bin/python scripts/library_scan.py [--list]          # report library files that need work
+scripts/.venv/bin/python scripts/library_scan.py --enqueue 20     # queue them, up to 20 waiting
 ```
 
 Logs: `scripts/logs/transcode-worker-<host>.log` (rotated at 10 MB, 5 kept).
@@ -50,6 +53,21 @@ Logs: `scripts/logs/transcode-worker-<host>.log` (rotated at 10 MB, 5 kept).
 - After 3 attempts a job goes to `failed/`.
 - cleanup-conversions and audio_repair skip files that are locked or queued. (The download
   manager only touches `downloads/`, never the library.)
+
+## Library scan
+
+`scripts/library_scan.py` checks files already in the library against the same rules the
+converter uses (`media_database.needs_conversion`: MP4, H.264 8-bit SDR, AAC with the
+English 7.1/5.1/stereo tracks, English subtitles only). Probes are cached in each folder's
+`.mediabox_cache.json`; an entry that is missing or older than the current rules is probed
+again (headers only). Cron runs `--enqueue 20` every 30 minutes at the lowest CPU and disk
+priority, keeping up to 20 low-priority jobs waiting, movies first, then TV.
+
+It leaves alone files that are queued, running, failed, locked or changed in the last
+hour. Files that can't be converted here (Dolby Vision profile 5, no English audio) are
+queued too and go the way of a bad download (below): the app deletes the file,
+blocklists the release and searches again. A file with no grab in the app's history (a
+disc rip, a manual import) is left alone and shows under "*arr requests" in `status`.
 
 ## Bad releases
 

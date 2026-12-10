@@ -475,6 +475,7 @@ All automation scripts are organized in the `scripts/` directory:
 scripts/
 ├── import.sh                 # Webhook handler for *arr integration
 ├── media_update.py          # Core media processing engine  
+├── library_scan.py          # Queues library files that break the house rules (10-bit, HDR, tracks); cron every 30 min, low priority
 ├── audio_repair.py          # One-off: re-download files whose surround audio was flattened by the pre-Nov-2026 converter (nightly batches)
 ├── rotate-logs.sh           # Log rotation utility
 ├── mediabox_config.json     # Configuration file

@@ -1034,6 +1034,19 @@ else
     echo "✓ Conversion cleanup cron job already exists"
 fi
 
+# Library scan: every 30 minutes, top the transcode queue up to 20 low-priority
+# jobs for library files that break the house rules (10-bit, HDR, wrong
+# container/codec, foreign or missing tracks). Workers take them only when no
+# download is waiting, and pause for Plex viewers.
+LIBRARY_SCAN_CRON_ENTRY="*/30 * * * * cd $SCRIPTS_DIR && nice -n 19 ionice -c2 -n7 .venv/bin/python library_scan.py --enqueue 20 >> $SCRIPTS_DIR/library_scan.log 2>&1"
+LIBRARY_SCAN_CRON_COMMENT="# Mediabox library scan - queues library files that need converting (low priority)"
+if ! crontab -l 2>/dev/null | grep -q "library_scan.py"; then
+    (crontab -l 2>/dev/null; echo "$LIBRARY_SCAN_CRON_COMMENT"; echo "$LIBRARY_SCAN_CRON_ENTRY") | crontab -
+    echo "✓ Library scan cron job added (every 30 minutes, low priority)"
+else
+    echo "✓ Library scan cron job already exists"
+fi
+
 # Webhook Configuration Instructions
 show_webhook_configuration() {
     echo "🔗 *ARR WEBHOOK CONFIGURATION"

@@ -459,6 +459,9 @@ def build_schedule(ch, t, prefix="", log=print):
     return schedule, hashlib.sha1(json.dumps(signature).encode()).hexdigest()[:12]
 
 
+STREAM_MODE = "hls_direct_v2"
+
+
 def find_or_create_channel(t, number, name, hidden=False, channel_id=None, log=print):
     """The Tunarr channel for a definition: by its Tunarr id when known (so a
     renamed or renumbered channel stays the same channel), else by number;
@@ -476,7 +479,10 @@ def find_or_create_channel(t, number, name, hidden=False, channel_id=None, log=p
                startTime=int(time.time() // 1800 * 1800 * 1000),
                icon={"path": "", "width": 0, "duration": 0, "position": "bottom-right",
                      "useDefaultIconFallback": True},
-               offline={"mode": "pic", "picture": "", "soundtrack": ""})
+               offline={"mode": "pic", "picture": "", "soundtrack": ""},
+               # Direct: Tunarr passes the (already H.264/AAC) files through
+               # instead of re-encoding them; starts in ~1 s, not 10-20 s
+               streamMode=STREAM_MODE)
     created = t.call("POST", "/api/channels", {"type": "new", "channel": new})
     if not (created or {}).get("id"):
         created = next(c for c in t.call("GET", "/api/channels") if c["number"] == number)

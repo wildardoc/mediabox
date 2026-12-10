@@ -187,8 +187,8 @@ class WorkerDecisionTests(unittest.TestCase):
         w.mu = type('MU', (), {'busy_guard': FakeGuard(), 'VIDEO_EXTS': ('.mkv', '.mp4')})()
         return w
 
-    def add(self, rel, probe, age):
-        _, p = tq.enqueue(rel, qdir=self.qdir)
+    def add(self, rel, probe, age, low=False):
+        _, p = tq.enqueue(rel, qdir=self.qdir, extra={'priority': 'low'} if low else None)
         job = tq.read_json(p)
         job['created_at'] = time.time() - age
         tq.write_json_atomic(p, job)
@@ -201,6 +201,15 @@ class WorkerDecisionTests(unittest.TestCase):
         hdr_new = self.add('movies/c.mkv', {'height': 2160, 'hdr': True}, 50)
         self.assertEqual(self.worker('mercury', 'gpu').pick()['id'], light_old)
         self.assertEqual(self.worker('media', 'hdr').pick()['id'], hdr_new)
+
+    def test_library_scan_jobs_wait_for_downloads(self):
+        self.add('movies/old.mkv', {'height': 2160, 'hdr': True}, 900, low=True)
+        old_light = self.add('tv/old.mkv', {'height': 1080, 'hdr': False}, 900, low=True)
+        new = self.add('tv/new.mkv', {'height': 1080, 'hdr': False}, 10)
+        self.assertEqual(self.worker('media', 'hdr').pick()['id'], new)
+        self.assertEqual(self.worker('mercury', 'gpu').pick()['id'], new)
+        os.remove(os.path.join(self.qdir, 'pending', f"{new}.json"))
+        self.assertEqual(self.worker('mercury', 'gpu').pick()['id'], old_light)
 
     def test_gpu_worker_takes_hdr_when_nothing_else(self):
         hdr = self.add('movies/c.mkv', {'height': 2160, 'hdr': True}, 50)

@@ -308,7 +308,7 @@ class Worker:
     def pick(self):
         """The pending job this worker should take next, or None."""
         now = time.time()
-        light, heavy = [], []
+        light, heavy, low_light, low_heavy = [], [], [], []
         for job in self.pending_jobs():
             if job.get('kind', 'file') != 'file' or job.get('not_before', 0) > now:
                 continue
@@ -316,8 +316,15 @@ class Worker:
             if probe is None:
                 continue  # not probed yet: next pass
             job['_probe'] = probe
-            (heavy if is_heavy(probe) else light).append(job)
-        order = (light, heavy) if self.prefer == 'gpu' else (heavy, light)
+            # Library-scan jobs (priority "low") wait until no download is waiting
+            if job.get('priority') == 'low':
+                (low_heavy if is_heavy(probe) else low_light).append(job)
+            else:
+                (heavy if is_heavy(probe) else light).append(job)
+        if self.prefer == 'gpu':
+            order = (light, heavy, low_light, low_heavy)
+        else:
+            order = (heavy, light, low_heavy, low_light)
         for group in order:
             if group:
                 return group[0]
