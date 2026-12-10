@@ -56,15 +56,17 @@ Mercury only takes jobs whose audio is ready. Each host decides for itself from
 overrides). If media hasn't prepared anything for 15 minutes (its worker is down), mercury
 falls back to reading the videos itself. The audio file is deleted when the job finishes.
 
-### Bazarr is told right away
+### Bazarr and Plex are told right away
 
 Bazarr only notices subtitle files on its daily disk scan, so until then it keeps looking
-for a forced subtitle Whisper already made, and could replace it with a download. After
-writing a file, whichever host did it leaves a note in `.subtitle-queue/bazarr/`; media's
-worker (the host with Bazarr's API key, read from `bazarr/config/config.yaml`, like the
-converter's Sonarr/Radarr keys) asks Bazarr to rescan that show or movie from disk, one
-call per show (about 30 seconds each), within 2 minutes. `BAZARR_URL` defaults to
-`http://media.lan:6767` (Bazarr listens on the LAN address, not localhost).
+for a forced subtitle Whisper already made, and could replace it with a download. So the
+host that wrote the file asks Bazarr to rescan that show or movie from disk (in the
+background, one call per show, about 30 seconds each; failed calls are retried every 30
+seconds). Bazarr's API key is read from `bazarr/config/config.yaml`: in this checkout on
+media, at `/FileServer/docker/mediabox` on mercury (`MEDIABOX_CONFIG_DIR` or
+`BAZARR_API_KEY` override). `BAZARR_URL` defaults to `http://media.lan:6767` (Bazarr
+listens on the LAN address, not localhost). Plex is asked to scan the season folder the
+same way, with each host's own `PLEX_URL`/`PLEX_TOKEN`.
 
 `subtitle_worker.py scan --enqueue 30` (cron, every 30 minutes) keeps the queue topped up,
 newest files first, so a new download gets its forced subtitles within the hour. Each

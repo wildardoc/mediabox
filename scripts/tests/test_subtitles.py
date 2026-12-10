@@ -223,20 +223,27 @@ class BazarrRescan(unittest.TestCase):
                          ('movie', 5))
         self.assertIsNone(swk.bazarr_target('movies/Other (2000)/x.mkv', self.series, self.movies))
 
+    def worker(self):
+        import threading
+        w = object.__new__(swk.Worker)
+        w.stop, w.bazarr_todo, w.bazarr_lock = False, set(), threading.Lock()
+        return w
+
     def test_one_rescan_per_show(self):
-        d = tempfile.mkdtemp()
-        try:
-            w = object.__new__(swk.Worker)
-            w.qdir, w.host, w.stop = d, 'mercury', False
-            for ep in ('S01E01', 'S01E02'):
-                os.makedirs(os.path.join(d, 'bazarr'), exist_ok=True)
-                import transcode_queue as tq
-                tq.write_json_atomic(os.path.join(d, 'bazarr', ep + '.json'), {'rel': f"tv/Chuck/Season 01/{ep}.mkv"})
-            calls = []
-            fake = types.SimpleNamespace(target=lambda rel: swk.bazarr_target(rel, self.series, []),
-                                         scan=lambda *t: calls.append(t))
-            w.bazarr_once(fake)
-            self.assertEqual(calls, [('series', 8)])
-            self.assertEqual(os.listdir(os.path.join(d, 'bazarr')), [])
-        finally:
-            shutil.rmtree(d, ignore_errors=True)
+        w = self.worker()
+        w.bazarr_todo = {'tv/Chuck/Season 01/S01E01.mkv', 'tv/Chuck/Season 01/S01E02.mkv', 'tv/Nope/x.mkv'}
+        calls = []
+        fake = types.SimpleNamespace(target=lambda rel: swk.bazarr_target(rel, self.series, []),
+                                     scan=lambda *t: calls.append(t))
+        w.bazarr_once(fake)
+        self.assertEqual(calls, [('series', 8)])
+        self.assertEqual(w.bazarr_todo, set())
+
+    def test_failed_rescan_is_tried_again(self):
+        w = self.worker()
+        w.bazarr_todo = {'tv/Chuck/Season 01/S01E01.mkv'}
+
+        def down(*_):
+            raise OSError('connection refused')
+        w.bazarr_once(types.SimpleNamespace(target=lambda rel: ('series', 8), scan=down))
+        self.assertEqual(w.bazarr_todo, {'tv/Chuck/Season 01/S01E01.mkv'})
