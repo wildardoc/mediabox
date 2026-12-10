@@ -258,10 +258,11 @@ and keeps its settings and history in `kometa/downloads.json`. It replaces the o
 The installer creates the Bazarr container but its settings are made in Bazarr's own page
 (port 6767). Use these settings so it only fetches the subtitles we keep, English only:
 
-- **Language profile "English"**, the default for series and movies: English, plus English *forced*
-  with **"Exclude if matching audio"** ticked. Our files always have English audio, so forced
-  subtitles are only wanted when a file has none. Without that tick, nearly every file stays on the
-  "wanted" list for forced subtitles that don't exist, and adaptive search slows everything to weekly.
+- **Language profile "English"**, the default for series and movies: English, plus English *forced*,
+  **without** "Exclude if matching audio". Forced subtitles translate foreign-language scenes in
+  English films (Lucy, Star Trek's Klingon) and matter most, so they're searched for every file.
+  This keeps the "wanted" list long and adaptive search slow; subtitles Bazarr can't find are
+  planned to come from Whisper in the converter.
 - **Providers**: OpenSubtitles.com (account), YIFY Subtitles, Podnapisi, Gestdown (TV). The last three
   need no account.
 - **OpenSubtitles.com**: AI-translated and machine-translated subtitles off.
