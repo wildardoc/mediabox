@@ -236,24 +236,17 @@ def notify_plex_library_update(file_path, max_retries=2, retry_delay=5, force_re
                             media_item.show().refresh()
                             logging.info(f"📺 Also refreshed show: {media_item.show().title}")
 
-                    # Always perform directory update as additional measure
+                    # Scan the file's folder (the season), so subtitles beside it come in too.
+                    # Never refresh the whole section: that rescans and re-downloads metadata
+                    # for the entire library, pulling in every unconverted import.
                     matched_section.update(path=file_dir)
                     logging.info(f"📁 Updated directory: {file_dir}")
 
-                    # Brief delay to allow Plex to process the update
-                    time.sleep(2)
-
-                    # For maximum effectiveness, also trigger section refresh
-                    matched_section.refresh()
-                    logging.info(f"📚 Triggered section refresh for: {matched_section.title}")
-
                 except Exception as refresh_error:
                     logging.warning(f"⚠️ Enhanced refresh failed: {refresh_error}")
-                    logging.info(f"🔄 Falling back to aggressive directory refresh")
                     file_dir = os.path.dirname(plex_file_path)
                     matched_section.update(path=file_dir)
-                    matched_section.refresh()
-                    logging.info(f"📚 Performed fallback section refresh")
+                    logging.info(f"📁 Fell back to scanning directory: {file_dir}")
 
             elif smart_scanning:
                 file_dir = os.path.dirname(plex_file_path)
