@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""Tests for download_manager's decisions (no Deluge or *arr needed).
+"""Tests for the download manager's decisions (no Deluge or *arr needed).
 
-    scripts/.venv/bin/python -m unittest scripts/tests/test_download_manager.py -v
+    python3 -m unittest discover -s kometa-labels/tests -v
 """
 
 import os
@@ -9,7 +9,7 @@ import sys
 import unittest
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-import download_manager as dm  # noqa: E402
+import downloads as dm  # noqa: E402
 
 H = dm.HOUR
 NOW = 1_000_000.0
@@ -139,6 +139,31 @@ class Finished(unittest.TestCase):
 
     def test_unlabelled_left_alone(self):
         self.assertEqual(dm.decide(self.done(label=''), NOW + 99 * H, {}, None)[0], 'keep')
+
+
+class Settings(unittest.TestCase):
+    def test_no_seeding_removes_at_once(self):
+        s = dict(dm.DEFAULTS, seed_hours=0)
+        t = torrent(files(('a.mkv', 10)), progress=100.0, completed_time=NOW)
+        self.assertEqual(dm.decide(t, NOW, {}, dict(APP, imported=True), s)[0], 'remove')
+
+    def test_shorter_stall(self):
+        s = dict(dm.DEFAULTS, stall_hours=2)
+        seen, t = {}, torrent(files(('a.mkv', 10)))
+        dm.decide(t, NOW, seen, APP, s)
+        self.assertEqual(dm.decide(t, NOW + 2 * H, seen, APP, s)[0], 'give_up')
+
+    def test_saved_settings_checked(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as d:
+            m = dm.Manager(d)
+            self.assertEqual(m.save_settings({'seed_hours': '2', 'on': False})['seed_hours'], 2)
+            self.assertFalse(m.load()['settings']['on'])
+            with self.assertRaises(ValueError):
+                m.save_settings({'stall_hours': 0})
+            with self.assertRaises(ValueError):
+                m.save_settings({'seed_ratio': 'lots'})
+            self.assertEqual(m.load()['settings']['stall_hours'], 6)
 
 
 if __name__ == '__main__':

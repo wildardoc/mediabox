@@ -169,9 +169,7 @@ cd scripts
 # Log rotation
 ./rotate-logs.sh
 
-# Media cleanup (dry run first)
-python3 remove_files.py --dry-run
-python3 remove_files.py
+# Download cleanup: Plex Channel Creator's Downloads page (kometa-labels/downloads.py)
 
 # View logs  
 cat import_$(date +%Y%m%d).log
@@ -368,7 +366,6 @@ mediabox/
 ├── scripts/                   # Automation directory
 │   ├── import.sh             # Webhook handler for *arr integration
 │   ├── media_update.py       # Core media processing engine
-│   ├── remove_files.py       # Media cleanup automation
 │   ├── rotate-logs.sh        # Log management system
 │   ├── setup-secure-env.sh        # Credential management
 │   ├── requirements.txt      # Python dependencies

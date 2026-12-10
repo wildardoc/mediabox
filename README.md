@@ -228,6 +228,32 @@ Tunarr's `/images/uploads/`), because Plex won't load pictures from a LAN addres
 app without touching the real channels, run `kometa-labels/dev.sh`: a test copy on port 8384 that only
 makes hidden `TEST –` channels (90 and up) and playlists.
 
+### **Downloads (Plex Channel Creator's Downloads page)**
+Plex Channel Creator also manages the downloads, so `downloads/completed` stays nearly empty and a
+dead torrent doesn't hold a download slot forever. Every 5 minutes it looks at each Deluge torrent
+(its label, `tv-sonarr`, `radarr` or `lidarr`, says which app grabbed it), at the apps' queues for
+NZBGet downloads, and at the folders left in `downloads/completed`:
+
+| Situation | What it does |
+|---|---|
+| **Junk**: no real video (or audio, for Lidarr) in it, e.g. only an `.exe`, an `.iso`, archives or a sample | Removes it and **blocklists** it in its app, which searches for another release |
+| A good release with extras: samples, programs, disc images, **subtitles in other languages** | Doesn't download those files |
+| **No file list** after 1 hour of trying, or **no progress and no seeds** for 6 hours while downloading | Gives up: removes, blocklists, searches again |
+| **Imported** by its app | Seeds for up to 1 hour or a 1.0 ratio, then removes the torrent and its files |
+| **Finished but not imported** after 12 hours (Deluge or NZBGet) | Gives up: removes, blocklists, searches again |
+| A **leftover folder** in `completed/` that nothing owns or waits for, untouched for a day | Deletes it |
+
+The times are settings on the **Downloads** page, which also shows what's in Deluge right now and,
+day by day, everything it did and why. **Only report what it would do** turns the actions off (the
+test copy always only reports). Blocklisting goes through the app's own queue (remove from the client,
+blocklist), so the app won't grab the same release again. A time spent queued for a slot doesn't count
+as stalled.
+
+It reads Deluge's login (`delugevpn/config/auth`) and the apps' API keys (`sonarr/`, `radarr/`,
+`lidarr/` `config.xml`) through read-only mounts, connects to Deluge's daemon on `${IP_ADDRESS}:58846`,
+and keeps its settings and history in `kometa/downloads.json`. It replaces the old weekly
+`remove_files.py` cron job and `deluge-cleanup-orphaned.py`.
+
 ### **Automated Media Processing**
 Mediabox includes intelligent media processing that automatically triggers when new content is downloaded:
 
@@ -435,8 +461,6 @@ All automation scripts are organized in the `scripts/` directory:
 scripts/
 ├── import.sh                 # Webhook handler for *arr integration
 ├── media_update.py          # Core media processing engine  
-├── remove_files.py          # Download cleanup (Deluge-aware deletion)
-├── deluge-cleanup-orphaned.py # Diagnostic: find/remove Deluge torrents with missing or mismatched files
 ├── audio_repair.py          # One-off: re-download files whose surround audio was flattened by the pre-Nov-2026 converter (nightly batches)
 ├── rotate-logs.sh           # Log rotation utility
 ├── mediabox_config.json     # Configuration file
@@ -453,7 +477,7 @@ The `media_update.py` script is the intelligent core of the Mediabox automation 
 **Key Features:**
 - **Video Processing**: Converts video files to H.264/H.265 MP4 format with subtitle preservation
 - **Audio Processing**: Converts FLAC, WAV, AIFF and other formats to high-quality MP3 (320kbps)
-- **Subtitle Handling**: Extracts PGS subtitles to .sup files for Plex compatibility
+- **Subtitle Handling**: Keeps English subtitles only; extracts English Blu-ray (PGS) subtitles to .sup files for Plex
 - **Batch Processing**: Handles both directory-wide and single-file processing
 - **Metadata Preservation**: Maintains audio tags during conversion
 - **Error Recovery**: Robust error handling with detailed logging
@@ -466,7 +490,7 @@ The `media_update.py` script is the intelligent core of the Mediabox automation 
 **Supported Formats:**
 - **Video Input**: MKV, AVI, MOV, WMV, FLV, M4V, 3GP, WEBM → MP4 output
 - **Audio Input**: FLAC, WAV, AIFF, APE, WV, M4A, OGG, OPUS, WMA → MP3 320kbps output
-- **Subtitles**: PGS subtitle tracks → SUP files for Plex
+- **Subtitles**: English PGS subtitle tracks → SUP files for Plex (other languages are dropped)
 
 ### **Manual Media Processing**
 ```bash
@@ -483,16 +507,8 @@ python3 media_update.py --dir "/path/to/music" --type audio
 
 ### **Media Cleanup & Maintenance**
 ```bash
-# Manual cleanup of duplicate/old downloads (dry-run first)
-cd scripts && python3 remove_files.py --dry-run
-
-# Actually remove files
-cd scripts && python3 remove_files.py
-
-# Find Deluge torrents with missing/mismatched files (e.g. left over from
-# before remove_files.py routed deletions through Deluge) and remove them
-cd scripts && python3 deluge-cleanup-orphaned.py          # dry run
-cd scripts && python3 deluge-cleanup-orphaned.py --remove # actually remove
+# Downloads are cleaned up by Plex Channel Creator (Downloads page, port 8383);
+# "Check now" there runs a pass straight away.
 
 # Manual log rotation
 cd scripts && ./rotate-logs.sh

@@ -51,6 +51,7 @@ import yaml
 from plexapi.server import PlexServer
 
 import channels
+import downloads
 import playlists
 import plexdvr
 
@@ -1853,6 +1854,30 @@ def _jobs_forever():
         time.sleep(JOBS_EVERY)
 
 
+# --------------------------------------------------------------- downloads --
+# Keeps downloads/completed nearly empty and frees stuck download slots
+# (downloads.py). The test copy only records what it would do.
+DOWNLOADS = downloads.Manager(CONFIG, preview=PREVIEW)
+DOWNLOADS_EVERY = int(os.environ.get("DOWNLOADS_EVERY", "300"))
+
+
+def _downloads_forever():
+    time.sleep(90)
+    while True:
+        try:
+            if not DOWNLOADS.set_up():
+                r = DOWNLOADS.run()
+                if r.get("last_error"):
+                    print(f"Downloads check failed: {r['last_error']}", flush=True)
+        except Exception as e:  # noqa: BLE001
+            print(f"Downloads check failed: {type(e).__name__}: {e}", flush=True)
+        time.sleep(DOWNLOADS_EVERY)
+
+
+def downloads_view():
+    return {**DOWNLOADS.view(), "every": DOWNLOADS_EVERY}
+
+
 def delete_test_playlists():
     if not PREVIEW:
         raise ValueError("Only the test copy deletes test playlists")
@@ -1937,7 +1962,7 @@ def run_status():
 PREVIEW_ALLOWED = {"/api/channels/import", "/api/channels/playlists/build", "/api/channels/playlists/delete-test",
                    "/api/channels/apply", "/api/channels/plex", "/api/channels/jobs/run",
                    "/api/channels/save", "/api/channels/apply-one", "/api/channels/delete", "/api/channels/logo",
-                   "/api/channels/contents"}
+                   "/api/channels/contents", "/api/downloads/settings", "/api/downloads/run"}
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -1999,6 +2024,7 @@ class Handler(BaseHTTPRequestHandler):
             "/api/channels/jobs": jobs_status,
             "/api/channels/catalog": catalog,
             "/api/channels/franchise": lambda: franchise_preview(q.get("movies"), q.get("episodes")),
+            "/api/downloads": downloads_view,
         }
         if path in routes:
             return self.handle_safely(routes[path])
@@ -2034,6 +2060,8 @@ class Handler(BaseHTTPRequestHandler):
             "/api/channels/delete": lambda: delete_channel(body.get("number")),
             "/api/channels/logo": lambda: upload_logo(body.get("data"), body.get("filename") or "logo"),
             "/api/channels/contents": lambda: source_contents(body.get("source")),
+            "/api/downloads/settings": lambda: DOWNLOADS.save_settings(body.get("settings") or {}),
+            "/api/downloads/run": lambda: (DOWNLOADS.run(), downloads_view())[1],
         }
         path = urlparse(self.path).path
         if PREVIEW and path in routes and path not in PREVIEW_ALLOWED:
@@ -2057,6 +2085,7 @@ def main():
     if not PREVIEW:
         threading.Thread(target=_fit_slots_forever, daemon=True).start()
     threading.Thread(target=_jobs_forever, daemon=True).start()
+    threading.Thread(target=_downloads_forever, daemon=True).start()
     print(f"Plex Channel Creator on port {PORT}{' (PREVIEW: changes nothing)' if PREVIEW else ''}", flush=True)
     ThreadingHTTPServer(("0.0.0.0", PORT), Handler).serve_forever()
 

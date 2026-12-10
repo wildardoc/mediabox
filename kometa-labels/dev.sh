@@ -2,10 +2,10 @@
 # Run this working copy of the app as a test container (kometa-labels-dev)
 # beside the real one: http://<server>:8384
 #
-# PREVIEW mode: it reads Plex and Tunarr but changes nothing in them, runs no
-# Kometa, and keeps its state in kometa-labels/dev-config/ (a copy of the
-# live kometa/ files, made on first start). Kometa's logs are mounted
-# read-only.
+# PREVIEW mode: it reads Plex, Tunarr, Deluge and the *arr apps but changes
+# nothing in them (downloads are only reported), runs no Kometa, and keeps
+# its state in kometa-labels/dev-config/ (a copy of the live kometa/ files,
+# made on first start). Kometa's logs and the downloads are mounted read-only.
 #
 #   ./dev.sh           build and (re)start
 #   ./dev.sh --fresh   copy the live state again first (drops the test state)
@@ -51,5 +51,11 @@ docker run -d --name "$NAME" --network bridge \
     -v "$DEV_CONFIG:/config" \
     -v "$LIVE/kometa/logs:/config/logs:ro" \
     -v "$LIVE/tunarr/offline_frames.json:/import/offline_frames.json:ro" \
+    -e DELUGE_HOST="$IP" -e ARR_HOST="$IP" \
+    -v "$LIVE/delugevpn/config:/import/deluge:ro" \
+    -v "$LIVE/sonarr:/import/arr/sonarr:ro" \
+    -v "$LIVE/radarr:/import/arr/radarr:ro" \
+    -v "$LIVE/lidarr:/import/arr/lidarr:ro" \
+    -v "$(envval DLDIR)/completed:/downloads/completed:ro" \
     "$NAME" >/dev/null
 echo "Test copy running: http://$IP:$PORT"

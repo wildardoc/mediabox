@@ -112,7 +112,6 @@
 ├── scripts/                   # Organized automation directory
 │   ├── import.sh             # Webhook handler (production ready)
 │   ├── media_update.py       # Media processor (production ready)
-│   ├── remove_files.py       # Media cleanup system (production ready)
 │   ├── rotate-logs.sh        # Log management (production ready)
 │   ├── install-python-packages.sh  # Container dependency installer
 │   ├── mediabox_config.json  # Unified configuration (no duplication)

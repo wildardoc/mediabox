@@ -48,7 +48,8 @@ Logs: `scripts/logs/transcode-worker-<host>.log` (rotated at 10 MB, 5 kept).
   stay unchanged for `TRANSCODE_STALE_AFTER` seconds (default 600). It never compares
   clocks: mercury's NFS mount is `hard`, so its writes freeze while media reboots.
 - After 3 attempts a job goes to `failed/`.
-- cleanup-conversions, audio_repair and remove_files skip files that are locked or queued.
+- cleanup-conversions and audio_repair skip files that are locked or queued. (The download
+  manager only touches `downloads/`, never the library.)
 
 ## Bad releases
 

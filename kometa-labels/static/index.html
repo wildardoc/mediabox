@@ -260,6 +260,19 @@ dialog label { display: block; margin: 10px 0; }
 dialog .bar { justify-content: flex-end; margin-top: 16px; }
 
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
+/* ---- downloads page ---- */
+.dl-form { background: var(--panel); border-radius: 10px; padding: 14px 16px; max-width: 760px; }
+.dl-form .radios { margin: 0 0 12px; }
+.dl-rows { display: grid; gap: 8px; margin-bottom: 14px; }
+.dl-row { display: grid; grid-template-columns: minmax(0, 23em) 6.5em minmax(0, 1fr); gap: 10px; align-items: center; }
+.dl-row input { width: 100%; text-align: right; font-variant-numeric: tabular-nums; }
+.dl-row .muted { font-size: 13px; }
+.dl-day > summary .muted { font-weight: normal; margin-left: 10px; font-size: 13px; }
+.dl-time { width: 1%; white-space: nowrap; color: var(--muted); font-variant-numeric: tabular-nums; }
+.dl-name { font-size: 12.5px; color: var(--muted); word-break: break-word; }
+.dl-fail { color: #f0a08a; }
+tr.dl-err td { background: #2c2020; }
+
 /* ---- phone: the remote-style top bar and a slide-in lineup ---- */
 .tuner, .scrim { display: none; }
 @media (max-width: 860px) {
@@ -331,6 +344,25 @@ dialog .bar { justify-content: flex-end; margin-top: 16px; }
   .row-edit input, .row-edit input.rn { width: 100%; }
   .row-edit label { flex: 1 1 40%; }
   .danger-zone { flex-direction: column; align-items: flex-start; }
+  .dl-form { padding: 12px; }
+  .dl-row { grid-template-columns: minmax(0, 1fr) 6em; }
+  .dl-row > .muted { grid-column: 1 / -1; margin-top: -4px; }
+  /* download tables: one stacked block per row */
+  #dlNow table, .dl-day table { display: block; overflow: visible; }
+  #dlNow thead { display: none; }
+  #dlNow tbody, .dl-day tbody { display: block; }
+  #dlNow tr, .dl-day tr { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 2px 10px;
+    padding: 8px 12px; border-bottom: 1px solid #263549; }
+  #dlNow td, .dl-day td { display: block; padding: 0; border: none; }
+  #dlNow td:first-child { grid-column: 1 / -1; word-break: break-word; }
+  #dlNow td:nth-child(2) { color: var(--muted); }
+  #dlNow td:nth-child(3) { grid-row: 2; grid-column: 1; color: var(--muted); }
+  #dlNow td:nth-child(2) { grid-row: 2; grid-column: 2; }
+  #dlNow td:nth-child(4) { grid-column: 1 / -1; }
+  .dl-day td:nth-child(2) { grid-column: 2; }
+  .dl-day td:nth-child(3) { display: none; }
+  .dl-day td:nth-child(4) { grid-column: 2; }
+  .dl-time { width: auto; }
 
   table { display: block; overflow-x: auto; }
   .bar > h1.grow { flex-basis: 100%; }
@@ -373,7 +405,8 @@ dialog .bar { justify-content: flex-end; margin-top: 16px; }
   <h2 id="listHead">Lists</h2>
   <ul class="nav" id="listNav" aria-labelledby="listHead"></ul>
   <div id="moreNav"></div>
-  <ul class="nav" style="margin-top:12px"><li><button class="plain" data-key="activity:" onclick="go('activity:')">Activity</button></li></ul>
+  <ul class="nav" style="margin-top:12px"><li><button class="plain" data-key="activity:" onclick="go('activity:')">Activity</button></li>
+    <li><button class="plain" data-key="downloads:" onclick="go('downloads:')">Downloads</button></li></ul>
   <div class="rail-foot" id="railFoot"></div>
 </nav>
 
@@ -387,6 +420,18 @@ dialog .bar { justify-content: flex-end; margin-top: 16px; }
   <div id="jobsBox"></div>
   <h2>Lists</h2>
   <div id="statusHere"></div>
+</section>
+
+<section id="downloadsView" hidden>
+  <h1>Downloads</h1>
+  <p class="muted">Keeps the downloads folder nearly empty and frees download slots that are stuck.</p>
+  <div id="dlState"></div>
+  <h2>Settings</h2>
+  <form id="dlForm" class="dl-form" autocomplete="off"></form>
+  <h2>Right now</h2>
+  <div id="dlNow"></div>
+  <h2>What it did</h2>
+  <div id="dlEvents"></div>
 </section>
 
 <section id="listView" hidden>
@@ -643,8 +688,8 @@ function select(value) {
   if (type === "channel") {
     const c = liveOf(+name);
     current = {type, number: +name, name: c ? c.name : name};
-  } else if (["rotation", "activity", "new"].includes(type)) {
-    current = {type, name: {rotation: "Holiday rotation", activity: "Activity", new: "New channel"}[type], info: {}};
+  } else if (["rotation", "activity", "downloads", "new"].includes(type)) {
+    current = {type, name: {rotation: "Holiday rotation", activity: "Activity", downloads: "Downloads", new: "New channel"}[type], info: {}};
   } else {
     const info = type === "list" ? overview.lists.find(l => l.name === name)
                : [...overview.kometa, ...overview.plex].find(p => p.title === name);
@@ -672,12 +717,14 @@ function playlistLine(p) {
 async function showCurrent() {
   msg("");
   const c = current;
-  const view = c.type === "channel" || c.type === "new" ? "chanView" : c.type === "activity" ? "activityView" : "listView";
-  for (const v of ["chanView", "activityView", "listView"]) $(v).hidden = v !== view;
+  const view = c.type === "channel" || c.type === "new" ? "chanView" : c.type === "activity" ? "activityView"
+    : c.type === "downloads" ? "downloadsView" : "listView";
+  for (const v of ["chanView", "activityView", "downloadsView", "listView"]) $(v).hidden = v !== view;
   document.title = `${c.type === "channel" ? c.number + " " : ""}${c.name} · Plex Channel Creator`;
   if (view !== "chanView") { draft = null; dirty = false; renderSavebar(); }
   if (view === "chanView") return showChannel();
   if (view === "activityView") return showActivity();
+  if (view === "downloadsView") return showDownloads();
   if (c.type === "rotation") return showRotation();
   $("copyBtn").hidden = false;
   $("title").textContent = c.name;
@@ -1795,6 +1842,90 @@ async function showActivity() {
   if (chans?.unknown?.length)
     $("jobsBox").insertAdjacentHTML("afterbegin", `<div class="note">In Tunarr but not in the app: ${chans.unknown.map(u => esc(u.number + " " + u.name)).join(", ")}. Re-read the channels to add them.</div>`);
   $("statusHere").innerHTML = `<p class="muted">The lists' updates and Kometa's log are on any list's page.</p>`;
+}
+
+// --------------------------------------------------------------- downloads --
+const DL_DONE = {remove: "Removed after import", give_up: "Gave up, looking for another release",
+                 skip_files: "Skipped extra files", delete_leftover: "Deleted a leftover"};
+const DL_WOULD = {remove: "Would remove", give_up: "Would give up on", skip_files: "Would skip extra files in",
+                  delete_leftover: "Would delete"};
+const DL_FIELDS = [
+  ["seed_hours", "Seed for", "hours", "after its app imports it (0: don't seed)"],
+  ["seed_ratio", "or to a ratio of", "", "whichever comes first, then remove it and its files"],
+  ["no_list_hours", "Give up when there's no file list after", "hours", "of trying"],
+  ["stall_hours", "Give up with no progress and no seeds for", "hours", ""],
+  ["not_imported_hours", "Give up when it's finished but not imported after", "hours", ""],
+  ["leftover_hours", "Delete a leftover folder nothing owns after", "hours", "untouched"],
+];
+let dl = null;
+
+async function showDownloads() {
+  $("dlState").innerHTML = `<p class="muted">Loading…</p>`;
+  dl = await api("/api/downloads");
+  drawDownloads();
+}
+
+function drawDownloads() {
+  const d = dl, s = d.settings;
+  const mode = d.preview ? `<span class="pill wait">Test copy: only reports what it would do</span>`
+    : s.on ? `<span class="pill on">Managing downloads</span>` : `<span class="pill wait">Off: only reports what it would do</span>`;
+  $("dlState").innerHTML = `<div class="bar">${mode}<span class="muted">Checks every ${Math.round(d.every / 60)} minutes.
+      Last check: ${d.last_pass ? when(d.last_pass) : "not yet"}</span><button id="dlCheck">Check now</button></div>` +
+    (d.problem ? `<div class="err"><b>Not set up:</b> ${esc(d.problem)}. See the README's Downloads section.</div>`
+      : d.last_error ? `<div class="err"><b>The last check failed:</b> ${esc(d.last_error)}</div>` : "");
+  $("dlCheck").onclick = () => guarded(async () => {
+    $("dlCheck").disabled = true;
+    dl = await api("/api/downloads/run", {});
+    drawDownloads();
+    msg(dl.last_error ? "The check failed: see above." : "Checked.", dl.last_error ? "err" : "ok");
+  });
+
+  $("dlForm").innerHTML = `
+    <div class="radios">
+      <label><input type="radio" name="dlOn" value="1" ${s.on ? "checked" : ""}> Manage downloads</label>
+      <label><input type="radio" name="dlOn" value="0" ${s.on ? "" : "checked"}> Only report what it would do</label>
+    </div>
+    <div class="dl-rows">${DL_FIELDS.map(([k, label, unit, after]) => {
+      const [lo, hi] = d.limits[k];
+      return `<label class="dl-row"><span>${esc(label)}</span>
+        <input type="number" name="${k}" value="${esc(s[k])}" min="${lo}" max="${hi}" step="${k === "seed_ratio" ? 0.1 : 0.25}" required>
+        <span class="muted">${esc([unit, after].filter(Boolean).join(" "))}</span></label>`;
+    }).join("")}</div>
+    <div class="bar"><button class="primary" type="submit">Save settings</button>
+      <span class="muted">Junk (no real video or audio), programs, disc images, samples and subtitles in other
+      languages are always handled.</span></div>`;
+  $("dlForm").onsubmit = e => {
+    e.preventDefault();
+    const f = new FormData($("dlForm")), settings = {on: f.get("dlOn") === "1"};
+    for (const [k] of DL_FIELDS) settings[k] = f.get(k);
+    guarded(async () => { dl.settings = await api("/api/downloads/settings", {settings}); drawDownloads(); msg("Settings saved."); });
+  };
+
+  const busy = d.now.filter(n => n.action !== "keep" || n.reason !== "downloading");
+  const downloading = d.now.length - busy.length;
+  $("dlNow").innerHTML = !d.now.length ? `<p class="muted">Nothing in Deluge.</p>` :
+    `<p>${plural(d.now.length, "download")} in Deluge${downloading ? `, ${downloading} of them downloading normally` : ""}.</p>` +
+    (busy.length ? `<table><thead><tr><th>Download</th><th>App</th><th>Done</th><th>Status</th></tr></thead><tbody>${busy.map(n =>
+      `<tr><td>${esc(n.name)}</td><td>${esc(n.app || "–")}</td><td>${n.progress}%</td><td>${esc(n.reason)}</td></tr>`).join("")}</tbody></table>` : "");
+
+  const days = new Map();
+  for (const e of [...d.events].reverse()) {
+    const day = new Date(e.ts * 1000).toLocaleDateString(undefined, {weekday: "long", month: "short", day: "numeric"});
+    if (!days.has(day)) days.set(day, []);
+    days.get(day).push(e);
+  }
+  $("dlEvents").innerHTML = !days.size ? `<p class="muted">Nothing yet.</p>` : [...days].slice(0, 14).map(([day, evs]) => {
+    const counts = {};
+    for (const e of evs) { const k = (e.acted ? DL_DONE : DL_WOULD)[e.action]; counts[k] = (counts[k] || 0) + 1; }
+    return `<details class="show dl-day"${day === [...days.keys()][0] ? " open" : ""}><summary>${esc(day)}
+        <span class="muted">${Object.entries(counts).map(([k, n]) => `${esc(k.toLowerCase())}: ${n}`).join(", ")}</span></summary>
+      <table><tbody>${evs.map(e => `<tr${e.error ? ' class="dl-err"' : ""}>
+        <td class="dl-time">${new Date(e.ts * 1000).toLocaleTimeString([], {hour: "numeric", minute: "2-digit"})}</td>
+        <td>${esc((e.acted ? DL_DONE : DL_WOULD)[e.action])}<div class="dl-name">${esc(e.name)}</div></td>
+        <td>${esc(e.app || "")}</td>
+        <td class="muted">${esc(e.reason)}${e.error ? `<div class="dl-fail">Failed: ${esc(e.error)}</div>` : ""}</td></tr>`).join("")}
+      </tbody></table></details>`;
+  }).join("");
 }
 
 // ---------------------------------------------------------------- startup --

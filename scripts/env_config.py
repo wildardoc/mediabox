@@ -4,8 +4,8 @@ Shared environment and config-loading helpers for mediabox automation scripts.
 
 Centralizes .env parsing, mediabox_config.json loading/validation, and
 container-vs-host environment detection so individual scripts (media_update.py,
-remove_files.py, deluge-cleanup-orphaned.py, ...) don't each reimplement their
-own version of "read a value out of .env".
+audio_repair.py, ...) don't each reimplement their own version of "read a
+value out of .env".
 """
 
 import os

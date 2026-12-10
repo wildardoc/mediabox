@@ -613,8 +613,19 @@ services:
       - TUNARR_URL=http://${IP_ADDRESS}:8001
       # Public proxy to Tunarr's logos (Plex won't load images from LAN addresses)
       - TUNARR_LOGO_URL=${TUNARR_LOGO_URL:-}
+      # Download manager (Downloads page): Deluge's RPC and the *arr apps
+      - DELUGE_HOST=${IP_ADDRESS}
+      - ARR_HOST=${IP_ADDRESS}
     volumes:
       - './kometa:/config'
+      # Download manager: Deluge's login and the apps' API keys (read only),
+      # and the finished downloads it cleans up
+      # (folders, not single files: Docker would make a missing file a folder)
+      - './delugevpn/config:/import/deluge:ro'
+      - './sonarr:/import/arr/sonarr:ro'
+      - './radarr:/import/arr/radarr:ro'
+      - './lidarr:/import/arr/lidarr:ro'
+      - '${DLDIR}/completed:/downloads/completed'
     depends_on:
       - plex
     healthcheck:

@@ -3,7 +3,10 @@
 # After Kometa updates: docker compose build --pull kometa-labels
 FROM kometateam/kometa:latest
 
-COPY app.py channels.py playlists.py plexdvr.py /labeler/
+# Deluge's RPC client, for the download manager (the image has no pip of its own)
+RUN pip3 --python /.venv/bin/python3 install --no-cache-dir deluge-client==1.10.2
+
+COPY app.py channels.py downloads.py playlists.py plexdvr.py /labeler/
 COPY static /labeler/static
 
 EXPOSE 8383

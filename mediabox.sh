@@ -999,18 +999,11 @@ else
     echo "✓ Log rotation cron job already exists"
 fi
 
-# Setup media cleanup cron job  
-echo "Setting up automatic media cleanup..."
-CLEANUP_CRON_ENTRY="0 3 * * 1 cd $SCRIPTS_DIR && python3 remove_files.py >> $SCRIPTS_DIR/cleanup_downloads_\$(date +\%Y\%m\%d_\%H\%M\%S).log 2>&1"
-CLEANUP_CRON_COMMENT="# Mediabox media cleanup - runs weekly on Mondays at 3 AM"
-
-# Check if cleanup cron job already exists
-if ! crontab -l 2>/dev/null | grep -q "remove_files.py"; then
-    # Add the cleanup cron job
-    (crontab -l 2>/dev/null; echo "$CLEANUP_CRON_COMMENT"; echo "$CLEANUP_CRON_ENTRY") | crontab -
-    echo "✓ Media cleanup cron job added (runs weekly on Mondays at 3 AM)"
-else
-    echo "✓ Media cleanup cron job already exists"
+# Download cleanup is done by Plex Channel Creator's download manager now
+# (its Downloads page): drop the old weekly remove_files.py cron job
+if crontab -l 2>/dev/null | grep -q "remove_files.py\|download_manager.py"; then
+    crontab -l 2>/dev/null | grep -v "remove_files.py\|download_manager.py\|# Mediabox media cleanup" | crontab -
+    echo "✓ Removed the old download cleanup cron job (Plex Channel Creator's Downloads page does this now)"
 fi
 
 # Setup cache cleanup cron job
@@ -1263,12 +1256,11 @@ echo ""
 echo "Automation features:"
 echo "  - Webhook processing: Automatic media conversion on download"
 echo "  - Log rotation: Weekly compression and cleanup (Sundays at 2 AM)"
-echo "  - Media cleanup: Weekly duplicate/old file removal (Mondays at 3 AM)"
+echo "  - Downloads: Plex Channel Creator's Downloads page (port 8383) removes junk, stalled and imported downloads"
 echo "  - Conversion cleanup: Corrupted/incomplete file cleanup (on boot only)"
 echo ""
 echo "Manual operations:"
 echo "  - Log rotation: cd $SCRIPTS_DIR && ./rotate-logs.sh"
-echo "  - Media cleanup: cd $SCRIPTS_DIR && python3 remove_files.py"
 echo "  - Conversion cleanup: cd $SCRIPTS_DIR && ./cleanup-conversions.sh --live"
 echo "  - Batch conversion: media_update_batch --dir [path] --type [video|audio|both]"
 echo "    (Or directly: cd $SCRIPTS_DIR && python3 media_update.py --dir [path] --type [video|audio|both])"
