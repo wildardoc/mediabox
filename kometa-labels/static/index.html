@@ -260,16 +260,88 @@ dialog label { display: block; margin: 10px 0; }
 dialog .bar { justify-content: flex-end; margin-top: 16px; }
 
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
+/* ---- phone: the remote-style top bar and a slide-in lineup ---- */
+.tuner, .scrim { display: none; }
 @media (max-width: 860px) {
-  body { grid-template-columns: 1fr; }
-  .rail { height: auto; position: static; max-height: 46vh; }
-  main { padding: 20px 16px 140px; }
-  .savebar { left: 0; padding: 10px 16px; }
-  .hero { grid-template-columns: 1fr; }
-  .num-in { font-size: 64px; } .name-in { font-size: 32px; }
-  .tiles { grid-template-columns: 1fr; }
-  .src, .src.no-weight { grid-template-columns: 1fr auto; }
+  body { display: block; height: auto; }
+  input, select, textarea { font-size: 16px; } /* keeps iOS from zooming in on focus */
+
+  .tuner { display: flex; align-items: center; gap: 4px; position: sticky; top: 0; z-index: 10;
+    height: 56px; padding: 0 6px 0 4px; padding-top: env(safe-area-inset-top);
+    background: var(--rail); border-bottom: 1px solid #0b1117; }
+  .tuner button { all: unset; box-sizing: border-box; width: 44px; height: 44px; display: grid; place-items: center;
+    border-radius: 8px; color: var(--muted); cursor: pointer; -webkit-tap-highlight-color: transparent; }
+  .tuner button:active { background: var(--raised); color: var(--text); }
+  .tuner button:focus-visible { outline: 2px solid var(--amber); outline-offset: -2px; }
+  .tuner button:disabled { opacity: .3; cursor: default; }
+  .t-now { flex: 1; min-width: 0; display: flex; align-items: baseline; gap: 10px; padding-left: 2px; }
+  .t-now .n { font: 700 30px/1 var(--cond); color: var(--amber); font-variant-numeric: tabular-nums; }
+  .t-now .off { color: var(--muted); }
+  .t-now .nm { font: 600 20px/1.1 var(--cond); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .t-flip { display: flex; border-left: 1px solid #1d2a37; padding-left: 4px; }
+  .t-flip[hidden] { display: none !important; }
+
+  .rail { position: fixed; z-index: 30; inset: 0 auto 0 0; width: min(86vw, 320px); height: 100dvh; max-height: none;
+    transform: translateX(-102%); transition: transform .22s ease; box-shadow: 12px 0 32px rgba(0, 0, 0, .45);
+    padding-bottom: env(safe-area-inset-bottom); visibility: hidden; }
+  body.nav-open .rail { transform: none; visibility: visible; }
+  body.nav-open { overflow: hidden; }
+  .scrim { display: block; position: fixed; inset: 0; z-index: 25; background: rgba(5, 9, 13, .6); }
+  .nav button { padding: 9px 10px; }
+  .nav .plain { padding: 9px 10px 9px 14px; font-size: 15px; }
+  .rail summary { padding: 10px; font-size: 14px; }
+
+  main { padding: 16px 16px 150px; }
+  h1, .h1 { font-size: 30px; }
+  main h2 { margin-top: 26px; }
+
+  /* logo and number share a row; the name and status run full width below */
+  .hero { grid-template-columns: 112px minmax(0, 1fr); gap: 10px 16px; align-items: end; }
+  .hero > div, .ident { display: contents; }
+  .logo-tile { width: 112px; border-radius: 8px; }
+  .num-in { grid-column: 2; width: 100%; font-size: 64px; line-height: .85; }
+  .name-in { grid-column: 1 / -1; font-size: 32px; }
+  .state { grid-column: 1 / -1; margin-top: 0; }
+
+  /* title across the top; order, weight and the move/remove buttons share the row below */
+  .src { grid-template-columns: minmax(0, 1fr) 76px auto; row-gap: 8px; gap: 8px; padding: 10px; }
+  .src.no-weight { grid-template-columns: minmax(0, 1fr) auto; }
   .src .kind, .src .src-n { display: none; }
+  .src .src-open { grid-column: 1 / -1; }
+  .src button.icon { padding: 9px 10px; }
+  .note .bar > span[style*="flex"], .ok .bar > span[style*="flex"] { flex: 1 1 100% !important; }
+  .contents { padding: 10px 10px 12px; }
+  .contents input[type=search] { width: 100%; }
+  .tree .it { padding-top: 6px; padding-bottom: 6px; }
+  .tree .d { display: none; }
+
+  .adder { padding: 12px 10px; }
+  .adder .seg { display: flex; width: 100%; }
+  .adder .seg button { flex: 1; padding: 8px 4px; }
+  .adder .row > *, .adder label { flex: 1 1 100%; }
+  .adder input[type=search], .adder input[type=text] { min-width: 0; width: 100%; }
+  .cal-mode.seg, .seg { max-width: 100%; }
+  .seg button { padding: 8px 10px; }
+  .tiles { grid-template-columns: 1fr; }
+  .fields > label { flex: 1 1 140px; }
+  .fields select { width: 100%; }
+  .cal button.row { grid-template-columns: 12px minmax(0, 1fr) auto; }
+  .cal .c-dates { grid-column: 2; grid-row: 2; }
+  .cal .c-n { grid-row: 1 / 3; grid-column: 3; }
+  .row-edit input, .row-edit input.rn { width: 100%; }
+  .row-edit label { flex: 1 1 40%; }
+  .danger-zone { flex-direction: column; align-items: flex-start; }
+
+  table { display: block; overflow-x: auto; }
+  .bar > h1.grow { flex-basis: 100%; }
+
+  .savebar { left: 0; padding: 10px 12px calc(10px + env(safe-area-inset-bottom)); flex-wrap: wrap; gap: 8px; }
+  .savebar .what { flex: 1 1 100%; font-size: 13px; }
+  .savebar button { flex: 1; padding: 10px 8px; }
+  .savebar button.quiet { flex: 0 0 auto; }
+  #toasts { left: 12px; right: 12px; bottom: 120px; max-width: none; }
+  dialog { width: calc(100vw - 24px); max-width: none; padding: 18px 16px; }
+  dialog input[size] { width: 100%; }
 }
 @media print {
   body { display: block; background: white; color: black; }
@@ -279,7 +351,18 @@ dialog .bar { justify-content: flex-end; margin-top: 16px; }
 </style>
 </head>
 <body>
-<nav class="rail" aria-label="Channels and lists">
+<header class="tuner" id="tuner">
+  <button class="t-menu" id="tMenu" aria-label="Show channels and lists" aria-expanded="false" aria-controls="rail">
+    <svg width="22" height="22" viewBox="0 0 22 22" aria-hidden="true"><path d="M3 6h16M3 11h16M3 16h16" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
+  </button>
+  <div class="t-now" id="tNow"></div>
+  <div class="t-flip" id="tFlip">
+    <button id="tUp" aria-label="Previous channel"><svg width="18" height="18" viewBox="0 0 18 18" aria-hidden="true"><path d="M4 11l5-5 5 5" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
+    <button id="tDown" aria-label="Next channel"><svg width="18" height="18" viewBox="0 0 18 18" aria-hidden="true"><path d="M4 7l5 5 5-5" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
+  </div>
+</header>
+<div class="scrim" id="scrim" hidden></div>
+<nav class="rail" id="rail" aria-label="Channels and lists">
   <div class="brand">
     <svg width="30" height="30" viewBox="0 0 30 30" aria-hidden="true"><rect x="2" y="7" width="26" height="18" rx="3" fill="none" stroke="#e9a23b" stroke-width="2"/><path d="M10 2l5 5 5-5" fill="none" stroke="#e9a23b" stroke-width="2" stroke-linecap="round"/><circle cx="23" cy="20" r="1.6" fill="#e9a23b"/></svg>
     <b>Plex Channel Creator</b>
@@ -521,7 +604,40 @@ function markNav() {
     if (on) { b.setAttribute("aria-current", "page"); const d = b.closest("details"); if (d) d.open = true; }
     else b.removeAttribute("aria-current");
   });
+  drawTuner();
 }
+
+// ---- phone: top bar with channel up/down, and the lineup as a slide-in menu ----
+const phone = matchMedia("(max-width: 860px)");
+function drawTuner() {
+  const isChan = current?.type === "channel", c = isChan ? liveOf(current.number) : null;
+  const off = c && (!c.live.exists || c.live.hidden);
+  $("tNow").innerHTML = isChan
+    ? `<span class="n${off ? " off" : ""}">${current.number}</span><span class="nm">${esc(c ? c.name : current.name)}</span>`
+    : `<span class="nm">${esc(current?.name || "")}</span>`;
+  const list = chans?.channels || [], i = isChan ? list.findIndex(x => x.number === current.number) : -1;
+  $("tFlip").hidden = i < 0;
+  $("tUp").disabled = i <= 0;
+  $("tDown").disabled = i < 0 || i >= list.length - 1;
+}
+function flip(by) {
+  const list = chans?.channels || [], i = list.findIndex(x => x.number === current?.number);
+  if (list[i + by]) go("channel:" + list[i + by].number);
+}
+function openNav(open) {
+  document.body.classList.toggle("nav-open", open);
+  $("scrim").hidden = !open;
+  $("tMenu").setAttribute("aria-expanded", open);
+  document.querySelector("main").inert = open;
+  if (open) (document.querySelector('.rail [aria-current="page"]') || document.querySelector(".rail button"))?.focus({preventScroll: false});
+  else if (phone.matches) $("tMenu").focus();
+}
+$("tMenu").onclick = () => openNav(true);
+$("scrim").onclick = () => openNav(false);
+$("tUp").onclick = () => flip(-1);
+$("tDown").onclick = () => flip(1);
+document.addEventListener("keydown", e => { if (e.key === "Escape" && document.body.classList.contains("nav-open")) openNav(false); });
+phone.addEventListener("change", () => { if (!phone.matches) openNav(false); });
 function select(value) {
   const i = value.indexOf(":"), type = value.slice(0, i), name = value.slice(i + 1);
   if (type === "channel") {
@@ -538,6 +654,8 @@ function select(value) {
   markNav();
 }
 async function go(key) {
+  if (document.body.classList.contains("nav-open")) { document.body.classList.remove("nav-open"); $("scrim").hidden = true;
+    $("tMenu").setAttribute("aria-expanded", "false"); document.querySelector("main").inert = false; }
   if (dirty && !await ask("Leave without saving?", `Your changes to <b>${esc(draft.name || "this channel")}</b> haven't been saved.`, "Discard changes", true)) return;
   dirty = false;
   select(key);
