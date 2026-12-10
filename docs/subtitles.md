@@ -49,8 +49,8 @@ while), and while its converter is sending a file back the link is full: reading
 remux just for its sound took 21 minutes. So mercury never reads whole videos for this.
 media's worker extracts the English audio track of the next 4 queued files into
 `.subtitle-queue/audio/<job id>.ogg` (16 kHz mono Opus, about 10 MB per episode; about
-80 seconds of one core at nice 19 for a 4.7 GB remux, from local disk, so it doesn't wait
-for the busy check), or writes `<job id>.none` when the file already has what it needs.
+80 seconds of one core at nice 19 for a 4.7 GB remux; it waits while Plex or Tunarr has
+viewers, since reading whole files from the pool competes with playback), or writes `<job id>.none` when the file already has what it needs.
 Mercury only takes jobs whose audio is ready. Each host decides for itself from
 `/proc/mounts` whether the media folder is a network mount (`SUBTITLE_REMOTE_LIBRARY`
 overrides). If media hasn't prepared anything for 15 minutes (its worker is down), mercury

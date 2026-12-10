@@ -23,7 +23,8 @@ Slow network link: a host that sees the library over NFS/SMB (mercury) does
 not read whole videos for their audio. A host with the library on local disk
 (media) extracts each queued file's English audio track ahead of time into
 .subtitle-queue/audio/<job id>.ogg (Opus, ~15 MB/hour; reading a file
-locally is cheap, so this doesn't wait for the busy check) and the network
+locally is cheap on CPU but not on the disks, so it waits while Plex or Tunarr
+has viewers) and the network
 host only takes jobs whose audio is ready. If no local host has done that for
 PREP_STALE seconds, the network host reads the video itself.
 
@@ -435,13 +436,30 @@ class Worker:
                                  f"({os.path.getsize(self.audio_file(jid)) / 1e6:.0f} MB, {time.time() - t0:.0f}s)")
                     continue
             except Exception as e:  # noqa: BLE001 - the worker will hit (and report) it itself
+                if self.stop:
+                    return                      # cut off by a restart: try again next time
                 logging.warning(f"Audio prep failed for {job['rel_path']}: {e}")
             open(self.no_audio_mark(jid), 'w').close()
+
+    def viewers(self):
+        """Plex/Tunarr viewers (audio prep reads whole files: it waits for them
+        too, even though it doesn't wait for this host's conversions)."""
+        try:
+            import busy_guard
+            return busy_guard.busy_reasons()
+        except Exception as e:  # noqa: BLE001 - can't tell: assume busy
+            return [f"busy check failed: {e}"]
 
     def prep_loop(self):
         while not self.stop:
             try:
-                self.prep_once()
+                if self.viewers():
+                    # keep the heartbeat so the network host waits rather than
+                    # reading whole videos itself
+                    with open(os.path.join(self.adir, f".prep-{self.host}"), 'w') as f:
+                        f.write(str(time.time()))
+                else:
+                    self.prep_once()
             except Exception:  # noqa: BLE001
                 logging.exception("Audio prep")
             time.sleep(POLL)
