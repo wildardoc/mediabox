@@ -273,6 +273,23 @@ dialog .bar { justify-content: flex-end; margin-top: 16px; }
 .dl-fail { color: #f0a08a; }
 tr.dl-err td { background: #2c2020; }
 
+/* ---- music page ---- */
+.mu-search { display: flex; gap: 8px; max-width: 560px; margin-bottom: 10px; }
+.mu-search input { flex: 1; min-width: 0; }
+.mu-albums { list-style: none; padding: 0; margin: 0 0 8px; display: grid; gap: 6px; max-width: 760px; }
+.mu-album { display: grid; grid-template-columns: 56px minmax(0, 1fr) auto; gap: 12px; align-items: center;
+  background: var(--panel); border-radius: 8px; padding: 6px 10px 6px 6px; }
+.mu-album img, .mu-album .mu-blank { width: 56px; height: 56px; border-radius: 4px; object-fit: cover; background: var(--raised); }
+.mu-album .t { font-weight: 600; overflow-wrap: anywhere; }
+.mu-album .muted { font-size: 13px; }
+.mu-why { font-size: 13px; color: var(--muted); }
+.plainlist { list-style: none; padding: 0; margin: 0 0 12px; display: grid; gap: 8px; max-width: 760px; }
+@media (max-width: 860px) {
+  .mu-album { grid-template-columns: 48px minmax(0, 1fr); }
+  .mu-album img, .mu-album .mu-blank { width: 48px; height: 48px; }
+  .mu-album > :last-child { grid-column: 2; justify-self: start; }
+}
+
 /* ---- phone: the remote-style top bar and a slide-in lineup ---- */
 .tuner, .scrim { display: none; }
 @media (max-width: 860px) {
@@ -406,7 +423,8 @@ tr.dl-err td { background: #2c2020; }
   <ul class="nav" id="listNav" aria-labelledby="listHead"></ul>
   <div id="moreNav"></div>
   <ul class="nav" style="margin-top:12px"><li><button class="plain" data-key="activity:" onclick="go('activity:')">Activity</button></li>
-    <li><button class="plain" data-key="downloads:" onclick="go('downloads:')">Downloads</button></li></ul>
+    <li><button class="plain" data-key="downloads:" onclick="go('downloads:')">Downloads</button></li>
+    <li><button class="plain" data-key="music:" onclick="go('music:')">Music</button></li></ul>
   <div class="rail-foot" id="railFoot"></div>
 </nav>
 
@@ -432,6 +450,23 @@ tr.dl-err td { background: #2c2020; }
   <div id="dlNow"></div>
   <h2>What it did</h2>
   <div id="dlEvents"></div>
+</section>
+
+<section id="musicView" hidden>
+  <h1>Music</h1>
+  <h2>Add an album</h2>
+  <p class="muted">Just that album: its artist goes into Lidarr with nothing else wanted.</p>
+  <form id="muSearch" class="mu-search" role="search" autocomplete="off">
+    <input id="muQ" type="search" placeholder="Album or artist, e.g. Wreck-It Ralph" aria-label="Album to look for">
+    <button class="primary" type="submit">Search</button>
+  </form>
+  <div id="muResults" aria-live="polite"></div>
+  <h2>New artists</h2>
+  <div id="muState"></div>
+  <form id="muForm" class="dl-form" autocomplete="off"></form>
+  <div id="muNext"></div>
+  <h3>Added</h3>
+  <div id="muAdded"></div>
 </section>
 
 <section id="listView" hidden>
@@ -688,8 +723,9 @@ function select(value) {
   if (type === "channel") {
     const c = liveOf(+name);
     current = {type, number: +name, name: c ? c.name : name};
-  } else if (["rotation", "activity", "downloads", "new"].includes(type)) {
-    current = {type, name: {rotation: "Holiday rotation", activity: "Activity", downloads: "Downloads", new: "New channel"}[type], info: {}};
+  } else if (["rotation", "activity", "downloads", "music", "new"].includes(type)) {
+    current = {type, name: {rotation: "Holiday rotation", activity: "Activity", downloads: "Downloads", music: "Music",
+                            new: "New channel"}[type], info: {}};
   } else {
     const info = type === "list" ? overview.lists.find(l => l.name === name)
                : [...overview.kometa, ...overview.plex].find(p => p.title === name);
@@ -718,13 +754,14 @@ async function showCurrent() {
   msg("");
   const c = current;
   const view = c.type === "channel" || c.type === "new" ? "chanView" : c.type === "activity" ? "activityView"
-    : c.type === "downloads" ? "downloadsView" : "listView";
-  for (const v of ["chanView", "activityView", "downloadsView", "listView"]) $(v).hidden = v !== view;
+    : c.type === "downloads" ? "downloadsView" : c.type === "music" ? "musicView" : "listView";
+  for (const v of ["chanView", "activityView", "downloadsView", "musicView", "listView"]) $(v).hidden = v !== view;
   document.title = `${c.type === "channel" ? c.number + " " : ""}${c.name} · Plex Channel Creator`;
   if (view !== "chanView") { draft = null; dirty = false; renderSavebar(); }
   if (view === "chanView") return showChannel();
   if (view === "activityView") return showActivity();
   if (view === "downloadsView") return showDownloads();
+  if (view === "musicView") return showMusic();
   if (c.type === "rotation") return showRotation();
   $("copyBtn").hidden = false;
   $("title").textContent = c.name;
@@ -1926,6 +1963,91 @@ function drawDownloads() {
         <td class="muted">${esc(e.reason)}${e.error ? `<div class="dl-fail">Failed: ${esc(e.error)}</div>` : ""}</td></tr>`).join("")}
       </tbody></table></details>`;
   }).join("");
+}
+
+// ------------------------------------------------------------------- music --
+let mu = null;
+
+async function showMusic() {
+  $("muState").innerHTML = `<p class="muted">Loading…</p>`;
+  $("muSearch").onsubmit = e => { e.preventDefault(); guarded(searchAlbums); };
+  mu = await api("/api/music");
+  drawMusic();
+}
+
+async function searchAlbums() {
+  const q = $("muQ").value.trim();
+  if (q.length < 2) return;
+  $("muResults").innerHTML = `<p class="muted">Looking…</p>`;
+  const found = await api("/api/music/search?q=" + encodeURIComponent(q));
+  if (!found.length) { $("muResults").innerHTML = `<p class="muted">Nothing found for “${esc(q)}”. Try fewer words, or the artist's name.</p>`; return; }
+  $("muResults").innerHTML = `<ul class="mu-albums">${found.map((a, i) => {
+    const kind = [a.type, ...a.secondary].filter(Boolean).join(", ").toLowerCase();
+    const state = !a.in_lidarr ? "" : a.have && a.have >= a.tracks ? "In your library"
+      : a.monitored ? `Wanted in Lidarr${a.have ? ` (${a.have} of ${a.tracks} tracks)` : ", not found yet"}` : "In Lidarr, not wanted";
+    const done = a.in_lidarr && a.have && a.have >= a.tracks;
+    return `<li class="mu-album">${a.cover ? `<img src="${esc(a.cover)}" alt="" loading="lazy" referrerpolicy="no-referrer">` : `<span class="mu-blank"></span>`}
+      <div><div class="t">${esc(a.title)}</div><div class="muted">${esc(a.artist || "")}${a.year ? " · " + esc(a.year) : ""}${kind ? " · " + esc(kind) : ""}</div>
+        ${state ? `<div class="muted">${esc(state)}</div>` : ""}</div>
+      ${done ? "" : `<button data-i="${i}">${a.in_lidarr && a.monitored ? "Search again" : "Add album"}</button>`}</li>`;
+  }).join("")}</ul>`;
+  for (const b of $("muResults").querySelectorAll("button[data-i]")) b.onclick = () => guarded(async () => {
+    b.disabled = true;
+    const a = found[+b.dataset.i];
+    const r = await api("/api/music/album", {id: a.id});
+    mu = r; drawMusic();
+    b.textContent = "Added";
+    msg(r.message);
+  });
+}
+
+function drawMusic() {
+  const d = mu, s = d.settings;
+  const mode = d.preview ? `<span class="pill wait">Test copy: only shows who it would add</span>`
+    : s.on ? `<span class="pill on">Adding ${plural(s.per_week, "artist")} a week</span>` : `<span class="pill wait">Off</span>`;
+  $("muState").innerHTML = `<p class="muted">Once a week, artists similar to the ${esc(s.genre || "")} artists you play most and rate
+      highest in Plexamp are added to Lidarr, with only their latest album wanted plus anything new they release.
+      An artist you delete in Lidarr isn't suggested again.</p>
+    <div class="bar">${mode}<span class="muted">${d.added.length ? `Last added ${when(d.added[0].at)}. ` : ""}${s.on && d.next_run && !d.preview
+        ? `Next on ${new Date(d.next_run * 1000).toLocaleDateString(undefined, {weekday: "long", month: "short", day: "numeric"})}.` : ""}</span>
+      <button id="muLook">Show who's next</button>${!d.preview && s.on ? `<button id="muNow">Add them now</button>` : ""}</div>` +
+    (d.last_error ? `<div class="err"><b>The last run failed:</b> ${esc(d.last_error)}</div>` : "");
+  $("muLook").onclick = () => guarded(async () => {
+    $("muLook").disabled = true; $("muNext").innerHTML = `<p class="muted">Working it out (about a minute)…</p>`;
+    mu = await api("/api/music/preview", {}); drawMusic();
+  });
+  if ($("muNow")) $("muNow").onclick = () => guarded(async () => {
+    if (!await ask("Add the next artists now?", `Adds ${plural(s.per_week, "artist")} to Lidarr now; the weekly run then waits another week.`, "Add them")) return;
+    $("muNow").disabled = true; $("muNext").innerHTML = `<p class="muted">Adding…</p>`;
+    mu = await api("/api/music/run", {}); drawMusic(); msg("Added.");
+  });
+
+  $("muForm").innerHTML = `
+    <div class="radios">
+      <label><input type="radio" name="muOn" value="1" ${s.on ? "checked" : ""}> Add new artists every week</label>
+      <label><input type="radio" name="muOn" value="0" ${s.on ? "" : "checked"}> Don't</label>
+    </div>
+    <div class="dl-rows">
+      <label class="dl-row"><span>Artists a week</span>
+        <input type="number" name="per_week" value="${esc(s.per_week)}" min="${d.limits.per_week[0]}" max="${d.limits.per_week[1]}" step="1" required>
+        <span class="muted"></span></label>
+      <label class="dl-row"><span>Genre</span><input type="text" name="genre" value="${esc(s.genre)}" style="text-align:left">
+        <span class="muted">among an artist's top three genres (empty: any)</span></label>
+    </div>
+    <div class="bar"><button class="primary" type="submit">Save settings</button></div>`;
+  $("muForm").onsubmit = e => {
+    e.preventDefault();
+    const f = new FormData($("muForm"));
+    const settings = {on: f.get("muOn") === "1", per_week: f.get("per_week"), genre: f.get("genre")};
+    guarded(async () => { mu.settings = await api("/api/music/settings", {settings}); drawMusic(); msg("Settings saved."); });
+  };
+
+  const row = a => `<li><b>${esc(a.name)}</b>${a.at ? ` <span class="muted">${when(a.at)}</span>` : ""}
+    <div class="mu-why">Like ${esc((a.because || []).join(", "))}</div></li>`;
+  $("muNext").innerHTML = d.next.length ? `<h3>Next up</h3><ul class="plainlist">${d.next.map(row).join("")}</ul>` : "";
+  $("muAdded").innerHTML = (d.added.length ? `<ul class="plainlist">${d.added.map(row).join("")}</ul>` : `<p class="muted">No artists yet.</p>`) +
+    (d.albums.length ? `<h3>Albums</h3><ul class="plainlist">${d.albums.map(a =>
+      `<li><b>${esc(a.title)}</b> <span class="muted">${esc(a.artist || "")} · ${when(a.at)}</span></li>`).join("")}</ul>` : "");
 }
 
 // ---------------------------------------------------------------- startup --

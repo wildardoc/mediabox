@@ -223,6 +223,15 @@ by hand: the app overwrites changes made in Tunarr.
   episodes, converted files) and has Tunarr re-copy it; after Kometa's run Tunarr re-copies Kometa's
   playlists; at 04:15 seasonal channels are switched on or off and calendar channels move to that day's lists. The **Activity** page shows what it did.
 
+Channels stream in Tunarr's normal mode (`hls`): every program and the filler between them is
+re-encoded to the same 1080p H.264/AAC, using 3-4 cores per channel being watched (the converter and
+the Whisper worker pause while anyone watches). The direct modes were tried and dropped: the stream
+changes size and frame rate at every program change, where Plex's Live TV gives up, and some files
+can't be passed through at all. Plex helps by waiting 60 seconds for a channel to start (Settings >
+Transcoder) and by doing its thumbnails, intro/credits detection and loudness analysis only in its
+2-6 AM maintenance window, not as files arrive. media also caps the ZFS cache at 12 GB
+(`/etc/modprobe.d/zfs-arc.conf`) with `vm.swappiness=10`, so Tunarr and Plex aren't pushed into swap.
+
 Logos uploaded in the app are served to Plex through `TUNARR_LOGO_URL` (a public address that proxies
 Tunarr's `/images/uploads/`), because Plex won't load pictures from a LAN address. To try changes to the
 app without touching the real channels, run `kometa-labels/dev.sh`: a test copy on port 8384 that only
@@ -253,6 +262,21 @@ It reads Deluge's login (`delugevpn/config/auth`) and the apps' API keys (`sonar
 `lidarr/` `config.xml`) through read-only mounts, connects to Deluge's daemon on `${IP_ADDRESS}:58846`,
 and keeps its settings and history in `kometa/downloads.json`. It replaces the old weekly
 `remove_files.py` cron job and `deluge-cleanup-orphaned.py`.
+
+### **Music (Plex Channel Creator's Music page)**
+Lidarr keeps **albums only**: its "Albums" metadata profile (studio albums and soundtracks; no singles,
+EPs, live albums, remixes or compilations) is on every artist and is the default for new ones. Albums
+already on disk stay, whatever their type.
+
+- **New artists, once a week**: the artists played most in Plexamp over the last year and those with
+  tracks rated 4-5 stars are the starting points, kept to one genre (default country: it must be among
+  an artist's top three genres in Lidarr). ListenBrainz's similar-artists data (free, no account) suggests
+  others; the best few not in Lidarr (default 5) are added with only their latest album wanted, plus
+  what they release from now on. **Show who's next** lists the next picks and why; **Add them now** runs
+  it early. An artist deleted in Lidarr isn't suggested again. State: `kometa/music.json`.
+- **Add an album**: search Lidarr's catalogue and add just that album; its artist is added with nothing
+  else wanted. An album Lidarr already wants but hasn't found is set to accept any edition and searched
+  again.
 
 ### **Subtitles (Bazarr)**
 The installer creates the Bazarr container but its settings are made in Bazarr's own page

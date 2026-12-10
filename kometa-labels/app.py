@@ -52,6 +52,7 @@ from plexapi.server import PlexServer
 
 import channels
 import downloads
+import music
 import playlists
 import plexdvr
 
@@ -1878,6 +1879,25 @@ def downloads_view():
     return {**DOWNLOADS.view(), "every": DOWNLOADS_EVERY}
 
 
+# ------------------------------------------------------------------- music --
+# New artists from what's played in Plexamp, once a week, and albums added
+# one at a time (music.py). The test copy only shows who it would add.
+MUSIC = music.Manager(CONFIG, PLEX_URL, PLEX_TOKEN, preview=PREVIEW)
+
+
+def _music_forever():
+    time.sleep(300)
+    while True:
+        try:
+            if MUSIC.due() and not PREVIEW:
+                v = MUSIC.run()
+                print(f"Music: added {len([a for a in v['added'] if time.time() - a['at'] < 600])} artist(s)"
+                      + (f"; {v['last_error']}" if v.get("last_error") else ""), flush=True)
+        except Exception as e:  # noqa: BLE001
+            print(f"Music run failed: {type(e).__name__}: {e}", flush=True)
+        time.sleep(3600)
+
+
 def delete_test_playlists():
     if not PREVIEW:
         raise ValueError("Only the test copy deletes test playlists")
@@ -1962,7 +1982,8 @@ def run_status():
 PREVIEW_ALLOWED = {"/api/channels/import", "/api/channels/playlists/build", "/api/channels/playlists/delete-test",
                    "/api/channels/apply", "/api/channels/plex", "/api/channels/jobs/run",
                    "/api/channels/save", "/api/channels/apply-one", "/api/channels/delete", "/api/channels/logo",
-                   "/api/channels/contents", "/api/downloads/settings", "/api/downloads/run"}
+                   "/api/channels/contents", "/api/downloads/settings", "/api/downloads/run",
+                   "/api/music/settings", "/api/music/preview", "/api/music/run", "/api/music/album"}
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -2025,6 +2046,8 @@ class Handler(BaseHTTPRequestHandler):
             "/api/channels/catalog": catalog,
             "/api/channels/franchise": lambda: franchise_preview(q.get("movies"), q.get("episodes")),
             "/api/downloads": downloads_view,
+            "/api/music": MUSIC.view,
+            "/api/music/search": lambda: MUSIC.search(q.get("q")),
         }
         if path in routes:
             return self.handle_safely(routes[path])
@@ -2062,6 +2085,10 @@ class Handler(BaseHTTPRequestHandler):
             "/api/channels/contents": lambda: source_contents(body.get("source")),
             "/api/downloads/settings": lambda: DOWNLOADS.save_settings(body.get("settings") or {}),
             "/api/downloads/run": lambda: (DOWNLOADS.run(), downloads_view())[1],
+            "/api/music/settings": lambda: MUSIC.save_settings(body.get("settings") or {}),
+            "/api/music/preview": lambda: MUSIC.run(add=False),
+            "/api/music/run": lambda: MUSIC.run(),
+            "/api/music/album": lambda: MUSIC.add_album(body.get("id")),
         }
         path = urlparse(self.path).path
         if PREVIEW and path in routes and path not in PREVIEW_ALLOWED:
@@ -2086,6 +2113,7 @@ def main():
         threading.Thread(target=_fit_slots_forever, daemon=True).start()
     threading.Thread(target=_jobs_forever, daemon=True).start()
     threading.Thread(target=_downloads_forever, daemon=True).start()
+    threading.Thread(target=_music_forever, daemon=True).start()
     print(f"Plex Channel Creator on port {PORT}{' (PREVIEW: changes nothing)' if PREVIEW else ''}", flush=True)
     ThreadingHTTPServer(("0.0.0.0", PORT), Handler).serve_forever()
 

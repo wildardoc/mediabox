@@ -459,7 +459,13 @@ def build_schedule(ch, t, prefix="", log=print):
     return schedule, hashlib.sha1(json.dumps(signature).encode()).hexdigest()[:12]
 
 
-STREAM_MODE = "hls_direct_v2"
+# Tunarr's normal mode: every program (and the filler between them) is
+# re-encoded to the same 1080p H.264/AAC, so Plex sees one steady stream.
+# The direct modes (hls_direct_v2) were tried on 2026-12-10 and dropped: the
+# stream changes size and frame rate at each program change (Plex's Live TV
+# gave up there), and some files can't be passed through at all ("sample rate
+# not set": an empty stream, a failed tune).
+STREAM_MODE = "hls"
 
 
 def find_or_create_channel(t, number, name, hidden=False, channel_id=None, log=print):
