@@ -595,6 +595,11 @@ class Worker:
                 tq.requeue(self.qdir, running, 'worker stopped', count_attempt=False)
                 logging.info("Stopped; job handed back")
             except Exception as e:  # noqa: BLE001
+                if self.stop:
+                    # systemd stops our ffmpeg along with us: not the file's fault
+                    tq.requeue(self.qdir, running, 'worker stopped', count_attempt=False)
+                    logging.info("Stopped; job handed back")
+                    continue
                 logging.exception(f"✘ {job['rel_path']}")
                 job['attempts'] = int(job.get('attempts', 0)) + 1
                 if job['attempts'] >= 2:
