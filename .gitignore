@@ -129,3 +129,5 @@ scripts/library_*.txt
 
 # Test copy of the Kometa Lists app (kometa-labels/dev.sh)
 /kometa-labels/dev-config/
+scripts/download_manager_state.json
+scripts/.download_manager.lock
