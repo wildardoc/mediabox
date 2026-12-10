@@ -27,6 +27,11 @@ locally is cheap, so this doesn't wait for the busy check) and the network
 host only takes jobs whose audio is ready. If no local host has done that for
 PREP_STALE seconds, the network host reads the video itself.
 
+Bazarr: after writing a subtitle the worker leaves a note in
+.subtitle-queue/bazarr/, and media (which can read Bazarr's API key) asks
+Bazarr to rescan that show or movie from disk, so it stops looking for what
+Whisper made (and can't replace it with a download before its daily scan).
+
 Settings (environment or .env):
   SUBTITLE_DEVICE           cuda | cpu (default: cuda if an NVIDIA GPU works)
   SUBTITLE_THREADS          CPU threads (default 8)
@@ -35,13 +40,17 @@ Settings (environment or .env):
   SUBTITLE_FULL_AFTER_DAYS  default 7
   SUBTITLE_BUSY_GUARD       true/false
   SUBTITLE_REMOTE_LIBRARY   true/false (default: whether the media folder is a network mount)
+  BAZARR_URL                default http://media.lan:6767
+  BAZARR_API_KEY            default: read from bazarr/config/config.yaml (media only)
 """
 
 import argparse
+import hashlib
 import json
 import logging
 import logging.handlers
 import os
+import re
 import signal
 import sys
 import threading
@@ -95,6 +104,70 @@ def is_network_path(path):
         return fstype in NETWORK_FS
     except OSError:
         return False
+
+
+# ------------------------------------------------------------ Bazarr
+
+MEDIABOX_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+
+
+def bazarr_key():
+    key = setting('BAZARR_API_KEY', '')
+    if key:
+        return key
+    try:
+        with open(os.path.join(MEDIABOX_DIR, 'bazarr', 'config', 'config.yaml')) as f:
+            text = f.read()
+        m = re.search(r"^auth:\n(?:[ \t]+.*\n)*?[ \t]+apikey:[ \t]*['\"]?([0-9a-fA-F]+)", text, re.M)
+        return m.group(1) if m else ''
+    except OSError:
+        return ''
+
+
+def bazarr_target(rel, series, movies):
+    """('series', sonarrSeriesId) or ('movie', radarrId) for a library path like
+    'tv/Show/Season 01/x.mkv', from Bazarr's /api/series and /api/movies lists."""
+    path = '/' + rel
+    for s in series:
+        root = (s.get('path') or '').rstrip('/')
+        if root and path.startswith(root + '/'):
+            return 'series', s['sonarrSeriesId']
+    folder = os.path.dirname(path)
+    for m in movies:
+        if m.get('path') and os.path.dirname(m['path']) == folder:
+            return 'movie', m['radarrId']
+    return None
+
+
+class Bazarr:
+    def __init__(self, key, url=None):
+        self.key = key
+        self.url = (url or setting('BAZARR_URL', 'http://media.lan:6767')).rstrip('/')
+        self.lists = None
+        self.lists_at = 0
+
+    def call(self, method, path, data=None, timeout=60):
+        import urllib.parse
+        import urllib.request
+        body = urllib.parse.urlencode(data).encode() if data else None
+        req = urllib.request.Request(self.url + path, data=body, method=method,
+                                     headers={'X-API-KEY': self.key})
+        with urllib.request.urlopen(req, timeout=timeout) as r:
+            raw = r.read()
+        return json.loads(raw) if raw else None
+
+    def target(self, rel):
+        if self.lists is None or time.time() - self.lists_at > 3600:
+            self.lists = (self.call('GET', '/api/series?start=0&length=-1')['data'],
+                          self.call('GET', '/api/movies?start=0&length=-1')['data'])
+            self.lists_at = time.time()
+        return bazarr_target(rel, *self.lists)
+
+    def scan(self, kind, ident):
+        if kind == 'series':
+            self.call('PATCH', '/api/series', {'seriesid': ident, 'action': 'scan-disk'}, timeout=900)
+        else:
+            self.call('PATCH', '/api/movies', {'radarrid': ident, 'action': 'scan-disk'}, timeout=900)
 
 
 # ------------------------------------------------------------ marker files
@@ -404,6 +477,15 @@ class Worker:
         self.notify(video)
 
     def notify(self, video):
+        rel = tq.to_rel(video)
+        if rel:
+            try:
+                d = os.path.join(self.qdir, 'bazarr')
+                os.makedirs(d, exist_ok=True)
+                tq.write_json_atomic(os.path.join(d, hashlib.sha1(rel.encode()).hexdigest()[:16] + '.json'),
+                                     {'rel': rel, 'at': time.time(), 'host': self.host})
+            except OSError as e:
+                logging.warning(f"Couldn't leave a Bazarr rescan note: {e}")
         try:
             import plex_notify
             # "/tv/Show/..." maps to Plex's /data/tv/... on both hosts
@@ -434,6 +516,55 @@ class Worker:
             self.notify(video)
         return result
 
+    def bazarr_once(self, bazarr):
+        """Ask Bazarr to rescan what subtitle jobs wrote to (one call per show)."""
+        d = os.path.join(self.qdir, 'bazarr')
+        try:
+            notes = [os.path.join(d, n) for n in os.listdir(d) if n.endswith('.json')]
+        except OSError:
+            return
+        if not notes:
+            return
+        todo = {}
+        for p in notes:
+            note = tq.read_json(p) or {}
+            try:
+                t = bazarr.target(note.get('rel', ''))
+            except Exception as e:  # noqa: BLE001 - Bazarr down: try again later
+                logging.warning(f"Bazarr not reachable: {e}")
+                return
+            todo.setdefault(t, []).append((p, note.get('rel')))
+        for t, items in todo.items():
+            if self.stop:
+                return
+            if t:
+                try:
+                    bazarr.scan(*t)
+                    logging.info(f"🔎 Bazarr rescanned {items[0][1].split('/')[1]} ({t[0]} {t[1]})")
+                except Exception as e:  # noqa: BLE001
+                    logging.warning(f"Bazarr rescan of {t} failed: {e}")
+                    continue
+            else:
+                logging.info(f"Bazarr doesn't know {items[0][1]}; skipped")
+            for p, _ in items:
+                try:
+                    os.remove(p)
+                except OSError:
+                    pass
+
+    def bazarr_loop(self):
+        key = bazarr_key()
+        if not key:
+            logging.info("No Bazarr API key here: another host passes rescans to Bazarr")
+            return
+        bazarr = Bazarr(key)
+        while not self.stop:
+            try:
+                self.bazarr_once(bazarr)
+            except Exception:  # noqa: BLE001
+                logging.exception("Bazarr rescans")
+            time.sleep(120)
+
     def heartbeat_loop(self):
         while not self.stop:
             self.beat(state='running')
@@ -444,6 +575,7 @@ class Worker:
         threading.Thread(target=self.heartbeat_loop, daemon=True).start()
         if not self.remote:
             threading.Thread(target=self.prep_loop, daemon=True).start()
+        threading.Thread(target=self.bazarr_loop, daemon=True).start()
         last_stale = 0
         while not self.stop:
             if time.time() - last_stale > 300:

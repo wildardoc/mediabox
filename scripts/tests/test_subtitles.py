@@ -208,3 +208,35 @@ class AudioPrep(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+class BazarrRescan(unittest.TestCase):
+    series = [{'path': '/tv/Chuck', 'sonarrSeriesId': 8}, {'path': '/tv/Chuck Norris', 'sonarrSeriesId': 9}]
+    movies = [{'path': '/movies/Lucy (2014)/Lucy (2014) Bluray-1080p.mp4', 'radarrId': 5}]
+
+    def test_episode_maps_to_its_series(self):
+        self.assertEqual(swk.bazarr_target('tv/Chuck Norris/Season 01/x.mkv', self.series, self.movies), ('series', 9))
+        self.assertEqual(swk.bazarr_target('tv/Chuck/Season 05/x.mp4', self.series, self.movies), ('series', 8))
+
+    def test_movie_maps_by_folder(self):
+        self.assertEqual(swk.bazarr_target('movies/Lucy (2014)/Lucy (2014) Remux.mkv', self.series, self.movies),
+                         ('movie', 5))
+        self.assertIsNone(swk.bazarr_target('movies/Other (2000)/x.mkv', self.series, self.movies))
+
+    def test_one_rescan_per_show(self):
+        d = tempfile.mkdtemp()
+        try:
+            w = object.__new__(swk.Worker)
+            w.qdir, w.host, w.stop = d, 'mercury', False
+            for ep in ('S01E01', 'S01E02'):
+                os.makedirs(os.path.join(d, 'bazarr'), exist_ok=True)
+                import transcode_queue as tq
+                tq.write_json_atomic(os.path.join(d, 'bazarr', ep + '.json'), {'rel': f"tv/Chuck/Season 01/{ep}.mkv"})
+            calls = []
+            fake = types.SimpleNamespace(target=lambda rel: swk.bazarr_target(rel, self.series, []),
+                                         scan=lambda *t: calls.append(t))
+            w.bazarr_once(fake)
+            self.assertEqual(calls, [('series', 8)])
+            self.assertEqual(os.listdir(os.path.join(d, 'bazarr')), [])
+        finally:
+            shutil.rmtree(d, ignore_errors=True)
