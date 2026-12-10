@@ -483,6 +483,10 @@ class Worker:
             logging.info(f"✔ {rel}: {status}")
             if status == 'converted':
                 self.check_loop(job)
+                if rel.lower().endswith(self.mu.VIDEO_EXTS):
+                    # Sonarr/Radarr (and Bazarr, which follows them) still have
+                    # the old file name until told (music: Lidarr copes alone)
+                    tq.request_arr_rescan(self.qdir, job)
         elif status == 'rejected':
             reason = error or 'source rejected'
             failed = dict(hb.record, state='failed', error=f"rejected: {reason}", rejected=True,
@@ -534,6 +538,11 @@ class Worker:
                 continue
             rel = req['rel_path']
             try:
+                if req.get('kind') == 'rescan':
+                    result = arr_client.rescan(rel)
+                    logging.info(f"🔄 {rel}: {result}")
+                    self._remove(path)          # done: nothing to keep
+                    continue
                 result = arr_client.reject(rel, req.get('reason', ''), delete=req.get('delete', False),
                                            search=req.get('search', False), prefer=req.get('source'))
                 req.update(done_at=now, result=result, ok=True)
@@ -546,7 +555,7 @@ class Worker:
                 req['last_error'] = str(e)[:300]
                 if getattr(e, 'permanent', False) or req['attempts'] >= ARR_MAX_ATTEMPTS:
                     req.update(done_at=now, result=f"gave up: {e}", ok=False)
-                    logging.warning(f"⊘ {rel}: could not blocklist ({e}); needs a look")
+                    logging.warning(f"⊘ {rel}: could not {'rescan' if req.get('kind') == 'rescan' else 'blocklist'} ({e}); needs a look")
                 else:
                     req['not_before'] = now + ARR_RETRY_DELAY
                     logging.warning(f"⊘ {rel}: *arr request failed ({e}); retrying in "
@@ -674,6 +683,11 @@ def cmd_status(_args):
         req = tq.read_json(path) or {}
         print(f"  takeover request: {name[:-5]} {req.get('action')} by {req.get('requester')}")
     arr = [tq.read_json(p) or {} for _, p in tq.list_dir(qdir, 'arr')]
+    rescans = [r for r in arr if r.get('kind') == 'rescan']
+    arr = [r for r in arr if r.get('kind') != 'rescan']
+    if rescans:
+        print(f"\n*arr rescans after conversions: {len(rescans)} waiting"
+              + (f" ({sum(1 for r in rescans if r.get('done_at'))} gave up)" if any(r.get('done_at') for r in rescans) else ''))
     if arr:
         waiting = [r for r in arr if not r.get('done_at')]
         print(f"\n*arr requests: {len(waiting)} waiting, {len(arr) - len(waiting)} done in the last week")

@@ -386,6 +386,22 @@ class RejectionTests(unittest.TestCase):
         self.assertFalse(tq.read_json(perm)['ok'])
         self.assertGreater(tq.read_json(temp)['not_before'], time.time())
 
+    def test_conversion_asks_the_app_to_rescan(self):
+        req = tq.request_arr_rescan(self.qdir, {'id': 'dddd', 'rel_path': 'tv/Show/Season 01/x.mkv'})
+        loop = tq.request_arr(self.qdir, {'id': 'dddd', 'rel_path': 'tv/Show/Season 01/x.mkv'}, 'r', 'loop')
+        self.assertNotEqual(req, loop)              # both can be waiting for the same job
+        calls = []
+        saved = self.arr.rescan, self.arr.reject
+        self.arr.rescan = lambda rel: calls.append(rel) or 'sonarr RescanSeries Show'
+        self.arr.reject = lambda *a, **k: 'sonarr: blocklisted'
+        try:
+            self.worker(self.fake_mu('converted')).process_arr_requests()
+        finally:
+            self.arr.rescan, self.arr.reject = saved
+        self.assertEqual(calls, ['tv/Show/Season 01/x.mkv'])
+        self.assertFalse(os.path.exists(req))       # done rescans aren't kept
+        self.assertTrue(tq.read_json(loop)['ok'])
+
     def test_arr_reject_follows_import_to_grab(self):
         """Delete happens before the grab is marked failed; nothing is done without a grab."""
         calls = []
@@ -492,6 +508,9 @@ class EndToEndTests(unittest.TestCase):
         for state in ('pending', 'running', 'failed', 'probe'):
             self.assertEqual(tq.list_dir(self.qdir, state), [], state)
         self.assertFalse(os.path.exists(self.src + '.lock'))
+        rescans = [tq.read_json(p) for _, p in tq.list_dir(self.qdir, 'arr')]
+        self.assertEqual([(r['kind'], r['rel_path']) for r in rescans],
+                         [('rescan', 'tv/Test Show/Season 01/Test Show - S01E01.mkv')])
 
     def test_convert_via_local_temp_dir(self):
         """Mercury's path: encode into a local temp dir on another filesystem,

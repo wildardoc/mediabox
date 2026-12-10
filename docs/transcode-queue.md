@@ -88,6 +88,13 @@ unconvertible files, deletes the file through the app first so the replacement i
 refused as "not an upgrade". Results show under "*arr requests" in `status`; failed
 lookups are retried every 30 min, and a file with no grab (imported by hand) is left alone.
 
+After converting a video (usually `.mkv` → `.mp4`), the worker also writes
+`arr/<id>.rescan.json`, and media's worker asks Sonarr or Radarr to rescan that show or
+movie folder (`RescanSeries`/`RescanMovie`). Otherwise the app kept the old file name until
+its next full refresh, and so did Bazarr (which follows the apps live), so Bazarr couldn't
+see subtitles next to the new file. Finished rescans are deleted; waiting ones are counted
+in `status`. Music is left to Lidarr's own scans.
+
 Sonarr and Radarr also score DV releases without HDR in the name at -10000 (custom
 format "DV without HDR fallback (unconvertible)"), so they aren't grabbed in the first
 place; Lidarr ignores releases containing "karaoke".

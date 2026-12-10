@@ -336,6 +336,17 @@ def request_arr(qdir, job, reason, kind, delete=False, search=False):
     return path
 
 
+def request_arr_rescan(qdir, job):
+    """Ask media's worker to have the *arr app rescan the folder of a file the
+    converter just replaced (see arr_client.rescan)."""
+    ensure_dirs(qdir)
+    req = {'id': job['id'], 'rel_path': job['rel_path'], 'kind': 'rescan',
+           'requested_by': hostname(), 'requested_at': time.time(), 'attempts': 0}
+    path = os.path.join(qdir, 'arr', f"{job['id']}.rescan.json")
+    write_json_atomic(path, req)
+    return path
+
+
 def record_conversion(qdir, rel, now=None, limit=LOOP_LIMIT, window=LOOP_WINDOW):
     """Note that `rel` was just converted. Returns the number of conversions in
     the window when that reaches `limit` (and starts counting again), else 0.

@@ -164,6 +164,26 @@ def locate(arr, arr_path):
             'file': file, 'import': imp, 'grab': grab, 'failed_already': bool(failed)}
 
 
+RESCAN_COMMAND = {'sonarr': 'RescanSeries', 'radarr': 'RescanMovie', 'lidarr': 'RefreshArtist'}
+
+
+def rescan(rel):
+    """Ask the app that owns rel to rescan its show/movie/artist folder from
+    disk (after the converter replaced a file, e.g. .mkv -> .mp4, the app and
+    Bazarr would otherwise keep the old name until their next full refresh)."""
+    arr_path = arr_path_for(rel)
+    arr = app_for(arr_path)
+    if not arr:
+        raise ArrError(f"no *arr app has a root folder containing {arr_path}", permanent=True)
+    parents = [p for p in arr.call('GET', arr.parent) if arr_path.startswith(p['path'].rstrip('/') + '/')]
+    if not parents:
+        raise ArrError(f"no {arr.parent} in {arr.app} contains {arr_path}", permanent=True)
+    parent = max(parents, key=lambda p: len(p['path']))
+    name = RESCAN_COMMAND[arr.app]
+    arr.call('POST', 'command', {'name': name, arr.parent_param: parent['id']})
+    return f"{arr.app} {name} {parent.get('title') or parent.get('artistName')}"
+
+
 def _search(arr, info):
     f = info['file'] or {}
     if arr.app == 'sonarr':
