@@ -104,7 +104,7 @@ def setup_logging(host):
 
 def import_media_update():
     """media_update configures logging and signal handlers when imported;
-    undo both so the worker keeps its own."""
+    clean up its log file here (Worker.startup puts the signal handlers back)."""
     before = set(os.listdir('.'))
     import media_update
     for name in set(os.listdir('.')) - before:
@@ -182,6 +182,10 @@ class Worker:
         tq.ensure_dirs(self.qdir)
         tq.finish_staging_leftovers(self.qdir)
         self.mu = import_media_update()
+        # Importing media_update installs its own SIGTERM/SIGINT handlers (delete
+        # the temp file and exit), which would turn every service stop into a
+        # killed job that counts as a failed attempt. Put the worker's back.
+        self.install_signals()
         logging.info(f"Worker {self.host} starting: root={self.root} queue={self.qdir} prefer={self.prefer} "
                      f"takeover={'on' if self.takeover_enabled else 'off'} "
                      f"busy_guard={'on' if self.mu.busy_guard.enabled() else 'off'} "
