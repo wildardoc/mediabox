@@ -137,5 +137,74 @@ class Scan(unittest.TestCase):
         self.assertIsNone(swk.needs_check(self.video, {}, time.time()))
 
 
+class AudioPrep(unittest.TestCase):
+    """Media extracts audio ahead; mercury (library over NFS) waits for it."""
+
+    def setUp(self):
+        import transcode_queue as tq
+        self.tq = tq
+        self.dir = tempfile.mkdtemp()
+        self.qdir = os.path.join(self.dir, '.subtitle-queue')
+        tq.ensure_dirs(self.qdir)
+        self.w = object.__new__(swk.Worker)
+        self.w.qdir, self.w.adir, self.w.host, self.w.stop = self.qdir, os.path.join(self.qdir, 'audio'), 'mercury', False
+        self.w.models = types.SimpleNamespace(names={'translate': 'small'})
+        os.makedirs(self.w.adir)
+        self.ids = []
+        for i in range(3):
+            jid = f"job{i}"
+            self.ids.append(jid)
+            self.tq.write_json_atomic(os.path.join(self.qdir, 'pending', jid + '.json'),
+                                      {'id': jid, 'rel_path': f"tv/Show/e{i}.mkv", 'created_at': i})
+
+    def tearDown(self):
+        shutil.rmtree(self.dir, ignore_errors=True)
+
+    def prep_heartbeat(self):
+        open(os.path.join(self.w.adir, '.prep-media'), 'w').close()
+
+    def test_network_host_takes_only_jobs_with_audio_ready(self):
+        self.w.remote = True
+        self.prep_heartbeat()
+        self.assertEqual(self.w.next_job(), (None, None))
+        open(self.w.audio_file('job1'), 'w').close()
+        running, job = self.w.next_job()
+        self.assertEqual(job['id'], 'job1')
+
+    def test_network_host_reads_videos_itself_when_nobody_prepares_audio(self):
+        self.w.remote = True
+        running, job = self.w.next_job()
+        self.assertEqual(job['id'], 'job0')
+
+    def test_local_host_prepares_audio_in_queue_order(self):
+        self.w.host = 'media'
+        orphan = os.path.join(self.w.adir, 'gone.ogg')
+        open(orphan, 'w').close()
+        os.utime(orphan, (0, 0))
+        made = []
+        old = (sw.needs_audio, sw.prepare_audio, swk.tq.to_abs, os.path.exists)
+        try:
+            sw.needs_audio = lambda video, days: not video.endswith('e1.mkv')
+            sw.prepare_audio = lambda video, out: (made.append(video), open(out, 'w').close())
+            swk.tq.to_abs = lambda rel: os.path.join(self.dir, rel)
+            for i in range(3):
+                os.makedirs(os.path.join(self.dir, 'tv', 'Show'), exist_ok=True)
+                open(os.path.join(self.dir, 'tv', 'Show', f"e{i}.mkv"), 'w').close()
+            self.w.prep_once()
+        finally:
+            sw.needs_audio, sw.prepare_audio, swk.tq.to_abs = old[:3]
+        self.assertEqual([os.path.basename(v) for v in made], ['e0.mkv', 'e2.mkv'])
+        self.assertTrue(os.path.exists(self.w.no_audio_mark('job1')))    # nothing to listen to
+        self.assertFalse(os.path.exists(orphan))
+        self.assertTrue(self.w.prep_alive())
+
+    def test_finished_job_drops_its_audio(self):
+        self.w.remote = False
+        open(self.w.audio_file('job0'), 'w').close()
+        running, job = self.w.next_job()
+        self.w.finish(running, job)
+        self.assertFalse(os.path.exists(self.w.audio_file('job0')))
+
+
 if __name__ == '__main__':
     unittest.main()

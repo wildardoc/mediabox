@@ -39,8 +39,22 @@ those seconds of audio) and replaces the file. Medium is noticeably better ("a s
 lower belly", where small said "forehead").
 
 Timings measured 2026-12-10 on mercury: *Lucy* (89 min) 9 minutes for forced subtitles,
-about 2½ of them reading the file over NFS; a 35-minute Good Eats episode 13 minutes for
+about 2½ of them reading the file over NFS (before the audio was extracted on media, below); a 35-minute Good Eats episode 13 minutes for
 full subtitles.
+
+### Audio is extracted on media for mercury
+
+Mercury's network link runs at 100 Mb/s (a cabling problem that can't be fixed for a
+while), and while its converter is sending a file back the link is full: reading a 9 GB
+remux just for its sound took 21 minutes. So mercury never reads whole videos for this.
+media's worker extracts the English audio track of the next 4 queued files into
+`.subtitle-queue/audio/<job id>.ogg` (16 kHz mono Opus, about 10 MB per episode; about
+80 seconds of one core at nice 19 for a 4.7 GB remux, from local disk, so it doesn't wait
+for the busy check), or writes `<job id>.none` when the file already has what it needs.
+Mercury only takes jobs whose audio is ready. Each host decides for itself from
+`/proc/mounts` whether the media folder is a network mount (`SUBTITLE_REMOTE_LIBRARY`
+overrides). If media hasn't prepared anything for 15 minutes (its worker is down), mercury
+falls back to reading the videos itself. The audio file is deleted when the job finishes.
 
 `subtitle_worker.py scan --enqueue 30` (cron, every 30 minutes) keeps the queue topped up,
 newest files first, so a new download gets its forced subtitles within the hour. Each

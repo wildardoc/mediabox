@@ -336,17 +336,42 @@ def retranslate(video, models, foreign, wait_if_busy=lambda: None, log=print):
     return len(cues)
 
 
-def process(video, models, full_after_days=7, wait_if_busy=lambda: None, log=print):
-    """Do what this file needs. Returns a result dict for the marker file."""
+def needs(video, have, full_after_days=7):
+    """(need_forced, need_full) for a file, given existing_subs(video)."""
+    age_days = (time.time() - os.path.getmtime(video)) / 86400
+    return not have['forced'], not have['full'] and age_days >= full_after_days
+
+
+def needs_audio(video, full_after_days=7):
+    """Whether process() will have to listen to this file."""
+    have = existing_subs(video)
+    if have['mislabeled_forced'] and not have['full']:
+        have = dict(have, full=have['mislabeled_forced'])   # process() renames it to the .en.srt
+    return any(needs(video, have, full_after_days))
+
+
+def prepare_audio(video, out):
+    """Write the English audio track as 16 kHz mono Opus (~15 MB/hour), so a
+    host that sees the library over a slow network link can fetch that
+    instead of the whole video."""
+    tmp = out + '.tmp'
+    subprocess.run(['ffmpeg', '-nostdin', '-v', 'error', '-y', '-i', video, '-map',
+                    f'0:a:{english_audio_index(video)}', '-vn', '-ac', '1', '-ar', str(SR),
+                    '-c:a', 'libopus', '-b:a', '32k', '-f', 'ogg', tmp],
+                   capture_output=True, check=True, timeout=3600)
+    os.replace(tmp, out)
+
+
+def process(video, models, full_after_days=7, wait_if_busy=lambda: None, log=print, audio_file=None):
+    """Do what this file needs. Returns a result dict for the marker file.
+    audio_file: the audio already extracted by prepare_audio, if any."""
     stem = os.path.splitext(video)[0]
     result = {'forced': None, 'full': None}
     have = existing_subs(video)
     if have['mislabeled_forced']:
         fix_mislabeled(video, have, log=log)
         result['fixed_mislabeled'] = True
-    need_forced = not have['forced']
-    age_days = (time.time() - os.path.getmtime(video)) / 86400
-    need_full = not have['full'] and age_days >= full_after_days
+    need_forced, need_full = needs(video, have, full_after_days)
     if have['forced']:
         result['forced'] = 'had'
     if have['full']:
@@ -357,7 +382,10 @@ def process(video, models, full_after_days=7, wait_if_busy=lambda: None, log=pri
         return result
 
     t0 = time.time()
-    audio = load_audio(video, english_audio_index(video))
+    if audio_file:
+        audio = load_audio(audio_file)
+    else:
+        audio = load_audio(video, english_audio_index(video))
     log(f"  audio {len(audio) / SR / 60:.0f} min loaded in {time.time() - t0:.0f}s")
     if need_forced:
         t1 = time.time()
