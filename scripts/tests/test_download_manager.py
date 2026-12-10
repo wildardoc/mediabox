@@ -63,6 +63,12 @@ class Junk(unittest.TestCase):
         fl = files(('A/concert.mkv', 3_000_000_000))
         self.assertEqual(dm.decide(torrent(fl, label='lidarr'), NOW, {}, APP)[0], 'give_up')
 
+    def test_non_english_subtitles_skipped(self):
+        fl = files(('S/s.mkv', 2_000_000_000), ('S/s.en.srt', 50_000), ('S/s.ger.sup', 30_000_000),
+                   ('S/Subs/2_English.srt', 50_000), ('S/Subs/3_Spanish.srt', 50_000),
+                   ('S/s.fr.forced.srt', 5_000), ('S/s.srt', 50_000), ('S/s.en.sdh.srt', 50_000))
+        self.assertEqual(dm.decide(torrent(fl), NOW, {}, APP)[2], [2, 4, 5])
+
     def test_already_skipped_files_not_flagged_again(self):
         fl = files(('N/x.exe', 100), ('N/n.mkv', 2_000_000_000))
         t = torrent(fl, file_priorities=[0, 1])

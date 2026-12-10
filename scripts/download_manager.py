@@ -85,12 +85,35 @@ def is_media(path, label):
     return ext(path) in wanted and not (label != 'lidarr' and SAMPLE.search(os.path.basename(path)))
 
 
+SUBTITLE = {'srt', 'ass', 'ssa', 'sub', 'idx', 'sup', 'vtt'}
+NON_ENGLISH = set("""
+ger deu fre fra spa por swe nor nob nno dan fin ita jpn dut nld kor ice isl hun cze ces chi zho gre ell hrv
+rum ron est lit ukr bul ara lav tur pol slo slk slv hin tha rus ind heb lim may msa srp cat vie per fas
+de fr es pt sv no nb da fi it ja nl ko is hu cs zh el hr ro et lt uk bg ar lv tr pl sk sl hi th ru id he ms sr ca vi fa
+spanish french german italian portuguese brazilian dutch swedish norwegian danish finnish japanese korean chinese
+russian arabic hebrew polish turkish greek czech hungarian romanian bulgarian ukrainian thai vietnamese hindi
+indonesian malay croatian serbian slovenian slovak estonian latvian lithuanian icelandic catalan persian
+""".split())
+SUB_MODS = {'forced', 'hi', 'sdh', 'cc', 'default', 'full', 'sub', 'subs'}
+
+
+def subtitle_language(path):
+    """The language a subtitle file's name ends with ('Show.S01E01.ger.sup',
+    'Subs/3_Spanish.srt'), lowercased; '' if it doesn't say."""
+    words = [w for w in re.split(r'[._\-\s()\[\]]+', os.path.splitext(os.path.basename(path))[0].lower()) if w]
+    while words and (words[-1] in SUB_MODS or words[-1].isdigit()):
+        words.pop()
+    return words[-1] if words else ''
+
+
 def unwanted_files(files, label):
-    """Indexes of files not worth downloading in an otherwise good release."""
+    """Indexes of files not worth downloading in an otherwise good release:
+    programs, disc images, samples, and subtitles in another language."""
     out = []
     for f in files:
         e, name = ext(f['path']), os.path.basename(f['path'])
-        if e in UNWANTED or (label != 'lidarr' and e in VIDEO and SAMPLE.search(name)):
+        if (e in UNWANTED or (label != 'lidarr' and e in VIDEO and SAMPLE.search(name))
+                or (e in SUBTITLE and subtitle_language(f['path']) in NON_ENGLISH)):
             out.append(f['index'])
     return out
 

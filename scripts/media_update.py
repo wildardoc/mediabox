@@ -425,7 +425,13 @@ def extract_pgs_subtitles(input_file, probe):
             idx = stream['index']
             lang = stream.get('tags', {}).get('language', 'unknown')
             disposition = stream.get('disposition', {})
-            
+
+            # Same rule as the text subtitles: English, or unlabeled forced tracks only
+            unlabeled = lang.lower() in ('unknown', 'und', '')
+            if not (lang.lower() in ('eng', 'en') or (unlabeled and disposition.get('forced', 0) == 1)):
+                logging.info(f"Not extracting PGS subtitle stream {idx} ({lang}): not English")
+                continue
+
             # Create descriptive filename
             base_name = os.path.splitext(input_file)[0]
             if disposition.get('forced', 0) == 1:
