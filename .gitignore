@@ -113,6 +113,7 @@ docker-compose.override.yml
 # These specific paths need explicit entries due to gitignore pattern limitations
 .env
 scripts/.venv/
+scripts/.venv-whisper/
 scripts/mediabox_config.json
 scripts/audio_repair_state.json
 

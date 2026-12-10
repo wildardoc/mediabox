@@ -32,6 +32,7 @@ import argparse
 import hashlib
 import json
 import os
+import re
 import socket
 import sys
 import time
@@ -58,7 +59,10 @@ def _env(key, default=None):
             for line in f:
                 line = line.strip()
                 if line.startswith(f'{key}='):
-                    return line.split('=', 1)[1].strip().strip('"').strip("'")
+                    value = line.split('=', 1)[1].strip()
+                    if len(value) >= 2 and value[0] == value[-1] and value[0] in '"\'':
+                        return value[1:-1]
+                    return re.split(r'\s+#', value, maxsplit=1)[0].strip()   # drop "  # comment"
     except OSError:
         pass
     return default

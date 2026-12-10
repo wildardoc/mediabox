@@ -268,6 +268,9 @@ The installer creates the Bazarr container but its settings are made in Bazarr's
 - **OpenSubtitles.com**: AI-translated and machine-translated subtitles off.
 - Minimum score 90 for series, 70 for movies; use embedded subtitles on.
 
+What Bazarr can't find, Whisper makes: forced subtitles for foreign-language scenes and full
+subtitles for shows no site has. See [docs/subtitles.md](docs/subtitles.md).
+
 ### **Automated Media Processing**
 Mediabox includes intelligent media processing that automatically triggers when new content is downloaded:
 
@@ -475,6 +478,7 @@ All automation scripts are organized in the `scripts/` directory:
 scripts/
 ├── import.sh                 # Webhook handler for *arr integration
 ├── media_update.py          # Core media processing engine  
+├── subtitle_worker.py       # Whisper subtitles: forced ones for foreign scenes, full ones where none exist (docs/subtitles.md)
 ├── library_scan.py          # Queues library files that break the house rules (10-bit, HDR, tracks); cron every 30 min, low priority
 ├── audio_repair.py          # One-off: re-download files whose surround audio was flattened by the pre-Nov-2026 converter (nightly batches)
 ├── rotate-logs.sh           # Log rotation utility

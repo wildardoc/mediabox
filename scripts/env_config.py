@@ -10,6 +10,16 @@ value out of .env".
 
 import os
 import json
+import re
+
+
+def parse_value(value):
+    """A .env value as docker compose reads it: quotes removed, and for an
+    unquoted value a trailing "  # comment" dropped."""
+    value = value.strip()
+    if len(value) >= 2 and value[0] == value[-1] and value[0] in '"\'':
+        return value[1:-1]
+    return re.split(r'\s+#', value, maxsplit=1)[0].strip()
 
 
 def load_env_file(env_file=None):
@@ -31,11 +41,7 @@ def load_env_file(env_file=None):
                 if line and not line.startswith('#') and '=' in line:
                     key, value = line.split('=', 1)
                     key = key.strip()
-                    value = value.strip()
-
-                    if (value.startswith('"') and value.endswith('"')) or \
-                       (value.startswith("'") and value.endswith("'")):
-                        value = value[1:-1]
+                    value = parse_value(value)
 
                     if key not in os.environ:
                         os.environ[key] = value
@@ -59,7 +65,7 @@ def get_env_value(key, default=None, env_file=None):
                 for line in f:
                     line = line.strip()
                     if line.startswith(f'{key}='):
-                        return line.split('=', 1)[1].strip().strip('"').strip("'")
+                        return parse_value(line.split('=', 1)[1])
     except Exception:
         pass
     return default

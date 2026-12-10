@@ -1034,6 +1034,16 @@ else
     echo "✓ Conversion cleanup cron job already exists"
 fi
 
+# Whisper subtitles: every 30 minutes, keep up to 30 files queued for the
+# subtitle workers (forced subtitles for foreign scenes, full ones where none
+# exist). The workers are installed with scripts/install-subtitle-worker.sh.
+SUBTITLE_SCAN_CRON_ENTRY="15,45 * * * * cd $SCRIPTS_DIR && .venv-whisper/bin/python subtitle_worker.py scan --enqueue 30 >> $SCRIPTS_DIR/subtitle_scan.log 2>&1"
+SUBTITLE_SCAN_CRON_COMMENT="# Mediabox subtitle scan - queues files for Whisper subtitles"
+if [[ -x "$SCRIPTS_DIR/.venv-whisper/bin/python" ]] && ! crontab -l 2>/dev/null | grep -q "subtitle_worker.py scan"; then
+    (crontab -l 2>/dev/null; echo "$SUBTITLE_SCAN_CRON_COMMENT"; echo "$SUBTITLE_SCAN_CRON_ENTRY") | crontab -
+    echo "✓ Subtitle scan cron job added (every 30 minutes)"
+fi
+
 # Library scan: every 30 minutes, top the transcode queue up to 20 low-priority
 # jobs for library files that break the house rules (10-bit, HDR, wrong
 # container/codec, foreign or missing tracks). Workers take them only when no
