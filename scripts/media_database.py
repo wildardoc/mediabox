@@ -665,7 +665,8 @@ class MediaDatabase:
     
     def cleanup_missing_files(self, directory):
         """
-        Remove cache entries for files that no longer exist in the given directory.
+        Remove cache entries for files that no longer exist in the given directory,
+        or whose file changed since (hash of name + size + mtime no longer matches).
         
         Args:
             directory (str): Directory to cleanup cache for
@@ -684,12 +685,25 @@ class MediaDatabase:
         except OSError:
             return 0
 
-        # Entries name their file (file_name); older ones had a full file_path
+        # An entry is stale when its file is gone, or when the file changed
+        # (replaced or rewritten under the same name): the entry's key is the
+        # fingerprint hash (name + size + mtime), so it no longer matches.
+        # Entries name their file (file_name); older ones had a full file_path.
         to_remove = []
+        current = {}
         for fingerprint_hash, entry in cache_data.items():
             name = entry.get('file_name')
             path = entry.get('file_path')
-            if (name and name not in actual_files) or (not name and path and not os.path.exists(path)):
+            if name:
+                if name not in actual_files:
+                    to_remove.append(fingerprint_hash)
+                    continue
+                if name not in current:
+                    fp = self.get_file_fingerprint(os.path.join(directory, name))
+                    current[name] = fp['hash'] if fp else None
+                if current[name] and current[name] != fingerprint_hash:
+                    to_remove.append(fingerprint_hash)
+            elif path and not os.path.exists(path):
                 to_remove.append(fingerprint_hash)
 
         for fingerprint_hash in to_remove:
