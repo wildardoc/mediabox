@@ -1960,9 +1960,13 @@ async function showActivity() {
 
 // --------------------------------------------------------------- downloads --
 const DL_DONE = {remove: "Removed after import", give_up: "Gave up, looking for another release",
-                 skip_files: "Skipped extra files", delete_leftover: "Deleted a leftover"};
+                 skip_files: "Skipped extra files", delete_leftover: "Deleted a leftover",
+                 slow: "Too slow, nothing better yet", race: "Too slow: grabbed another release to race it",
+                 replace: "Can't finish: replaced", race_over: "Race over", duplicate: "Removed a duplicate"};
 const DL_WOULD = {remove: "Would remove", give_up: "Would give up on", skip_files: "Would skip extra files in",
-                  delete_leftover: "Would delete"};
+                  delete_leftover: "Would delete", slow: "Too slow, nothing better yet",
+                  race: "Too slow: would race another release against", replace: "Can't finish: would replace",
+                  race_over: "Race over", duplicate: "Would remove a duplicate"};
 const DL_FIELDS = [
   ["seed_hours", "Seed for", "hours", "after its app imports it (0: don't seed)"],
   ["seed_ratio", "or to a ratio of", "", "whichever comes first, then remove it and its files"],
@@ -1970,6 +1974,13 @@ const DL_FIELDS = [
   ["stall_hours", "Give up with no progress and no seeds for", "hours", ""],
   ["not_imported_hours", "Give up when it's finished but not imported after", "hours", ""],
   ["leftover_hours", "Delete a leftover folder nothing owns after", "hours", "untouched"],
+  ["slow_hours", "Too slow when more than", "hours", "are still to go at its recent speed"],
+  ["slow_grace_hours", "Judge the speed after", "hours", "of actual downloading"],
+  ["protect_pct", "Let it finish once it's", "% done", ""],
+  ["protect_hours", "unless more than", "hours", "are still to go"],
+  ["better_seeders", "A torrent instead needs", "times", "the seeders (an accepted Usenet release always counts)"],
+  ["slow_recheck_hours", "When nothing better exists, look again after", "hours", ""],
+  ["incomplete_hours", "Can't finish: under one full copy available for", "hours", "(replaced only if something better exists)"],
 ];
 let dl = null;
 
@@ -2007,7 +2018,8 @@ function drawDownloads() {
     }).join("")}</div>
     <div class="bar"><button class="primary" type="submit">Save settings</button>
       <span class="muted">Junk (no real video or audio), programs, disc images, samples and subtitles in other
-      languages are always handled.</span></div>`;
+      languages are always handled, and so are duplicates (a queued download whose episodes or movie
+      another download already brought in).</span></div>`;
   $("dlForm").onsubmit = e => {
     e.preventDefault();
     const f = new FormData($("dlForm")), settings = {on: f.get("dlOn") === "1"};

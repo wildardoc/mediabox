@@ -247,6 +247,9 @@ NZBGet downloads, and at the folders left in `downloads/completed`:
 | **Junk**: no real video (or audio, for Lidarr) in it, e.g. only an `.exe`, an `.iso`, archives or a sample | Removes it and **blocklists** it in its app, which searches for another release |
 | A good release with extras: samples, programs, disc images, **subtitles in other languages** | Doesn't download those files |
 | **No file list** after 1 hour of trying, or **no progress and no seeds** for 6 hours while downloading | Gives up: removes, blocklists, searches again |
+| **Too slow**: after 2 hours of actual downloading, more than a day still to go at the speed of the last few hours (a torrent over 75% done is left to finish unless it's more than 2 days out) | Asks Sonarr/Radarr which other releases exist (a lookup, nothing grabbed). An accepted **Usenet** release, or a torrent with **3×** the seeders, is grabbed **alongside**; the slow one keeps going, not blocklisted. Nothing better: looks again in 12 hours |
+| **Can't finish**: under one full copy in the swarm for a day | Replaced (the better release grabbed, this one blocklisted), but only if something better exists; otherwise left alone |
+| **Duplicate**: a queued download (Deluge or NZBGet) whose episodes or movie were all imported from another download after it was grabbed | Removed without blocklisting. This is how a race ends: whichever imports first wins. Upgrades grabbed after the current file are not duplicates |
 | **Imported** by its app | Seeds for up to 1 hour or a 1.0 ratio, then removes the torrent and its files |
 | **Finished but not imported** after 12 hours (Deluge or NZBGet) | Gives up: removes, blocklists, searches again |
 | A **leftover folder** in `completed/` that nothing owns or waits for, untouched for a day | Deletes it |
@@ -254,8 +257,9 @@ NZBGet downloads, and at the folders left in `downloads/completed`:
 The times are settings on the **Downloads** page, which also shows what's in Deluge right now and,
 day by day, everything it did and why. **Only report what it would do** turns the actions off (the
 test copy always only reports). Blocklisting goes through the app's own queue (remove from the client,
-blocklist), so the app won't grab the same release again. A time spent queued for a slot doesn't count
-as stalled.
+blocklist), so the app won't grab the same release again. Time spent queued for a slot doesn't count
+as stalled or slow. Lidarr's albums are never judged slow. There's no limit on how many times a slow
+download is looked at again: the show is wanted, so it waits for something better.
 
 It reads Deluge's login (`delugevpn/config/auth`) and the apps' API keys (`sonarr/`, `radarr/`,
 `lidarr/` `config.xml`) through read-only mounts, connects to Deluge's daemon on `${IP_ADDRESS}:58846`,

@@ -166,5 +166,168 @@ class Settings(unittest.TestCase):
             self.assertEqual(m.load()['settings']['stall_hours'], 6)
 
 
+GB = 1024 ** 3
+VID = files(('Show.S01E01.mkv', 10 * GB))
+
+
+def run_passes(hours_, rate, start_done=0, size=10 * GB, seen=None, s=dm.DEFAULTS, step=300, start=NOW, **kw):
+    """decide() every `step` seconds for `hours_`, downloading at `rate` B/s."""
+    seen = {} if seen is None else seen
+    done, now, out = start_done, start, None
+    for _ in range(int(hours_ * H / step) + 1):
+        t = torrent(VID, total_done=done, total_wanted=size, total_size=size,
+                    progress=100.0 * done / size, num_seeds=1, distributed_copies=2.0, num_peers=3, **kw)
+        out = dm.decide(t, now, seen, APP, s)
+        done, now = min(done + rate * step, size - 1), now + step
+    return out, seen, now
+
+
+class Slow(unittest.TestCase):
+    def test_fast_enough_kept(self):
+        (a, r, _), *_ = run_passes(3, 1024 * 1024)          # 1 MiB/s: under 3 h
+        self.assertEqual((a, r), ('keep', 'downloading'))
+
+    def test_slow_after_grace_looks(self):
+        (a, r, x), *_ = run_passes(3, 20 * 1024)            # 20 KiB/s: about 6 days
+        self.assertEqual(a, 'look')
+        self.assertEqual(x, {'why': 'slow'})
+        self.assertIn('slow', r)
+
+    def test_not_judged_in_grace(self):
+        (a, _, _), *_ = run_passes(1.5, 20 * 1024)
+        self.assertEqual(a, 'keep')
+
+    def test_queued_time_is_not_slow(self):
+        (a, _, _), *_ = run_passes(10, 0, state='Queued')
+        self.assertEqual(a, 'keep')
+
+    def test_nearly_done_protected(self):
+        # 80% done, 2 GB at 20 KiB/s is ~29 h: within 48 h, so left to finish
+        (a, r, _), *_ = run_passes(3, 20 * 1024, start_done=8 * GB)
+        self.assertEqual(a, 'keep')
+        self.assertIn('letting it finish', r)
+
+    def test_nearly_done_but_crawling_looks(self):
+        (a, _, _), *_ = run_passes(3, 2 * 1024, start_done=8 * GB)
+        self.assertEqual(a, 'look')
+
+    def test_rechecked_after_12h_not_before(self):
+        (a, _, _), seen, now = run_passes(3, 20 * 1024)
+        seen['looked'] = now
+        (a, r, _), seen, later = run_passes(1, 20 * 1024, seen=seen, start=now)
+        self.assertEqual(a, 'keep')
+        self.assertIn('searched', r)
+        seen['looked'] = later - 13 * H
+        (a, _, _), *_ = run_passes(0, 20 * 1024, seen=seen, start=later)
+        self.assertEqual(a, 'look')
+
+    def test_racing_kept(self):
+        seen = {'race': {'protocol': 'usenet', 'title': 'Other', 'since': NOW, 'items': [1]}}
+        (a, r, _), *_ = run_passes(3, 0, seen=seen)
+        self.assertEqual(a, 'keep')
+        self.assertIn('racing', r)
+
+    def test_lidarr_left_alone(self):
+        t = files(('Album/01.flac', 10 * GB))
+        seen = {}
+        for i in range(40):
+            a, r, _ = dm.decide(torrent(t, label='lidarr', total_done=i, total_wanted=10 * GB, num_seeds=1),
+                                NOW + i * 300, seen, APP)
+        self.assertEqual(a, 'keep')
+
+
+class CantFinish(unittest.TestCase):
+    def passes(self, copies, hours_, peers=3):
+        seen = {}
+        for i in range(int(hours_ * 12) + 1):
+            t = torrent(VID, total_done=GB + i * 25 * 1024 * 1024, total_wanted=10 * GB, num_seeds=0,
+                        num_peers=peers, distributed_copies=copies)
+            out = dm.decide(t, NOW + i * 300, seen, APP)
+        return out
+
+    def test_under_one_copy_a_day_looks(self):
+        a, r, x = self.passes(0.6, 25)
+        self.assertEqual((a, x), ('look', {'why': 'incomplete'}))
+        self.assertIn("can't finish", r)
+
+    def test_under_one_copy_briefly_kept(self):
+        self.assertEqual(self.passes(0.6, 10)[0], 'keep')
+
+    def test_nobody_connected_says_nothing(self):
+        a, r, _ = self.passes(0.0, 25, peers=0)
+        self.assertNotIn("can't finish", r)
+
+
+def rel(title, protocol='torrent', seeders=None, rejections=(), full=False, h='', **kw):
+    r = {'title': title, 'protocol': protocol, 'seeders': seeders, 'rejections': list(rejections),
+         'fullSeason': full, 'infoHash': h, 'guid': title, 'indexerId': 1, 'downloadAllowed': True}
+    r.update(kw)
+    return r
+
+
+Q = 'Release in queue already meets cutoff: Bluray-1080p v1'
+
+
+class Alternatives(unittest.TestCase):
+    def test_usenet_accepted_despite_queue_rejection(self):
+        rs = [rel('Mine', seeders=8, rejections=[Q], h='ABC'),
+              rel('Show S01E01 720p', seeders=40, rejections=[Q]),
+              rel('Show.S01E01.WEB', 'usenet', rejections=[Q])]
+        self.assertEqual(dm.pick_alternative(rs, 'abc', ['Mine'], 1, False)['title'], 'Show.S01E01.WEB')
+
+    def test_real_rejection_counts(self):
+        rs = [rel('Show.S01E01.WEB', 'usenet', rejections=[Q, 'Release is blocklisted']),
+              rel('Show.S01E01.SD', 'usenet', rejections=['Existing file on disk is of equal or higher preference'])]
+        self.assertIsNone(dm.pick_alternative(rs, 'abc', ['Mine'], 1, False))
+
+    def test_torrent_needs_three_times_the_seeders(self):
+        rs = [rel('Mine', seeders=8, rejections=[Q], h='abc'), rel('Other A', seeders=20), rel('Other B', seeders=24)]
+        self.assertEqual(dm.pick_alternative(rs, 'abc', ['Mine'], 1, False)['title'], 'Other B')
+        self.assertIsNone(dm.pick_alternative(rs[:2], 'abc', ['Mine'], 1, False))
+
+    def test_itself_skipped_by_name_when_no_hash(self):
+        rs = [rel('Good Witch S05E05 The Tea 1080p BluRay', 'usenet')]
+        self.assertIsNone(dm.pick_alternative(rs, 'abc', ['www.UIndex.org - Good Witch S05E05 The Tea 1080p BluRay'], 0, False))
+
+    def test_pack_wants_packs(self):
+        rs = [rel('Show.S01E01', 'usenet'), rel('Show.S01', 'usenet', full=True)]
+        self.assertEqual(dm.pick_alternative(rs, 'abc', ['Mine'], 0, True)['title'], 'Show.S01')
+        self.assertEqual(dm.pick_alternative(rs, 'abc', ['Mine'], 0, False)['title'], 'Show.S01E01')
+
+
+def qrec(dl, ep, added, state='downloading'):
+    return {'downloadId': dl, 'episodeId': ep, 'added': added, 'trackedDownloadState': state, 'id': ep}
+
+
+def imp(dl, ep, date):
+    return {'downloadId': dl, 'episodeId': ep, 'date': date, 'eventType': 'downloadFolderImported'}
+
+
+class Duplicates(unittest.TestCase):
+    def test_imported_elsewhere_after_grab(self):
+        q = [qrec('SLOW', 1, '2026-12-10T10:00:00Z'), qrec('NEW', 2, '2026-12-10T10:00:00Z')]
+        out = dm.duplicates(q, [imp('FAST', 1, '2026-12-10T12:00:00Z')], 'episodeId')
+        self.assertEqual([r['downloadId'] for r in out], ['SLOW'])
+
+    def test_upgrade_grabbed_after_import_kept(self):
+        q = [qrec('UPGRADE', 1, '2026-12-10T13:00:00Z')]
+        self.assertEqual(dm.duplicates(q, [imp('OLD', 1, '2026-12-10T12:00:00Z')], 'episodeId'), [])
+
+    def test_own_import_not_a_duplicate(self):
+        q = [qrec('A', 1, '2026-12-10T10:00:00Z')]
+        self.assertEqual(dm.duplicates(q, [imp('a', 1, '2026-12-10T12:00:00Z')], 'episodeId'), [])
+
+    def test_pack_needs_every_episode(self):
+        q = [qrec('PACK', 1, '2026-12-10T10:00:00Z'), qrec('PACK', 2, '2026-12-10T10:00:00Z')]
+        one = [imp('X', 1, '2026-12-10T12:00:00Z')]
+        self.assertEqual(dm.duplicates(q, one, 'episodeId'), [])
+        both = one + [imp('Y', 2, '2026-12-10T12:30:00Z')]
+        self.assertEqual(len(dm.duplicates(q, both, 'episodeId')), 1)
+
+    def test_importing_left_alone(self):
+        q = [qrec('B', 1, '2026-12-10T10:00:00Z', state='importing')]
+        self.assertEqual(dm.duplicates(q, [imp('X', 1, '2026-12-10T12:00:00Z')], 'episodeId'), [])
+
+
 if __name__ == '__main__':
     unittest.main()

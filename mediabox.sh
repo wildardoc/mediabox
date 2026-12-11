@@ -752,6 +752,13 @@ safe_docker_operation "stop" "delugevpn"
 rm delugevpn/config/core.conf~ > /dev/null 2>&1
 perl -i -pe 's/"allow_remote": false,/"allow_remote": true,/g'  delugevpn/config/core.conf
 perl -i -pe 's/"move_completed": false,/"move_completed": true,/g'  delugevpn/config/core.conf
+# Speed: upload enough to be traded with (500 KiB/s to up to 50 peers), 20 downloading of 25 active,
+# and a torrent too slow to matter doesn't take a slot
+perl -i -pe 's/"max_upload_speed": [-0-9.]+,/"max_upload_speed": 500.0,/;
+             s/"max_upload_slots_global": [-0-9]+,/"max_upload_slots_global": 50,/;
+             s/"max_active_downloading": [-0-9]+,/"max_active_downloading": 20,/;
+             s/"max_active_limit": [-0-9]+,/"max_active_limit": 25,/;
+             s/"dont_count_slow_torrents": false,/"dont_count_slow_torrents": true,/'  delugevpn/config/core.conf
 if safe_docker_operation "start" "delugevpn"; then
     echo "✅ DelugeVPN configured and restarted"
 else
@@ -1290,7 +1297,7 @@ echo ""
 echo "Automation features:"
 echo "  - Webhook processing: Automatic media conversion on download"
 echo "  - Log rotation: Weekly compression and cleanup (Sundays at 2 AM)"
-echo "  - Downloads: Plex Channel Creator's Downloads page (port 8383) removes junk, stalled and imported downloads"
+echo "  - Downloads: Plex Channel Creator's Downloads page (port 8383) removes junk, stalled, duplicate and imported downloads and races slow ones"
 echo "  - Cleanup: its Cleanup page deletes watched shows and movies by the rule set on each, nightly at 4:00"
 echo "  - Seasons: its Seasons page fetches shows a season at a time, ahead of the people watching them"
 echo "  - Conversion cleanup: Corrupted/incomplete file cleanup (on boot only)"

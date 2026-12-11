@@ -15,6 +15,20 @@ folders left in downloads/completed, and decides:
   done          imported: seeded a little (an hour or a 1.0 ratio), then
                 removed with its files
   not imported  finished but not imported after 12 hours: removed, blocklisted
+  slow          after 2 hours of downloading, more than a day still to go at
+                the speed of the last few hours (unless it's over 75% done
+                and within 2 days): the app is asked which other releases
+                exist (a lookup, nothing grabbed). An accepted Usenet
+                release, or a torrent with 3x the seeders, is grabbed
+                alongside and the two race: whichever imports first wins and
+                the other is removed without blocklisting. Nothing better:
+                left alone and looked at again in 12 hours.
+  duplicate     a queued download (Deluge or NZBGet) whose episodes or movie
+                were all imported from another download after it was grabbed:
+                removed without blocklisting. This also settles a race.
+  can't finish  under one full copy in the swarm for a day: replaced (the
+                new release grabbed, this one blocklisted), but only when
+                something better exists; otherwise left alone
   leftover      a folder in completed/ that nothing owns or waits for,
                 untouched for a day: deleted
 
@@ -41,9 +55,22 @@ DEFAULTS = {
     "seed_ratio": 1.0,        # ...or to this ratio, whichever comes first
     "not_imported_hours": 12,  # give up: finished but not imported
     "leftover_hours": 24,     # delete: unowned folder in completed/ untouched this long
+    "slow_hours": 24,         # slow: more than this long still to go...
+    "slow_grace_hours": 2,    # ...judged after this long actually downloading
+    "protect_pct": 75,        # leave it be past this much done...
+    "protect_hours": 48,      # ...unless more than this long still to go
+    "better_seeders": 3,      # a torrent alternative needs this many times the seeders
+    "slow_recheck_hours": 12,  # nothing better found: look again after this long
+    "incomplete_hours": 24,   # under one full copy available this long: replace if possible
 }
 LIMITS = {"no_list_hours": (0.25, 72), "stall_hours": (0.5, 240), "seed_hours": (0, 720),
-          "seed_ratio": (0, 10), "not_imported_hours": (1, 720), "leftover_hours": (1, 720)}
+          "seed_ratio": (0, 10), "not_imported_hours": (1, 720), "leftover_hours": (1, 720),
+          "slow_hours": (1, 720), "slow_grace_hours": (0.5, 48), "protect_pct": (0, 100),
+          "protect_hours": (1, 720), "better_seeders": (1, 50), "slow_recheck_hours": (1, 168),
+          "incomplete_hours": (1, 720)}
+WINDOW = 3 * HOUR        # speed: measured over this much downloading time
+MAX_LOOKS = 6            # release searches per pass
+QUEUE_ONLY = 'Release in queue'   # rejections that only say this one is already downloading
 
 VIDEO = {'mkv', 'mp4', 'm4v', 'avi', 'ts', 'm2ts', 'mov', 'wmv', 'mpg', 'mpeg', 'webm', 'vob', 'ogm'}
 AUDIO = {'flac', 'mp3', 'm4a', 'm4b', 'aac', 'ogg', 'opus', 'wav', 'alac', 'ape', 'wv', 'dsf', 'dff', 'aiff', 'wma'}
@@ -137,6 +164,7 @@ def decide(t, now, seen, app_view, s=DEFAULTS):
     files = t.get('files') or []
     label = t.get('label') or ''
     seen.setdefault('first_seen', now)
+    track(t, now, seen)
     if app_view is None:
         return 'keep', 'no app label: not managed', None
 
@@ -158,7 +186,7 @@ def decide(t, now, seen, app_view, s=DEFAULTS):
         skip = [i for i in unwanted_files(files, label) if i >= len(prios) or prios[i] != 0]
         if skip:
             return 'skip_files', f"not downloading {len(skip)} extra file(s)", skip
-        return 'keep', 'downloading', None
+        return slow_or_stuck(t, now, seen, label, s)
 
     finished = t.get('completed_time') or seen.setdefault('finished', now)
     if app_view['imported']:
@@ -169,6 +197,120 @@ def decide(t, now, seen, app_view, s=DEFAULTS):
         why = queue_problem(app_view.get('queue'))
         return 'give_up', f"not imported {hours(now - finished)} after finishing{': ' + why if why else ''}", None
     return 'keep', 'finished, waiting for import', None
+
+
+def track(t, now, seen):
+    """Remember speed while Deluge is actually downloading (queued time doesn't
+    count) and how long the swarm has held less than one full copy."""
+    last = seen.get('last', now)
+    seen['last'] = now
+    if t.get('state') != 'Downloading' or t.get('progress', 0) >= 100:
+        return
+    seen['dl_time'] = seen.get('dl_time', 0) + min(now - last, 900)
+    samples = seen.setdefault('samples', [])
+    samples.append([seen['dl_time'], t.get('total_done', 0)])
+    while len(samples) > 2 and samples[1][0] <= seen['dl_time'] - WINDOW:
+        samples.pop(0)
+    copies = t.get('distributed_copies', 0)
+    if copies >= 1:
+        seen.pop('short_since', None)
+    elif t.get('num_peers', 0) + t.get('num_seeds', 0) > 0:   # 0 with nobody connected says nothing
+        seen.setdefault('short_since', now)
+
+
+def time_left(t, seen):
+    """(seconds still to go, bytes/s) at the speed of the last few hours'
+    downloading, or None before there's an hour of it."""
+    sm = seen.get('samples') or []
+    if len(sm) < 2 or sm[-1][0] - sm[0][0] < HOUR:
+        return None
+    rate = (sm[-1][1] - sm[0][1]) / (sm[-1][0] - sm[0][0])
+    left = max((t.get('total_wanted') or t.get('total_size', 0)) - t.get('total_done', 0), 0)
+    return (left / rate if rate > 0 else float('inf')), max(rate, 0)
+
+
+def slow_or_stuck(t, now, seen, label, s=DEFAULTS):
+    """keep, or look (search for something better) when it's too slow or
+    can't finish. Lidarr's albums are left alone."""
+    if label == 'lidarr':
+        return 'keep', 'downloading', None
+    race = seen.get('race')
+    if race:
+        return 'keep', f"racing the {race['protocol']} release {race['title']}", None
+    looked = seen.get('looked')
+    again = looked is None or now - looked >= s['slow_recheck_hours'] * HOUR
+    later = f"; searched {hours(now - looked)} ago, again in {hours(looked + s['slow_recheck_hours'] * HOUR - now)}" if looked else ''
+    short = seen.get('short_since')
+    if short and now - short >= s['incomplete_hours'] * HOUR:
+        why = f"can't finish: under one full copy available for {hours(now - short)}"
+        return ('look', why, {'why': 'incomplete'}) if again else ('keep', why + later, None)
+    est = time_left(t, seen)
+    if not est or seen.get('dl_time', 0) < s['slow_grace_hours'] * HOUR:
+        return 'keep', 'downloading', None
+    left, rate = est
+    if left <= s['slow_hours'] * HOUR:
+        return 'keep', 'downloading', None
+    why = f"slow: {'no progress' if rate == 0 else f'{hours(left)} to go at {rate / 1024:.0f} KiB/s'}"
+    if t.get('progress', 0) >= s['protect_pct'] and left <= s['protect_hours'] * HOUR:
+        return 'keep', f"{why}; {t['progress']:.0f}% done, letting it finish", None
+    return ('look', why, {'why': 'slow'}) if again else ('keep', why + later, None)
+
+
+def pick_alternative(releases, h, names, seeds, pack, better=3):
+    """The release to use instead, from the app's search results: the first
+    (the app ranks them) Usenet release it would accept, else the first
+    torrent with `better` times the seeders. Rejections that only say this
+    download is already in the queue don't count; this download itself is
+    skipped."""
+    norm = lambda x: re.sub(r'[^a-z0-9]', '', (x or '').lower())  # noqa: E731
+    mine = [norm(n) for n in names if n]
+
+    def is_mine(r):
+        t = norm(r.get('title'))
+        return (r.get('infoHash') or '').lower() == h.lower() or any(t and (m == t or (len(t) > 15 and m.endswith(t))) for m in mine)
+
+    def rejections(r):
+        return [x.get('reason', '') if isinstance(x, dict) else str(x) for x in r.get('rejections') or []]
+
+    now_seeds = max([seeds] + [r.get('seeders') or 0 for r in releases if is_mine(r)])
+    ok = [r for r in releases if not is_mine(r) and bool(r.get('fullSeason')) == pack
+          and r.get('downloadAllowed', True) and all(x.startswith(QUEUE_ONLY) for x in rejections(r))]
+    for r in ok:
+        if r.get('protocol') == 'usenet':
+            return r
+    for r in ok:
+        if r.get('protocol') == 'torrent' and (r.get('seeders') or 0) >= max(1, better * now_seeds):
+            return r
+    return None
+
+
+def iso_ts(s):
+    import calendar
+    return calendar.timegm(time.strptime(s[:19], '%Y-%m-%dT%H:%M:%S')) if s else 0
+
+
+def duplicates(records, imports, key):
+    """Queue downloads already made pointless: every episode (key
+    'episodeId') or movie ('movieId') in them was imported from another
+    download after they were grabbed. imports: history import records.
+    Returns one queue record per such download. Downloads being imported
+    right now are left alone."""
+    groups = {}
+    for r in records:
+        if r.get('downloadId') and r.get(key):
+            groups.setdefault(r['downloadId'].lower(), []).append(r)
+    done = {}
+    for x in imports:
+        if x.get(key):
+            done.setdefault(x[key], []).append(((x.get('downloadId') or '').lower(), iso_ts(x.get('date'))))
+    out = []
+    for dl, recs in groups.items():
+        if any(r.get('trackedDownloadState') in ('importing', 'importPending') for r in recs):
+            continue
+        added = min(iso_ts(r.get('added')) for r in recs)
+        if added and all(any(d != dl and ts > added for d, ts in done.get(r[key], [])) for r in recs):
+            out.append(recs[0])
+    return out
 
 
 def queue_problem(rec):
@@ -198,11 +340,14 @@ class Apps:
             except OSError:
                 self.keys[label] = None
 
-    def _call(self, label, path, method='GET'):
+    def _call(self, label, path, method='GET', body=None, timeout=60):
         app, port, ver, _ = APPS[label]
-        req = urllib.request.Request(f"http://{self.host}:{port}/api/{ver}/{path}",
-                                     headers={'X-Api-Key': self.keys[label]}, method=method)
-        with urllib.request.urlopen(req, timeout=60) as r:
+        headers = {'X-Api-Key': self.keys[label]}
+        if body is not None:
+            body, headers['Content-Type'] = json.dumps(body).encode(), 'application/json'
+        req = urllib.request.Request(f"http://{self.host}:{port}/api/{ver}/{path}", data=body,
+                                     headers=headers, method=method)
+        with urllib.request.urlopen(req, timeout=timeout) as r:
             body = r.read()
         return json.loads(body) if body else None
 
@@ -217,16 +362,39 @@ class Apps:
         """What the app knows about download h."""
         if not self.keys.get(label):
             return None
-        rec = next((r for r in self.queue(label) if (r.get('downloadId') or '').lower() == h.lower()), None)
+        recs = [r for r in self.queue(label) if (r.get('downloadId') or '').lower() == h.lower()]
         hist = self._call(label, f"history?downloadId={h.upper()}&pageSize=100")
         hist = hist.get('records', []) if isinstance(hist, dict) else hist
         imported = bool({x['eventType'] for x in hist} & APPS[label][3])
-        return {'imported': imported, 'queue': rec}
+        return {'imported': imported, 'queue': recs[0] if recs else None, 'records': recs}
 
     def blocklist(self, label, rec):
         """Remove from the client and blocklist; the app searches again."""
         self._call(label, f"queue/{rec['id']}?removeFromClient=true&blocklist=true&skipRedownload=false",
                    method='DELETE')
+
+    def drop(self, label, rec, blocklist=False):
+        """Remove from the client without the app searching again."""
+        self._call(label, f"queue/{rec['id']}?removeFromClient=true&blocklist={str(blocklist).lower()}"
+                          "&skipRedownload=true", method='DELETE')
+
+    def releases(self, label, rec, pack):
+        """The app's search results for what rec is downloading (nothing grabbed)."""
+        if label == 'radarr':
+            q = f"release?movieId={rec['movieId']}"
+        elif pack:
+            q = f"release?seriesId={rec['seriesId']}&seasonNumber={rec['seasonNumber']}"
+        else:
+            q = f"release?episodeId={rec['episodeId']}"
+        return self._call(label, q, timeout=300) or []
+
+    def grab(self, label, rel):
+        self._call(label, 'release', 'POST', {'guid': rel['guid'], 'indexerId': rel['indexerId']}, timeout=120)
+
+    def history_since(self, label, ts, event=None):
+        """History since ts; event 3 is 'imported from a download' in Sonarr and Radarr."""
+        d = time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime(ts))
+        return self._call(label, f"history/since?date={d}" + (f"&eventType={event}" if event else '')) or []
 
     def waiting_titles(self):
         out = set()
@@ -239,7 +407,8 @@ class Apps:
 
 
 FIELDS = ['name', 'label', 'state', 'progress', 'time_added', 'completed_time', 'ratio', 'num_seeds',
-          'total_seeds', 'total_done', 'total_size', 'files', 'file_priorities']
+          'total_seeds', 'total_done', 'total_size', 'files', 'file_priorities', 'total_wanted',
+          'distributed_copies', 'num_peers']
 
 
 def newest_mtime(path):
@@ -377,10 +546,33 @@ class Manager:
             t['hash'] = h
             label = t.get('label') or ''
             view = apps.view(label, h) if label in APPS else None
-            action, reason, extra = decide(t, now, seen.setdefault(h, {}), view, s)
+            mem = seen.setdefault(h, {})
+            settled = self._settle_race(apps, h, t, view, mem, now) if mem.get('race') and view else None
+            if settled:
+                decisions.append((h, *settled, t, view))
+            action, reason, extra = decide(t, now, mem, view, s)
             decisions.append((h, action, reason, t, view, extra))
             current.append({'name': t['name'], 'app': APPS.get(label, ('',))[0], 'progress': round(t['progress'], 1),
                             'size': t.get('total_size', 0), 'action': action, 'reason': reason})
+
+        # Queued downloads whose episodes/movie another download already brought in
+        dup_ids = set()
+        for label, key in (('tv-sonarr', 'episodeId'), ('radarr', 'movieId')):
+            recs = apps.queue(label)
+            oldest = min([iso_ts(r.get('added')) for r in recs if r.get('added')] or [0])
+            if not oldest:
+                continue
+            imports = [x for x in apps.history_since(label, max(oldest, now - 30 * 86400), 3)
+                       if x.get('eventType') in APPS[label][3]]
+            for rec in duplicates(recs, imports, key):
+                dl = rec['downloadId'].lower()
+                dup_ids.add(dl)
+                decisions.append((f"queue:{label}:{dl}", 'duplicate',
+                                  'already imported from another download',
+                                  {'name': rec.get('title', '?'), 'label': label, 'client': rec.get('downloadClient')},
+                                  {'queue': rec}, None))
+        if dup_ids:     # their own decisions this pass would act on something gone
+            decisions = [d for d in decisions if d[0].lower() not in dup_ids or d[1] == 'duplicate']
 
         # Downloads from other clients (NZBGet) that an app can't import
         live = set()
@@ -388,7 +580,8 @@ class Manager:
             for rec in apps.queue(label):
                 key = f"queue:{label}:{rec.get('downloadId') or rec['id']}"
                 live.add(key)
-                if (rec.get('downloadClient') or '').lower() == 'deluge' or (rec.get('downloadId') or '').lower() in torrents:
+                if ((rec.get('downloadClient') or '').lower() == 'deluge' or (rec.get('downloadId') or '').lower() in torrents
+                        or (rec.get('downloadId') or '').lower() in dup_ids):
                     continue
                 if rec.get('trackedDownloadState') not in ('importBlocked', 'importFailed', 'failedPending'):
                     continue
@@ -414,6 +607,7 @@ class Manager:
         for k in [k for k in seen if k.startswith('leftover:') and k not in found]:
             del seen[k]
 
+        looks = 0
         for key, action, reason, t, view, extra in decisions:
             if action == 'keep':
                 continue
@@ -421,6 +615,17 @@ class Manager:
             event = {'ts': now, 'action': action, 'name': t['name'], 'reason': reason, 'acted': act,
                      'app': APPS.get(label, ('',))[0] or t.get('client') or ''}
             mem = seen.setdefault(key, {})
+            if action == 'look':
+                if looks >= MAX_LOOKS:
+                    continue    # the rest wait for the next pass
+                looks += 1
+                mem['looked'] = now
+                try:
+                    event.update(self._look(apps, t, view, extra['why'], reason, act, mem, s, now))
+                except Exception as e:  # noqa: BLE001
+                    event['error'] = f"{type(e).__name__}: {e}"
+                data['events'].append(event)
+                continue
             if not act and mem.get('reported') == action:
                 continue    # report-only: note each decision once, not every pass
             try:
@@ -429,8 +634,54 @@ class Manager:
                 mem['reported'] = action
             except Exception as e:  # noqa: BLE001
                 event['error'] = f"{type(e).__name__}: {e}"
+            if action == 'race_over':
+                mem.pop('race', None)
+                if action == 'race_over':
+                    mem['looked'] = now
             data['events'].append(event)
         data['now'] = sorted(current, key=lambda x: (x['action'] == 'keep', x['name'].lower()))
+
+    def _look(self, apps, t, view, why, reason, act, mem, s, now):
+        """Search the app for a better release than slow or stuck torrent t;
+        race it (slow) or replace it (can't finish). Returns event fields."""
+        label, recs = t['label'], (view or {}).get('records') or []
+        later = f"; looking again in {hours(s['slow_recheck_hours'] * HOUR)}"
+        if not recs:
+            return {'action': 'slow', 'reason': f"{reason}; its app has no queue entry for it{later}"}
+        pack = label == 'tv-sonarr' and len({r.get('episodeId') for r in recs}) > 1
+        rel = pick_alternative(apps.releases(label, recs[0], pack), t['hash'], [t['name'], recs[0].get('title')],
+                               max(t.get('total_seeds', 0), t.get('num_seeds', 0)), pack, s['better_seeders'])
+        if not rel:
+            return {'action': 'slow', 'reason': f"{reason}; nothing better found{later}"}
+        what = f"{rel['protocol']} release {rel['title']}" + (
+            f" ({rel.get('seeders')} seeders)" if rel.get('protocol') == 'torrent' else '')
+        if why == 'incomplete':
+            if act:
+                apps.grab(label, rel)
+                apps.drop(label, recs[0], blocklist=True)
+            return {'action': 'replace', 'reason': f"{reason}; replaced with the {what}"}
+        if act:
+            apps.grab(label, rel)
+            key = 'movieId' if label == 'radarr' else 'episodeId'
+            mem['race'] = {'since': now, 'title': rel['title'], 'protocol': rel['protocol'],
+                           'items': sorted({r[key] for r in recs if r.get(key)})}
+        return {'action': 'race', 'reason': f"{reason}; racing the {what} against it"}
+
+    def _settle_race(self, apps, h, t, view, mem, now):
+        """A slow torrent racing another release. Whichever imports first, the
+        other is removed as a duplicate; here only: this one finished, or the
+        other release failed or went."""
+        race, label = mem['race'], t.get('label')
+        if view.get('imported'):
+            mem.pop('race', None)
+            return None
+        key = 'movieId' if label == 'radarr' else 'episodeId'
+        alt_ids = {(r.get('downloadId') or '').lower() for r in apps.history_since(label, race['since'] - 300)
+                   if r.get('eventType') == 'grabbed' and r.get(key) in race['items']} - {h.lower(), ''}
+        if not any((r.get('downloadId') or '').lower() in alt_ids for r in apps.queue(label)) \
+                and now - race['since'] > HOUR:
+            return 'race_over', f"the {race['protocol']} release {race['title']} failed or went; this one carries on", None
+        return None
 
     def _do(self, c, apps, action, t, view, extra):
         if action == 'skip_files':
@@ -445,6 +696,8 @@ class Manager:
                 apps.blocklist(t['label'], view['queue'])
             elif t.get('hash'):
                 c.call('core.remove_torrent', t['hash'], True)
+        elif action == 'duplicate':
+            apps.drop(t['label'], view['queue'])
         elif action == 'delete_leftover':
             p = t['path']
             if os.path.isdir(p) and not os.path.islink(p):
