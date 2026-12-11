@@ -6,7 +6,7 @@ FROM kometateam/kometa:latest
 # Deluge's RPC client, for the download manager (the image has no pip of its own)
 RUN pip3 --python /.venv/bin/python3 install --no-cache-dir deluge-client==1.10.2
 
-COPY app.py channels.py cleanup.py downloads.py music.py playlists.py plexdvr.py /labeler/
+COPY app.py channels.py cleanup.py downloads.py music.py playlists.py plexdvr.py seasons.py /labeler/
 COPY static /labeler/static
 
 EXPOSE 8383

@@ -1,0 +1,79 @@
+"""Tests for the season-at-a-time decisions (no Plex or Sonarr needed)."""
+import os
+import sys
+import unittest
+
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+import seasons  # noqa: E402
+
+NOW = 1_800_000_000
+PAST, FUTURE = "2020-01-01T00:00:00Z", "2099-01-01T00:00:00Z"
+
+
+def show(spec):
+    """spec: {season: (episodes, on disk, monitored, aired)}"""
+    eps, i = [], 0
+    for s, (n, have, mon, aired) in spec.items():
+        for e in range(1, n + 1):
+            i += 1
+            eps.append({"id": i, "seasonNumber": s, "episodeNumber": e, "hasFile": e <= have,
+                        "monitored": mon, "airDateUtc": PAST if aired else FUTURE})
+    return seasons.season_table(eps, NOW)
+
+
+def plan(table, watched=None, ahead=True, fill=False, rule=None, tried=None):
+    return seasons.plan_show({"ahead": ahead, "fill": fill}, table, watched or {}, tried or {}, rule, NOW)
+
+
+class AheadTest(unittest.TestCase):
+    def test_new_show_gets_its_first_season_before_anyone_watches(self):
+        t = show({1: (10, 0, True, True), 2: (10, 0, False, True)})
+        w = plan(t, {"Isabelle": {}})
+        self.assertEqual([(x["season"], x["kind"]) for x in w], [(1, "first")])
+
+    def test_starting_a_season_fetches_the_next(self):
+        t = show({1: (10, 10, True, True), 2: (10, 0, False, True), 3: (10, 0, False, True)})
+        w = plan(t, {"DawnS": {(1, 1): NOW}})
+        self.assertEqual([(x["season"], x["kind"], x["monitor"]) for x in w], [(2, "next", True)])
+
+    def test_furthest_person_decides(self):
+        t = show({1: (5, 5, True, True), 2: (5, 5, True, True), 3: (5, 0, False, True)})
+        w = plan(t, {"A": {(1, 3): NOW}, "B": {(2, 1): NOW}})
+        self.assertEqual(w[0]["season"], 3)
+
+    def test_nothing_past_the_last_aired_season(self):
+        t = show({1: (5, 5, True, True), 2: (5, 0, False, False)})
+        self.assertEqual(plan(t, {"A": {(1, 1): NOW}}), [])
+
+    def test_gap_in_current_season_but_not_what_cleanup_unmonitored(self):
+        t = show({1: (5, 2, False, True), 2: (5, 5, True, True)})
+        # season 1's missing episodes were deleted and unmonitored by Cleanup
+        self.assertEqual(plan(t, {"A": {(1, 5): NOW}}), [])
+
+    def test_tried_recently_waits_a_week(self):
+        t = show({1: (5, 5, True, True), 2: (5, 0, False, True)})
+        self.assertEqual(plan(t, {"A": {(1, 1): NOW}}, tried={"2": NOW - 3600}), [])
+        self.assertEqual(len(plan(t, {"A": {(1, 1): NOW}}, tried={"2": NOW - 8 * 86400})), 1)
+
+
+class FillTest(unittest.TestCase):
+    def test_fill_takes_the_earliest_missing_season(self):
+        t = show({1: (5, 5, True, True), 2: (5, 0, False, True), 3: (5, 0, False, True)})
+        w = plan(t, ahead=False, fill=True)
+        self.assertEqual([(x["season"], x["kind"]) for x in w], [(2, "fill")])
+
+    def test_no_fill_with_a_delete_rule(self):
+        t = show({1: (5, 0, False, True), 2: (5, 5, True, True)})
+        self.assertEqual(plan(t, ahead=False, fill=True, rule="rolling"), [])
+
+    def test_first_monitoring_and_text(self):
+        t = show({1: (5, 0, True, True), 2: (5, 0, True, True), 3: (5, 0, True, False)})
+        self.assertEqual(seasons.first_monitoring(t, NOW), 1)
+        # asked for seasons 2-3 in Seerr: start with 2 (3 hasn't aired)
+        self.assertEqual(seasons.first_monitoring(t, NOW, [2, 3]), 2)
+        t = show({1: (5, 5, True, True), 2: (5, 5, True, True), 3: (5, 1, True, True), 4: (5, 5, True, True)})
+        self.assertEqual(seasons.seasons_text(t), "1-2, 4")
+
+
+if __name__ == "__main__":
+    unittest.main()

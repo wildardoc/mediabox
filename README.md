@@ -310,6 +310,30 @@ Each title on the page says which channels play it, and the rule form warns that
 leaves those channels too. A channel source with nothing left in Plex is flagged on the Activity
 page and in the jobs log; remove it from the channel or get the title back.
 
+### **Downloading a season at a time (Cleanup page)**
+Big blocks of episodes back up the conversion queue, so shows can be fetched a season at a time.
+Each show's form on the Cleanup page has a **Downloading** part:
+
+- **Stay a season ahead of…** chosen people: the first season asked for is fetched first, then
+  when anyone ticked starts a season (plays any episode of it), the next season is fetched. Gaps in
+  the season they're in are fetched too. Plays through the Tunarr channels don't count.
+- **Fill in missing seasons when the server is quiet:** the show's missing seasons, one at a time,
+  earliest first. Not with a delete rule (it would bring back what Cleanup deletes).
+
+**Every show added to Sonarr from now on starts staggered**, a season ahead of whoever asked for it
+in Seerr. Only the first season asked for stays monitored; the rest wait their turn (seasons already
+on disk or downloading are left alone). Seerr's Sonarr server has **prevent search** on (Settings →
+Services → Sonarr → "Prevent search"), so a request adds the show without searching all of it; the
+app does the searching. If Plex Channel Creator is stopped, requested shows aren't searched until it
+runs again.
+
+One season at a time for the whole server: the next starts only once the last is downloaded (or
+nothing more turned up after 30 minutes; it's tried again a week later), the conversion queue has
+fewer than 10 normal jobs waiting (library-scan jobs don't count), and Sonarr has no more than the
+set number of episodes downloading (default 0). First seasons go first, then next seasons, gaps,
+and fill-ins. Checks every 10 minutes. State: `kometa/seasons.json`. The container reads Seerr's
+API key from `overseerr/settings.json` and the queue from the transcode queue folder (read only).
+
 ### **Subtitles (Bazarr)**
 The installer creates the Bazarr container but its settings are made in Bazarr's own page
 (port 6767). Use these settings so it only fetches the subtitles we keep, English only:

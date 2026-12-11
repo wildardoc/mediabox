@@ -57,5 +57,7 @@ docker run -d --name "$NAME" --network bridge \
     -v "$LIVE/radarr:/import/arr/radarr:ro" \
     -v "$LIVE/lidarr:/import/arr/lidarr:ro" \
     -v "$(envval DLDIR)/completed:/downloads/completed:ro" \
+    -e SEERR_URL="http://$IP:5055" -v "$LIVE/overseerr:/import/seerr:ro" \
+    -v "$(envval TRANSCODE_QUEUE_HOST_DIR | grep . || echo /Storage/media/.transcode-queue):/transcode-queue:ro" \
     "$NAME" >/dev/null
 echo "Test copy running: http://$IP:$PORT"

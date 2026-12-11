@@ -597,6 +597,8 @@ services:
       # Download manager (Downloads page): Deluge's RPC and the *arr apps
       - DELUGE_HOST=${IP_ADDRESS}
       - ARR_HOST=${IP_ADDRESS}
+      # Seasons (Cleanup page): who asked for each show, from Seerr
+      - SEERR_URL=http://${IP_ADDRESS}:5055
     volumes:
       - './kometa:/config'
       # Download manager: Deluge's login and the apps' API keys (read only),
@@ -607,6 +609,9 @@ services:
       - './radarr:/import/arr/radarr:ro'
       - './lidarr:/import/arr/lidarr:ro'
       - '${DLDIR}/completed:/downloads/completed'
+      # Seasons: Seerr's API key, and how many conversions are waiting
+      - './overseerr:/import/seerr:ro'
+      - '${TRANSCODE_QUEUE_HOST_DIR:-/Storage/media/.transcode-queue}:/transcode-queue:ro'
     depends_on:
       - plex
     healthcheck:

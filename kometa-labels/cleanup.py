@@ -307,13 +307,14 @@ class Manager:
                     newest[k] = (e["addedAt"], f"S{e.get('parentIndex') or 0:02d}E{e.get('index') or 0:02d}")
         out = []
         for kind, sid in secs.items():
-            for m in self.plex(f"/library/sections/{sid}/all?type={2 if kind == 'show' else 1}").get("Metadata") or []:
+            for m in self.plex(f"/library/sections/{sid}/all?type={2 if kind == 'show' else 1}&includeGuids=1").get("Metadata") or []:
                 added, ep = m.get("addedAt") or 0, None
                 if m["ratingKey"] in newest and newest[m["ratingKey"]][0] > added + DAY:
                     added, ep = newest[m["ratingKey"]]
                 out.append({"key": m["ratingKey"], "kind": kind, "title": m["title"], "year": m.get("year"),
                             "added": added, "episode": ep, "episodes": m.get("leafCount"),
-                            "rule": rules.get(m["ratingKey"])})
+                            "rule": rules.get(m["ratingKey"]),
+                            "tvdb": next((g["id"][7:] for g in m.get("Guid") or [] if g["id"].startswith("tvdb://")), None)})
         return {"items": out}
 
     def tunarr_devices(self):

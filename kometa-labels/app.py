@@ -52,6 +52,7 @@ from plexapi.server import PlexServer
 
 import channels
 import cleanup
+import seasons
 import downloads
 import music
 import playlists
@@ -2061,8 +2062,42 @@ def channel_use():
     return data
 
 
+# ----------------------------------------------------------------- seasons --
+# Shows fetched a season at a time, ahead of their people (seasons.py).
+SEASONS = seasons.Manager(CONFIG, CLEANUP, CLEANUP.arr["show"], os.environ.get("TRANSCODE_QUEUE_DIR", "/transcode-queue"),
+                          os.environ.get("SEERR_URL", ""), os.environ.get("SEERR_CONFIG", "/import/seerr"), preview=PREVIEW)
+SEASONS_EVERY = int(os.environ.get("SEASONS_EVERY", "600"))
+
+
+def _seasons_forever():
+    time.sleep(240)
+    while True:
+        try:
+            r = SEASONS.run()
+            if r.get("error"):
+                print(f"Seasons check failed: {r['error']}", flush=True)
+            elif r.get("started"):
+                print(f"Seasons: fetching {r['started']['title']} season {r['started']['season']}", flush=True)
+        except Exception as e:  # noqa: BLE001
+            print(f"Seasons check failed: {type(e).__name__}: {e}", flush=True)
+        time.sleep(SEASONS_EVERY)
+
+
+def seasons_run():
+    result = SEASONS.run()
+    return {**SEASONS.view(), "result": result}
+
+
 def cleanup_library():
     lib = CLEANUP.library()
+    try:
+        asked = SEASONS.requesters()
+    except (OSError, ValueError) as e:
+        print(f"Couldn't read Seerr's requests: {e}", flush=True)
+        asked = {}
+    for item in lib["items"]:
+        if item.get("tvdb"):
+            item["requested_by"] = asked.get(item["tvdb"], [])
     try:
         use = channel_use()
     except (OSError, ValueError) as e:
@@ -2159,7 +2194,8 @@ PREVIEW_ALLOWED = {"/api/channels/import", "/api/channels/playlists/build", "/ap
                    "/api/channels/save", "/api/channels/apply-one", "/api/channels/delete", "/api/channels/logo",
                    "/api/channels/contents", "/api/downloads/settings", "/api/downloads/run",
                    "/api/music/settings", "/api/music/preview", "/api/music/run", "/api/music/album",
-                   "/api/music/mix", "/api/cleanup/settings", "/api/cleanup/rule", "/api/cleanup/run"}
+                   "/api/music/mix", "/api/cleanup/settings", "/api/cleanup/rule", "/api/cleanup/run",
+                   "/api/seasons/settings", "/api/seasons/show", "/api/seasons/run"}
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -2228,6 +2264,7 @@ class Handler(BaseHTTPRequestHandler):
             "/api/cleanup/search": lambda: CLEANUP.search(q.get("q")),
             "/api/cleanup/users": lambda: {"users": CLEANUP.users()},
             "/api/cleanup/library": cleanup_library,
+            "/api/seasons": SEASONS.view,
         }
         if path in routes:
             return self.handle_safely(routes[path])
@@ -2273,6 +2310,10 @@ class Handler(BaseHTTPRequestHandler):
             "/api/cleanup/settings": lambda: {**CLEANUP.save_settings(body.get("settings") or {}), "time": CLEANUP_TIME},
             "/api/cleanup/rule": lambda: {**CLEANUP.set_rule(body.get("key"), body.get("rule")), "time": CLEANUP_TIME},
             "/api/cleanup/run": cleanup_run,
+            "/api/seasons/settings": lambda: SEASONS.save_settings(body.get("settings") or {}),
+            "/api/seasons/show": lambda: SEASONS.set_show(body.get("tvdb"), body.get("title"), body.get("ahead"),
+                                                          body.get("fill"), body.get("people")),
+            "/api/seasons/run": seasons_run,
         }
         path = urlparse(self.path).path
         if PREVIEW and path in routes and path not in PREVIEW_ALLOWED:
@@ -2299,6 +2340,7 @@ def main():
     threading.Thread(target=_downloads_forever, daemon=True).start()
     threading.Thread(target=_music_forever, daemon=True).start()
     threading.Thread(target=_cleanup_forever, daemon=True).start()
+    threading.Thread(target=_seasons_forever, daemon=True).start()
     print(f"Plex Channel Creator on port {PORT}{' (PREVIEW: changes nothing)' if PREVIEW else ''}", flush=True)
     ThreadingHTTPServer(("0.0.0.0", PORT), Handler).serve_forever()
 

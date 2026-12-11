@@ -511,6 +511,14 @@ tr.dl-err td { background: #2c2020; }
   <form id="clForm" class="dl-form" autocomplete="off"></form>
   <h2>What it did</h2>
   <div id="clLog"></div>
+  <h2>Downloading a season at a time</h2>
+  <p class="muted">A show set to stay a season ahead gets its first season, then the next season as soon as someone
+    on its list starts the one before. Every show added from now on starts this way, for whoever asked for it in Seerr.
+    One season at a time for the whole server, and only while the conversion queue and Sonarr aren't busy.</p>
+  <div id="ssState"></div>
+  <form id="ssForm" class="dl-form" autocomplete="off"></form>
+  <h3>What it fetched</h3>
+  <div id="ssLog"></div>
 </section>
 
 <section id="listView" hidden>
@@ -2127,7 +2135,7 @@ function drawMusic() {
 }
 
 // ----------------------------------------------------------------- cleanup --
-let cl = null, clUsers = null;
+let cl = null, clUsers = null, ss = null;
 
 let clLib = null, clFilter = "recent", clShown = 40;
 
@@ -2140,8 +2148,8 @@ async function showCleanup() {
     drawLibrary();
   };
   $("clQ").oninput = $("clKind").onchange = () => { clShown = 40; drawLibrary(); };
-  [cl, clUsers, clLib] = await Promise.all([api("/api/cleanup"), clUsers || api("/api/cleanup/users").then(r => r.users),
-                                          api("/api/cleanup/library").then(r => r.items)]);
+  [cl, clUsers, clLib, ss] = await Promise.all([api("/api/cleanup"), clUsers || api("/api/cleanup/users").then(r => r.users),
+                                          api("/api/cleanup/library").then(r => r.items), api("/api/seasons")]);
   drawCleanup();
 }
 
@@ -2182,6 +2190,7 @@ function drawLibrary() {
       <div><div class="t">${esc(t.title)}${t.year && !t.title.includes(`(${t.year})`) ? ` <span class="muted">(${esc(t.year)})</span>` : ""}</div>
         <div class="cl-tag">${t.kind === "show" ? `Show${t.episodes ? `, ${plural(t.episodes, "episode")}` : ""}` : "Movie"} ·
           ${t.episode ? `${esc(t.episode)} added ${ago(t.added)}` : `added ${ago(t.added)}`}</div>
+        ${seasonLine(t)}
         ${t.channels?.length ? `<div class="cl-tag">On channel${t.channels.length > 1 ? "s" : ""} ${esc(t.channels.join(", "))}</div>` : ""}
         <div class="cl-tag${t.rule ? "" : " none"}">${t.rule ? `<b>${esc(ruleText(t.rule))}</b>${t.rule.status ? ` · ${esc(t.rule.status)}` : ""}` : "No rule"}</div></div>
       <button data-i="${i}">${t.rule ? "Change" : "Set a rule"}</button></li>`).join("")}</ul>` +
@@ -2189,12 +2198,20 @@ function drawLibrary() {
   for (const b of $("clLib").querySelectorAll("button[data-i]")) b.onclick = () => {
     const t = items[+b.dataset.i];
     editRule(t.rule || {key: t.key, kind: t.kind, title: t.title, year: t.year, type: "", users: [], deadline: null},
-             !t.rule, b.closest("li"), t.channels || []);
+             !t.rule, b.closest("li"), t.channels || [], t);
   };
   if ($("clMore")) $("clMore").onclick = () => { clShown += 40; drawLibrary(); };
 }
 
-function editRule(r, isNew, row, chans = []) {
+function seasonLine(t) {
+  const c = t.tvdb && ss?.shows[t.tvdb];
+  if (!c || !(c.ahead || c.fill)) return "";
+  const what = [c.ahead ? `A season ahead of ${c.people.length ? c.people.map(p => p.name).join(" and ") : "nobody yet"}` : "",
+                c.fill ? "fills in when quiet" : ""].filter(Boolean).join("; ");
+  return `<div class="cl-tag">${esc(what)}${c.status ? ` · ${esc(c.status)}` : ""}</div>`;
+}
+
+function editRule(r, isNew, row, chans = [], item = null) {
   document.querySelector("#clLib .cl-edit")?.remove();
   const mine = new Set((r.users || []).map(u => String(u.id)));
   const types = [["keep", "Keep it: nothing is deleted"],
@@ -2210,6 +2227,7 @@ function editRule(r, isNew, row, chans = []) {
       <p class="muted" style="margin:6px 0 0">Everyone ticked has to have watched it. Plays on the TV channels don't count.</p></fieldset>
     ${chans.length ? `<div class="note clChan" hidden>${esc(r.title)} plays on channel${chans.length > 1 ? "s" : ""} ${esc(chans.join(", "))}.
       What's deleted leaves the channel too: the channels are re-synced straight after each cleanup.</div>` : ""}
+    ${item?.tvdb ? seasonFields(item) : ""}
     <fieldset class="clDate"><legend>Delete whatever is left on this date (optional)</legend>
       <input type="date" name="deadline" value="${esc(r.deadline || "")}" aria-label="Date"></fieldset>
     <div class="bar"><button class="primary" type="submit">Save rule</button>
@@ -2221,9 +2239,17 @@ function editRule(r, isNew, row, chans = []) {
     box.querySelector(".clWho").hidden = t !== "watched";
     box.querySelector(".clDate").hidden = !t || t === "keep";
     if (box.querySelector(".clChan")) box.querySelector(".clChan").hidden = !t || t === "keep";
+    const fill = box.querySelector("input[name=fill]");
+    if (fill) {
+      const deletes = t && t !== "keep";
+      fill.disabled = deletes; if (deletes) fill.checked = false;
+      box.querySelector(".ssFillNote").hidden = !deletes;
+    }
+    const ahead = box.querySelector("input[name=ahead]");
+    if (ahead) box.querySelector(".ssWho").hidden = !ahead.checked;
     box.querySelector(".clDate legend").textContent = t === "deadline" ? "Delete it on this date" : "Delete whatever is left on this date (optional)";
   };
-  for (const i of box.querySelectorAll("input[name=type]")) i.onchange = sync;
+  for (const i of box.querySelectorAll("input[name=type], input[name=ahead]")) i.onchange = sync;
   sync();
   box.querySelector(".clCancel").onclick = () => box.remove();
   box.querySelector(".clDrop")?.addEventListener("click", () => guarded(async () => {
@@ -2235,12 +2261,70 @@ function editRule(r, isNew, row, chans = []) {
     const fd = new FormData(box);
     const rule = {type: fd.get("type"), users: fd.getAll("user"), deadline: fd.get("deadline") || null};
     guarded(async () => {
-      cl = await api("/api/cleanup/rule", {key: r.key, rule}); drawCleanup();
+      cl = await api("/api/cleanup/rule", {key: r.key, rule});
+      if (item?.tvdb) ss = await api("/api/seasons/show", {tvdb: item.tvdb, title: r.title, ahead: fd.get("ahead") === "1",
+                                                          fill: fd.get("fill") === "1", people: fd.getAll("ahead_user")});
+      drawCleanup();
       msg(rule.type === "keep" ? "Kept." : `Rule saved. It's checked tonight at ${clock(cl.time)}.`);
     });
   };
   box.querySelector("input[name=type]:checked, input[name=type]").focus({preventScroll: true});
   box.scrollIntoView({block: "nearest"});
+}
+
+function seasonFields(item) {
+  const c = ss?.shows[item.tvdb] || {};
+  const people = new Set((c.people || (c.ahead === undefined ? item.requested_by : []) || []).map(p => String(p.id)));
+  const asked = (item.requested_by || []).map(p => p.name);
+  return `<fieldset><legend>Downloading</legend>
+      <label><input type="checkbox" name="ahead" value="1" ${c.ahead ? "checked" : ""}> Stay a season ahead of…</label>
+      <div class="ssWho"><div class="cl-users">${[...clUsers].sort((a, b) => people.has(String(b.id)) - people.has(String(a.id))).map(u =>
+        `<label><input type="checkbox" name="ahead_user" value="${esc(u.id)}" ${people.has(String(u.id)) ? "checked" : ""}> ${esc(u.name)}</label>`).join("")}</div>
+        <p class="muted" style="margin:6px 0 0">${asked.length ? `Asked for in Seerr by ${esc(asked.join(" and "))}. ` : ""}When anyone ticked
+          starts a season, the next one is fetched.</p></div>
+      <label style="margin-top:8px;display:block"><input type="checkbox" name="fill" value="1" ${c.fill ? "checked" : ""}> Fill in missing seasons when the server is quiet</label>
+      <p class="muted ssFillNote" hidden style="margin:4px 0 0">Not with a delete rule: it would bring back what Cleanup deletes.</p>
+    </fieldset>`;
+}
+
+function drawSeasons() {
+  const d = ss, s = d.settings;
+  const mode = d.preview ? `<span class="pill wait">Test copy: only notes what it would fetch</span>`
+    : s.on ? `<span class="pill on">On: checks every 10 minutes</span>` : `<span class="pill wait">Off: only notes what it would fetch</span>`;
+  const now = d.inflight ? `Fetching <b>${esc(d.inflight.title)}</b> season ${esc(d.inflight.season)} (${esc(d.inflight.why)}), since ${when(d.inflight.started)}.`
+    : d.gate ? esc(d.gate) + "." : "Ready for the next season.";
+  $("ssState").innerHTML = `<div class="bar">${mode}<span class="muted">${now}</span><button id="ssNow">Check now</button></div>` +
+    (d.last_error ? `<div class="err"><b>The last check failed:</b> ${esc(d.last_error)}</div>` : "");
+  $("ssNow").onclick = () => guarded(async () => {
+    $("ssNow").disabled = true; $("ssNow").textContent = "Checking…";
+    ss = await api("/api/seasons/run", {}); drawSeasons(); drawLibrary();
+    const r = ss.result;
+    msg(r.error ? "The check failed: see above." : r.started ? `Fetching ${r.started.title} season ${r.started.season}.` : "Checked: nothing to start now.",
+        r.error ? "err" : "ok");
+  });
+  $("ssForm").innerHTML = `
+    <div class="radios">
+      <label><input type="radio" name="ssOn" value="1" ${s.on ? "checked" : ""}> Fetch seasons</label>
+      <label><input type="radio" name="ssOn" value="0" ${s.on ? "" : "checked"}> Don't: only note what it would fetch</label>
+    </div>
+    <div class="dl-rows">
+      <label class="dl-row"><span>Start the next season below</span>
+        <input type="number" name="max_waiting" value="${esc(s.max_waiting)}" min="${d.limits.max_waiting[0]}" max="${d.limits.max_waiting[1]}" step="1" required>
+        <span class="muted">conversions waiting (the library scan's don't count)</span></label>
+      <label class="dl-row"><span>…and at most</span>
+        <input type="number" name="max_downloads" value="${esc(s.max_downloads)}" min="${d.limits.max_downloads[0]}" max="${d.limits.max_downloads[1]}" step="1" required>
+        <span class="muted">episodes downloading in Sonarr (0: wait until nothing is)</span></label>
+    </div>
+    <div class="bar"><button class="primary" type="submit">Save settings</button></div>`;
+  $("ssForm").onsubmit = e => {
+    e.preventDefault();
+    const f = new FormData($("ssForm"));
+    guarded(async () => { ss = await api("/api/seasons/settings", {settings: {on: f.get("ssOn") === "1", max_waiting: f.get("max_waiting"), max_downloads: f.get("max_downloads")}});
+                          drawSeasons(); msg("Settings saved."); });
+  };
+  $("ssLog").innerHTML = d.log.length ? `<ul class="plainlist">${d.log.map(x => `<li><b>${esc(x.title)}</b>
+      <span class="muted">${when(x.at)}</span><div class="mu-why">${esc(x.text)}</div></li>`).join("")}</ul>`
+    : `<p class="muted">Nothing yet.</p>`;
 }
 
 function drawCleanup() {
@@ -2259,6 +2343,7 @@ function drawCleanup() {
   });
 
   drawLibrary();
+  if (ss) drawSeasons();
 
   $("clForm").innerHTML = `
     <div class="radios">

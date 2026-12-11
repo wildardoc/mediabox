@@ -1,0 +1,506 @@
+"""
+Seasons: fetch shows a season at a time (the Cleanup page's "Downloading").
+
+Big blocks of episodes back up the conversion queue, so instead of a whole
+series a show gets one season more than its people need:
+
+  ahead   when someone on the show's list starts a season (plays any episode
+          of it, which for most people is episode 1), the next season is
+          fetched. Until anyone starts, only the first season is. Gaps in the
+          season they're in are fetched too.
+  fill    (a switch per show) when the server is quiet, fetch the show's
+          missing seasons one at a time, earliest first. Not with a delete
+          rule: it would bring back what Cleanup deletes.
+
+Every show Sonarr adds from now on starts like this: "ahead" on, its people
+the ones who asked for it in Seerr, only its first season monitored. (Seerr's
+"prevent search" is on, so Sonarr adds a requested show without searching it.)
+The people can be changed on the page.
+
+One season at a time, for the whole server: the next is only started once the
+last has downloaded (or nothing more turned up) and the conversion queue has
+fewer than `max_waiting` normal jobs waiting (the library scan's low-priority
+ones don't count) and Sonarr has no more than `max_downloads` episodes
+downloading (0: nothing). A season already in Sonarr's queue isn't searched again. First seasons of new
+shows go first, then next seasons, then gaps, then fill-ins.
+
+"Watched" is Plex's play history, as for Cleanup: plays through the Tunarr
+channels don't count. A season that couldn't be found is tried again a week
+later. In the test copy, or switched off, it only records what it would do.
+State: seasons.json in the config folder.
+"""
+
+import datetime
+import glob
+import json
+import os
+import threading
+import time
+import urllib.request
+
+DAY = 86400
+DEFAULTS = {"on": True, "max_waiting": 10, "max_downloads": 0}
+LIMITS = {"max_waiting": (0, 200), "max_downloads": (0, 500)}
+RETRY = 7 * DAY         # a season that couldn't be (fully) found: try again after
+SETTLE = 1800           # after a search, nothing grabbed for 30 minutes: done
+GIVE_UP = DAY           # still downloading after a day: let the next one start
+ACTIVE = {"downloading", "queued", "delay"}
+LOG_KEEP = 300
+PRIORITY = {"first": 0, "next": 1, "gap": 2, "fill": 3}
+
+
+# ------------------------------------------------------- the decisions ----
+
+def _aired(e, now):
+    d = e.get("airDateUtc")
+    if not d:
+        return False
+    return datetime.datetime.fromisoformat(d.replace("Z", "+00:00")).timestamp() <= now
+
+
+def season_table(episodes, now):
+    """{season: {aired, have, monitored, missing, missing_monitored, ids}}
+    from Sonarr's episode list, regular seasons only."""
+    out = {}
+    for e in episodes:
+        s = e["seasonNumber"]
+        if s < 1:
+            continue
+        t = out.setdefault(s, {"aired": 0, "have": 0, "monitored": False, "missing": [],
+                               "missing_monitored": [], "ids": []})
+        t["ids"].append(e["id"])
+        t["monitored"] = t["monitored"] or bool(e.get("monitored"))
+        if e.get("hasFile"):
+            t["have"] += 1
+        if _aired(e, now):
+            t["aired"] += 1
+            if not e.get("hasFile"):
+                t["missing"].append(e["id"])
+                if e.get("monitored"):
+                    t["missing_monitored"].append(e["id"])
+    return out
+
+
+def furthest(watched):
+    """The highest season someone has played an episode of, or None.
+    watched: {(season, episode): viewedAt}."""
+    seasons = [s for (s, _e) in watched if s and s >= 1]
+    return max(seasons) if seasons else None
+
+
+def plan_show(cfg, table, watched, tried, cleanup_type, now):
+    """What this show would like fetched, best first:
+    [{season, kind, why, monitor, missing}]. watched: {person name: {(s, e): ts}}."""
+    aired = sorted(s for s, t in table.items() if t["aired"])
+    if not aired:
+        return []
+    want = {}
+
+    def add(season, kind, why, monitor):
+        if season not in table or not table[season]["aired"]:
+            return
+        t = table[season]
+        missing = t["missing"] if monitor or not t["monitored"] else t["missing_monitored"]
+        if kind == "gap":
+            missing = t["missing_monitored"]
+        if not missing:
+            return
+        if season in want and PRIORITY[want[season]["kind"]] <= PRIORITY[kind]:
+            return
+        want[season] = {"season": season, "kind": kind, "why": why,
+                        "monitor": not t["monitored"], "missing": len(missing)}
+
+    if cfg.get("ahead"):
+        started = {name: furthest(w) for name, w in watched.items()}
+        started = {n: s for n, s in started.items() if s}
+        if not started:
+            mon = [s for s in aired if table[s]["monitored"]]
+            first = mon[0] if mon else aired[0]
+            add(first, "first", f"season {first}: nobody has started yet", True)
+        for name, s in sorted(started.items(), key=lambda x: -x[1]):
+            add(s + 1, "next", f"{name} started season {s}", True)
+            add(s, "gap", f"{name} is in season {s}", False)
+    if cfg.get("fill") and cleanup_type in (None, "keep"):
+        for s in aired:
+            if table[s]["missing"]:
+                add(s, "fill", f"filling in season {s}", True)
+                break
+    out = [w for w in want.values() if now - tried.get(str(w["season"]), 0) >= RETRY]
+    return sorted(out, key=lambda w: (PRIORITY[w["kind"]], w["season"]))
+
+
+def first_monitoring(table, now, asked=()):
+    """For a newly added show: the one season to keep monitored, the first
+    season asked for in Seerr that has aired (else the first monitored one),
+    or None to leave it as it is."""
+    aired = sorted(s for s, t in table.items() if t["aired"])
+    if not aired:
+        return None
+    for pick in ([s for s in aired if s in set(asked)], [s for s in aired if table[s]["monitored"]], aired):
+        if pick:
+            return pick[0]
+
+
+def seasons_text(table):
+    """"1-3, 5" for the seasons that are complete on disk."""
+    have = [s for s, t in sorted(table.items()) if t["aired"] and not t["missing"]]
+    runs, start = [], None
+    for i, s in enumerate(have):
+        if start is None:
+            start = s
+        if i + 1 == len(have) or have[i + 1] != s + 1:
+            runs.append(str(start) if start == s else f"{start}-{s}")
+            start = None
+    return ", ".join(runs)
+
+
+# ----------------------------------------------------------- the manager ----
+
+class Manager:
+    def __init__(self, config_dir, cleanup_mgr, sonarr, queue_dir, seerr_url, seerr_config, preview=False):
+        self.file = os.path.join(config_dir, "seasons.json")
+        self.cleanup, self.sonarr, self.queue_dir = cleanup_mgr, sonarr, queue_dir
+        self.seerr_url, self.seerr_config, self.preview = (seerr_url or "").rstrip("/"), seerr_config, preview
+        self.lock = threading.Lock()
+        self.running = threading.Lock()
+        self._req = {"at": 0, "data": {}, "seasons": {}}
+        self._queue = None      # Sonarr's queue, read once a pass
+
+    # -- state
+    def load(self):
+        try:
+            with open(self.file) as f:
+                data = json.load(f)
+        except (OSError, ValueError):
+            data = {}
+        data["settings"] = {**DEFAULTS, **data.get("settings", {})}
+        data.setdefault("since", time.time())   # shows Sonarr adds after this start staggered
+        data.setdefault("shows", {})            # tvdb id -> {title, ahead, fill, people, set_at, status}
+        data.setdefault("tried", {})            # tvdb id -> {season: when}
+        data.setdefault("inflight", None)
+        data.setdefault("log", [])
+        return data
+
+    def save(self, data):
+        data["log"] = data["log"][-LOG_KEEP:]
+        tmp = self.file + ".tmp"
+        with open(tmp, "w") as f:
+            json.dump(data, f, indent=1)
+        os.replace(tmp, self.file)
+
+    def view(self):
+        data = self.load()
+        if not os.path.exists(self.file):
+            with self.lock:
+                self.save(data)
+        return {"settings": data["settings"], "limits": LIMITS, "preview": self.preview,
+                "shows": data["shows"], "inflight": data["inflight"], "gate": data.get("gate"),
+                "log": data["log"][-80:][::-1], "last_run": data.get("last_run"),
+                "last_error": data.get("last_error")}
+
+    def save_settings(self, new):
+        with self.lock:
+            data = self.load()
+            s = dict(data["settings"])
+            if "on" in new:
+                s["on"] = bool(new["on"])
+            for k, (lo, hi) in LIMITS.items():
+                if new.get(k) not in (None, ""):
+                    try:
+                        v = int(new[k])
+                    except (TypeError, ValueError):
+                        raise ValueError(f"{k.replace('_', ' ')} must be a whole number") from None
+                    if not lo <= v <= hi:
+                        raise ValueError(f"{k.replace('_', ' ')} must be {lo}-{hi}")
+                    s[k] = v
+            data["settings"] = s
+            self.save(data)
+        return self.view()
+
+    def set_show(self, tvdb, title, ahead, fill, people):
+        tvdb = str(tvdb or "")
+        if not tvdb.isdigit():
+            raise ValueError("That show has no TVDB id, so Sonarr can't be matched")
+        names = self.cleanup.accounts()
+        chosen = [{"id": str(p), "name": names[str(p)]} for p in people or [] if str(p) in names]
+        with self.lock:
+            data = self.load()
+            old = data["shows"].get(tvdb, {})
+            data["shows"][tvdb] = {**old, "title": title or old.get("title") or tvdb, "ahead": bool(ahead),
+                                   "fill": bool(fill), "people": chosen, "set_at": time.time()}
+            self.save(data)
+        return self.view()
+
+    # -- outside
+    def requesters(self):
+        """{tvdb id: [{id, name}]}: who asked for each show in Seerr, as Plex accounts."""
+        return self._seerr()[0]
+
+    def asked_seasons(self):
+        """{tvdb id: [season numbers asked for in Seerr]}."""
+        return self._seerr()[1]
+
+    def _seerr(self):
+        if time.time() - self._req["at"] < 600:
+            return self._req["data"], self._req["seasons"]
+        try:
+            with open(os.path.join(self.seerr_config, "settings.json")) as f:
+                key = json.load(f)["main"]["apiKey"]
+        except (OSError, ValueError, KeyError):
+            return {}, {}
+        accounts = {v.lower(): k for k, v in self.cleanup.accounts().items()}
+        out, asked, skip = {}, {}, 0
+        while self.seerr_url:
+            req = urllib.request.Request(f"{self.seerr_url}/api/v1/request?take=100&skip={skip}&filter=all&sort=added",
+                                         headers={"X-Api-Key": key})
+            with urllib.request.urlopen(req, timeout=60) as r:
+                page = json.load(r)
+            for q in page.get("results") or []:
+                tvdb = (q.get("media") or {}).get("tvdbId")
+                who = (q.get("requestedBy") or {}).get("plexUsername") or ""
+                acct = accounts.get(who.lower())
+                if q.get("type") == "tv" and tvdb:
+                    asked.setdefault(str(tvdb), set()).update(x["seasonNumber"] for x in q.get("seasons") or [])
+                if q.get("type") == "tv" and tvdb and acct:
+                    people = out.setdefault(str(tvdb), [])
+                    if all(p["id"] != acct for p in people):
+                        people.append({"id": acct, "name": self.cleanup.accounts()[acct]})
+            skip += 100
+            if skip >= (page.get("pageInfo") or {}).get("results", 0):
+                break
+        asked = {k: sorted(v) for k, v in asked.items()}
+        self._req.update(at=time.time(), data=out, seasons=asked)
+        return out, asked
+
+    def waiting_jobs(self):
+        """Normal-priority conversion jobs waiting (the library scan's don't count)."""
+        n = 0
+        for path in glob.glob(os.path.join(self.queue_dir, "pending", "*.json")):
+            try:
+                with open(path) as f:
+                    if json.load(f).get("priority") != "low":
+                        n += 1
+            except (OSError, ValueError):
+                continue
+        return n
+
+    def downloading(self):
+        """Sonarr's queue items still downloading (each one episode)."""
+        if self._queue is None:
+            recs = (self.sonarr.call("GET", "queue?pageSize=1000&includeEpisode=true") or {}).get("records") or []
+            self._queue = [r for r in recs if (r.get("status") or "").lower() in ACTIVE]
+        return self._queue
+
+    def episodes(self, series_id):
+        return self.sonarr.call("GET", f"episode?seriesId={series_id}") or []
+
+    def monitor(self, series_id, seasons, on, new_items=None):
+        s = self.sonarr.call("GET", f"series/{series_id}")
+        for x in s["seasons"]:
+            if x["seasonNumber"] in seasons:
+                x["monitored"] = on
+        if new_items:
+            s["monitorNewItems"] = new_items
+        self.sonarr.call("PUT", f"series/{series_id}", s)
+        ids = [e["id"] for e in self.episodes(series_id) if e["seasonNumber"] in seasons]
+        if ids:
+            self.sonarr.call("PUT", "episode/monitor", {"episodeIds": ids, "monitored": on})
+
+    # -- one pass
+    def run(self, now=None):
+        if not self.running.acquire(blocking=False):
+            raise ValueError("Seasons is already running")
+        try:
+            return self._run(now or time.time())
+        finally:
+            self.running.release()
+
+    def _run(self, now):
+        self._queue = None
+        data = self.load()
+        act = data["settings"]["on"] and not self.preview
+        log = []
+
+        def say(title, text):
+            if not act and any(x["title"] == title and x["text"] == text for x in data["log"][-100:]):
+                return
+            log.append({"at": now, "title": title, "text": text, "done": act})
+
+        error, started = None, None
+        try:
+            series = {str(s["tvdbId"]): s for s in self.sonarr.call("GET", "series") or [] if s.get("tvdbId")}
+            self._register(data, series, now, act, say)
+            self._check_inflight(data, series, now, act, say)
+            wanted = self._plan(data, series, now)
+            data["gate"] = self._gate(data)
+            if wanted and not data["inflight"] and not data["gate"]:
+                started = self._start(data, series, wanted[0], now, act, say)
+        except Exception as e:  # noqa: BLE001
+            error = f"{type(e).__name__}: {e}"
+        with self.lock:
+            fresh = self.load()
+            for tvdb, cfg in data["shows"].items():      # keep edits made on the page meanwhile
+                if tvdb not in fresh["shows"] or fresh["shows"][tvdb].get("set_at") == cfg.get("set_at"):
+                    fresh["shows"][tvdb] = cfg
+                else:
+                    fresh["shows"][tvdb]["status"] = cfg.get("status")
+            for k in ("tried", "inflight", "gate", "since"):
+                fresh[k] = data[k] if k in data else fresh.get(k)
+            fresh["log"] += log
+            fresh["last_run"], fresh["last_error"] = now, error
+            self.save(fresh)
+        return {"started": started, "error": error}
+
+    def _register(self, data, series, now, act, say):
+        """Shows Sonarr added since this started: stagger them."""
+        new = [s for tvdb, s in series.items() if tvdb not in data["shows"]
+               and _ts(s.get("added")) > data["since"]]
+        if not new:
+            return
+        self._req["at"] = 0           # a show just requested: read Seerr afresh
+        asked, asked_seasons = self._seerr()
+        for s in new:
+            tvdb = str(s["tvdbId"])
+            table = season_table(self.episodes(s["id"]), now)
+            keep = first_monitoring(table, now, asked_seasons.get(tvdb, ()))
+            people = asked.get(tvdb, [])
+            data["shows"][tvdb] = {"title": s["title"], "ahead": True, "fill": False, "people": people,
+                                   "set_at": now, "added": True}
+            queued = {(r.get("episode") or {}).get("seasonNumber") for r in self.downloading() if r.get("seriesId") == s["id"]}
+            # Only seasons with nothing on disk and nothing downloading wait their turn
+            others = [n for n, t in table.items() if n != keep and t["monitored"] and not t["have"] and n not in queued]
+            latest = max((n for n, t in table.items() if t["aired"]), default=None)
+            who = ", ".join(p["name"] for p in people) or "nobody yet (Seerr didn't say)"
+            if keep is None or not others:
+                say(s["title"], f"New show: a season ahead of {who}")
+                continue
+            if act:
+                self.monitor(s["id"], set(others), False, new_items="none")
+            many = len(others) > 1
+            say(s["title"], f"New show: season{'s' if many else ''} {', '.join(map(str, sorted(others)))} "
+                            f"wait{'' if many else 's'} {'their' if many else 'its'} turn; a season ahead of {who}")
+
+    def _check_inflight(self, data, series, now, act, say):
+        cur = data["inflight"]
+        if not cur:
+            return
+        s = series.get(cur["tvdb"])
+        if not s:
+            data["inflight"] = None
+            return
+        t = season_table(self.episodes(s["id"]), now).get(cur["season"], {"missing_monitored": [], "missing": []})
+        missing = t["missing_monitored"]
+        busy = any(r.get("seriesId") == s["id"] for r in self.downloading())
+        done = None
+        if not missing:
+            done = f"Season {cur['season']}: downloaded"
+        elif now - cur["started"] > GIVE_UP:
+            done = f"Season {cur['season']}: still not all here after a day ({len(missing)} missing); moving on"
+        elif not busy and now - cur["started"] > SETTLE:
+            done = (f"Season {cur['season']}: nothing found; trying again in a week" if len(missing) >= cur.get("missing", 0)
+                    else f"Season {cur['season']}: {len(missing)} episode(s) not found; trying them again in a week")
+        if done:
+            if missing:
+                data["tried"].setdefault(cur["tvdb"], {})[str(cur["season"])] = now
+            say(cur["title"], done)
+            data["inflight"] = None
+
+    def _plan(self, data, series, now):
+        """Every show's wish list (best first, across shows), and its status line."""
+        hist, skip = {}, None
+        cleanup_rules = self.cleanup.load()["rules"]
+        plex_shows = self._plex_shows()
+        out = []
+        for tvdb, cfg in data["shows"].items():
+            if not (cfg.get("ahead") or cfg.get("fill")):
+                cfg["status"] = None
+                continue
+            s = series.get(tvdb)
+            if not s:
+                cfg["status"] = "Not in Sonarr"
+                continue
+            table = season_table(self.episodes(s["id"]), now)
+            queued = {(r.get("episode") or {}).get("seasonNumber") for r in self.downloading() if r.get("seriesId") == s["id"]}
+            plex_key = plex_shows.get(tvdb)
+            watched = {}
+            if cfg.get("ahead") and plex_key:
+                if skip is None:
+                    skip = self.cleanup.tunarr_devices()
+                for p in cfg.get("people") or []:
+                    if p["id"] not in hist:
+                        hist[p["id"]] = self.cleanup.history(p["id"], skip)[0]
+                    watched[p["name"]] = hist[p["id"]].get(plex_key, {})
+            rule = cleanup_rules.get(plex_key) if plex_key else None
+            wish = plan_show(cfg, table, watched, data["tried"].get(tvdb, {}), (rule or {}).get("type"), now)
+            downloading = sorted(w["season"] for w in wish if w["season"] in queued)
+            wish = [w for w in wish if w["season"] not in queued]
+            cfg["status"] = self._status(cfg, table, watched, wish, data["inflight"], tvdb, downloading)
+            for w in wish:
+                out.append({**w, "tvdb": tvdb, "title": cfg["title"], "series_id": s["id"],
+                            "latest": max((n for n, t in table.items() if t["aired"]), default=0)})
+        return sorted(out, key=lambda w: (PRIORITY[w["kind"]], w["title"].lower(), w["season"]))
+
+    def _status(self, cfg, table, watched, wish, inflight, tvdb, downloading=()):
+        have = seasons_text(table)
+        aired = len([1 for t in table.values() if t["aired"]])
+        bits = [f"Has season{'s' if '-' in have or ',' in have else ''} {have} of {aired}" if have else f"No full season yet of {aired}"]
+        where = [f"{n} in season {furthest(w)}" for n, w in watched.items() if furthest(w)]
+        if where:
+            bits.append(", ".join(where).replace(" in season", " is in season", 1) if len(where) == 1 else ", ".join(where))
+        if downloading:
+            bits.append(f"Season {', '.join(map(str, downloading))} downloading in Sonarr")
+        if inflight and inflight["tvdb"] == tvdb:
+            bits.append(f"Fetching season {inflight['season']} now")
+        elif wish:
+            bits.append(f"Next: season {wish[0]['season']} when the server is free")
+        return ". ".join(bits)
+
+    def _gate(self, data):
+        """Why nothing can start now, or None."""
+        if data["inflight"]:
+            return f"Waiting for {data['inflight']['title']} season {data['inflight']['season']} to download"
+        n = self.waiting_jobs()
+        if n >= data["settings"]["max_waiting"]:
+            return f"Waiting: {n} conversions in the queue (starts below {data['settings']['max_waiting']})"
+        d = self.downloading()
+        if len(d) > data["settings"]["max_downloads"]:
+            return (f"Waiting: Sonarr is downloading {len(d)} episode(s)"
+                    + (f" (starts at {data['settings']['max_downloads']} or fewer)" if data["settings"]["max_downloads"] else ""))
+        return None
+
+    def _start(self, data, series, w, now, act, say):
+        verb = "Fetching" if act else "Would fetch"
+        say(w["title"], f"{verb} season {w['season']} ({w['missing']} episode(s)): {w['why']}")
+        if not act:
+            return None
+        if w["monitor"]:
+            seasons = {w["season"]}
+            latest = w["season"] >= w["latest"]
+            if latest:       # caught up: upcoming seasons too, and new ones as they're announced
+                seasons |= {n["seasonNumber"] for n in series[w["tvdb"]]["seasons"] if n["seasonNumber"] > w["season"]}
+            self.monitor(w["series_id"], seasons, True, new_items="all" if latest else None)
+        self.sonarr.call("POST", "command", {"name": "SeasonSearch", "seriesId": w["series_id"],
+                                             "seasonNumber": w["season"]})
+        data["inflight"] = {"tvdb": w["tvdb"], "title": w["title"], "season": w["season"], "started": now,
+                            "missing": w["missing"], "why": w["why"]}
+        return data["inflight"]
+
+    def _plex_shows(self):
+        """{tvdb id: Plex rating key} for the TV library."""
+        secs = self.cleanup.sections()
+        out = {}
+        if "show" in secs:
+            for m in self.cleanup.plex(f"/library/sections/{secs['show']}/all?type=2&includeGuids=1").get("Metadata") or []:
+                for g in m.get("Guid") or []:
+                    if g["id"].startswith("tvdb://"):
+                        out[g["id"][7:]] = m["ratingKey"]
+        return out
+
+
+def _ts(iso):
+    if not iso:
+        return 0
+    try:
+        return datetime.datetime.fromisoformat(iso.replace("Z", "+00:00")).timestamp()
+    except ValueError:
+        return 0
