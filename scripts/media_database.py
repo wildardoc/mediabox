@@ -675,28 +675,37 @@ class MediaDatabase:
         """
         cache_file = os.path.join(directory, CACHE_FILENAME)
         cache_data = self._load_cache(cache_file)
-        
+
         if not cache_data:
             return 0
-        
-        removed = 0
+
+        try:
+            actual_files = set(os.listdir(directory))
+        except OSError:
+            return 0
+
+        # Entries name their file (file_name); older ones had a full file_path
         to_remove = []
-        
         for fingerprint_hash, entry in cache_data.items():
-            filepath = entry.get('file_path')
-            if filepath and not os.path.exists(filepath):
+            name = entry.get('file_name')
+            path = entry.get('file_path')
+            if (name and name not in actual_files) or (not name and path and not os.path.exists(path)):
                 to_remove.append(fingerprint_hash)
-                removed += 1
-        
-        # Remove missing entries
+
         for fingerprint_hash in to_remove:
             del cache_data[fingerprint_hash]
-        
-        # Save if we removed anything
-        if removed > 0:
-            self._save_cache(cache_file, cache_data)
-        
-        return removed
+
+        if to_remove:
+            if cache_data:
+                self._save_cache(cache_file, cache_data)
+            else:
+                # Nothing left to remember (the folder's files were deleted)
+                try:
+                    os.remove(cache_file)
+                except OSError:
+                    pass
+
+        return len(to_remove)
     
     def cleanup_all_directories(self, directories):
         """
