@@ -989,6 +989,9 @@ def transcode_file(input_file, force_stereo=False, downgrade_resolution=False,
     on_poll: passed to busy_guard.run_guarded (worker heartbeat / takeover).
     """
     transcode_file.last_error = None
+    # Nothing in the library stays above 1080p: 4K is scaled down whatever the
+    # job asked (re-encoding 4K at 4K takes many hours and makes bigger files)
+    downgrade_resolution = True
     owns_lock = file_lock is None
     # Step 1: Try to acquire lock file
     if owns_lock and FILELOCK_AVAILABLE:
