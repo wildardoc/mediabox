@@ -102,9 +102,18 @@ def _stream_bitrate(stream):
     return 0
 
 
+ENGLISH_TAGS = {'eng', 'en', 'english'}
+
+
 def _language(stream):
-    lang = ((stream.get('tags') or {}).get('language') or '').lower()
-    return '' if lang == 'und' else lang
+    """The stream's language tag, lower case; English in any spelling
+    (en, en-US, en-GB, English) is 'eng', and 'und' is ''."""
+    lang = ((stream.get('tags') or {}).get('language') or '').strip().lower().replace('_', '-')
+    if lang in ('und', ''):
+        return ''
+    if lang in ENGLISH_TAGS or lang.startswith('en-'):
+        return 'eng'
+    return lang
 
 
 def is_commentary(stream):
