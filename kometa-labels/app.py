@@ -409,6 +409,52 @@ def nothing_in(info, rules):
     return not any(r["label"] == info["label"] and r["action"] == "add" for r in rules)
 
 
+# Labels Kometa's own rules have put on something in Plex, by kind; None
+# until first checked (then every playlist is written, as before)
+_present = {"movie": None, "episode": None}
+
+
+def refresh_present(lists):
+    """Ask Plex which automatic lists' labels are on any movie / episode.
+    Returns True if that changed. Kept as it was if Plex can't be asked."""
+    try:
+        mv, tv = plex().library.section(MOVIES), plex().library.section(TV)
+        found = {"movie": set(), "episode": set()}
+        for info in lists.values():
+            if not info.get("auto") or info.get("type") == "external":
+                continue
+            if info.get("movies") and mv.search(filters={"label": info["label"]}, maxresults=1):
+                found["movie"].add(info["label"])
+            if info.get("episodes") and tv.search(libtype="episode", filters={"episode.label": info["label"]}, maxresults=1):
+                found["episode"].add(info["label"])
+    except Exception as e:  # noqa: BLE001 - next time
+        print(f"Couldn't check which list labels are in Plex: {e}", flush=True)
+        return False
+    changed = found != _present
+    _present.update(found)
+    return changed
+
+
+def refresh_playlist_file():
+    """Daily before Kometa (and at start): rewrite the playlist file if
+    which automatic lists have anything changed."""
+    if refresh_present(load_state()["lists"]):
+        with lock:
+            write_yaml(load_state())
+
+
+def has_items(info, kind, rules, present=None):
+    """Whether a list's movies (kind 'movie') or episodes ('episode') part has
+    anything, so its Kometa playlist won't fail with 'No items found'.
+    Hand-picked lists: something of that kind was added here. Automatic
+    lists: Plex had the label at the last check (unknown counts as yes)."""
+    present = _present if present is None else present
+    if info.get("auto"):
+        return present.get(kind) is None or info["label"] in present[kind]
+    kinds = ("movie",) if kind == "movie" else ("episode", "show")
+    return any(r["label"] == info["label"] and r["action"] == "add" and r["kind"] in kinds for r in rules)
+
+
 def rotation_playlists(state):
     """The rotating playlists: one definition per holiday and rotation, each
     writing the shared playlist only during its window (Kometa schedule)."""
@@ -444,7 +490,7 @@ def playlist_file(lists, rules=(), rotation=None):
             continue
         if nothing_in(info, rules):
             continue
-        if info.get("movies"):
+        if info.get("movies") and has_items(info, "movie", rules):
             playlists[info["movies"]] = {
                 "summary": f"{name}: movies (Plex Channel Creator, label {label})",
                 "sync_mode": "sync",
@@ -452,7 +498,7 @@ def playlist_file(lists, rules=(), rotation=None):
                 # validate: false - a new label isn't in Plex until something has it
                 "plex_search": {"all": {"label": label}, "sort_by": "release.asc", "validate": False},
             }
-        if info.get("episodes"):
+        if info.get("episodes") and has_items(info, "episode", rules):
             playlists[info["episodes"]] = {
                 "summary": f"{name}: TV episodes (Plex Channel Creator, label {label})",
                 "sync_mode": "sync",
@@ -1825,6 +1871,7 @@ def run_jobs(now=None, recopy_all=False):
 
 
 def _run_jobs(now, recopy_all=False):
+    refresh_playlist_file()
     jobs = _load_jobs()
     lines = []
     log = lambda line: (lines.append(line), print(line, flush=True))  # noqa: E731
@@ -2335,7 +2382,7 @@ def main():
         print(f"Migration skipped: {e}", flush=True)
     # Read the library now (the picker's, and every episode for the channel
     # editor's contents view), so the first page load doesn't wait
-    threading.Thread(target=lambda: (library(), full_library()), daemon=True).start()
+    threading.Thread(target=lambda: (refresh_playlist_file(), library(), full_library()), daemon=True).start()
     if not PREVIEW:
         threading.Thread(target=_fit_slots_forever, daemon=True).start()
     threading.Thread(target=_jobs_forever, daemon=True).start()
