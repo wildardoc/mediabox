@@ -1100,6 +1100,17 @@ show_tunarr_configuration() {
     echo ""
 }
 
+# Seerr setup: requests are searched a season at a time by Plex Channel Creator
+show_seerr_configuration() {
+    echo "🎟️  SEERR (requests) - http://$locip:5055"
+    echo "   1. Settings → Services → add Sonarr and Radarr (http://$locip:8989 / :7878, API keys"
+    echo "      from their Settings → General)"
+    echo "   2. In the Sonarr server: turn ON \"Prevent search\". Plex Channel Creator's Seasons page"
+    echo "      then fetches each requested show a season at a time (first season asked for first,"
+    echo "      the next when the person who asked starts one), instead of every season at once"
+    echo ""
+}
+
 # Antenna Plex server setup instructions
 show_antenna_configuration() {
     echo "📡 PLEX ANTENNA (second Plex server for an HDHomeRun antenna) - http://$locip:32402/web"
@@ -1267,6 +1278,7 @@ setup_media_update_alias() {
 validate_installation
 show_webhook_configuration
 show_tunarr_configuration
+show_seerr_configuration
 show_kometa_configuration
 show_antenna_configuration
 show_troubleshooting
@@ -1279,6 +1291,8 @@ echo "Automation features:"
 echo "  - Webhook processing: Automatic media conversion on download"
 echo "  - Log rotation: Weekly compression and cleanup (Sundays at 2 AM)"
 echo "  - Downloads: Plex Channel Creator's Downloads page (port 8383) removes junk, stalled and imported downloads"
+echo "  - Cleanup: its Cleanup page deletes watched shows and movies by the rule set on each, nightly at 4:00"
+echo "  - Seasons: its Seasons page fetches shows a season at a time, ahead of the people watching them"
 echo "  - Conversion cleanup: Corrupted/incomplete file cleanup (on boot only)"
 echo ""
 echo "Manual operations:"

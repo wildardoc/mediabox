@@ -127,7 +127,7 @@ services:
         target: "_blank"
       - name: "Plex Channel Creator"
         icon: "fas fa-broadcast-tower"
-        subtitle: "Live TV channels and their lists"
+        subtitle: "Live TV channels, lists, cleanup and seasons"
         tag: "manage"
         tagstyle: "is-info"
         url: "http://locip:8383"
