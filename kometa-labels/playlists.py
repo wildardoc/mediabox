@@ -164,6 +164,14 @@ def sync_playlist(plex, title, items, summary=None, existing=None):
     what changed."""
     want = [i.ratingKey for i in items]
     if not items:
+        # Nothing left (a show Cleanup deleted, say): empty the playlist so
+        # Tunarr's copy doesn't go on to files that are gone
+        if existing is not None:
+            have = existing.items()
+            for start in range(0, len(have), BATCH):
+                existing.removeItems(have[start:start + BATCH])
+            if have:
+                return {"title": title, "removed": len(have), "emptied": True}
         return {"title": title, "skipped": "nothing matches"}
     pl = existing
     if pl is None:
