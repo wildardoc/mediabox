@@ -29,6 +29,11 @@ class Voting(unittest.TestCase):
         self.assertEqual(dl.vote([('pt', 0.9), ('en', 0.9), ('es', 0.9)]), '')   # no majority
         self.assertEqual(dl.vote([]), '')
 
+    def test_eight_spots_after_a_retry(self):
+        # 3 unsure + 5 more: 4 confident Portuguese of 5 confident decide it
+        heard = [('pt', 0.3), ('en', 0.4), ('pt', 0.5), ('pt', 0.9), ('pt', 0.8), ('en', 0.7), ('pt', 0.95), ('pt', 0.9)]
+        self.assertEqual(dl.vote(heard), 'por')
+
 
 class Retagging(unittest.TestCase):
     def test_nothing_to_hear_when_a_track_is_tagged_english(self):

@@ -6,10 +6,11 @@ spots and votes.
 The converter (media_update.transcode_file) uses this when a file has no
 audio track tagged English: untagged tracks used to be assumed English, and a
 track tagged with another language was rejected unheard. Now each such track
-is heard at three spots (20%, 50% and 80% of the way in, 30 seconds each):
-an untagged Portuguese dub is rejected instead of being labelled English, and
-an English track mis-tagged "por" is kept. When Whisper can't tell (music, no
-speech), nothing changes.
+is heard at three spots (20%, 50% and 80% of the way in, 30 seconds each);
+if those don't settle it (music, action, no speech), five more random spots
+between 10% and 90% are heard and all eight vote. An untagged Portuguese dub
+is rejected instead of being labelled English, and an English track mis-tagged
+"por" is kept. Only if even that can't tell do the tags decide.
 
 Runs under the Whisper venv (.venv-whisper next to this file); the converter's
 own venv calls it as a subprocess and gets JSON back:
@@ -24,6 +25,7 @@ when the spots don't agree or nothing clear was heard.
 import argparse
 import json
 import os
+import random
 import subprocess
 import sys
 
@@ -32,6 +34,7 @@ WHISPER_PYTHON = os.path.join(HERE, '.venv-whisper', 'bin', 'python')
 MODEL = 'small'
 SURE = 0.6          # Whisper's own confidence needed for a spot to count
 SPOTS = (0.2, 0.5, 0.8)
+MORE = 5            # random spots when the first ones don't settle it
 
 # Whisper's codes -> the ISO 639-2 tags files carry
 ISO3 = {'en': 'eng', 'pt': 'por', 'es': 'spa', 'fr': 'fre', 'de': 'ger', 'it': 'ita', 'pl': 'pol',
@@ -75,12 +78,19 @@ def listen(path, streams, seconds=30):
     out = {}
     for s in streams:
         heard = []
-        for at in SPOTS:
+
+        def hear(at):
             audio = clip(path, s, max(0.0, length * at - seconds / 2), seconds)
-            if len(audio) < 16000 * 5:
-                continue
-            _, info = model.transcribe(audio, beam_size=1)   # language only: segments never read
-            heard.append((info.language, float(info.language_probability)))
+            if len(audio) >= 16000 * 5:
+                _, info = model.transcribe(audio, beam_size=1)   # language only: segments never read
+                heard.append((info.language, float(info.language_probability)))
+
+        for at in SPOTS:
+            hear(at)
+        if not vote(heard):
+            rng = random.Random(f"{os.path.basename(path)}:{s}")   # the same spots if it's asked again
+            for at in sorted(rng.uniform(0.1, 0.9) for _ in range(MORE)):
+                hear(at)
         out[str(s)] = {'lang': vote(heard), 'votes': [f"{ISO3.get(c, c)} {p:.2f}" for c, p in heard]}
     return out
 

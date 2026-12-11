@@ -75,10 +75,12 @@ Tags lie: an untagged track used to be taken as English, and a release whose onl
 tagged Portuguese was thrown out unheard. When a file has no audio track tagged English
 (en, en-US and English all count), the converter has Whisper listen to each track at 20%,
 50% and 80% of the way in, 30 seconds each (`scripts/detect_language.py`, about 30 seconds
-a file, run under `.venv-whisper`). Two confident spots that agree decide the language,
+a file, run under `.venv-whisper`). If those three don't settle it (music, action, no
+speech), five more random spots between 10% and 90% are heard and all eight vote. Two
+confident spots that agree, and a majority of the confident ones, decide the language,
 which replaces the tag before the usual rules run: an untagged dub is rejected like any
 foreign-only release, and an English track mis-tagged as another language is kept and
-tagged English. When Whisper isn't sure (music, no speech), or isn't installed on that host,
+tagged English. Only when even eight spots can't tell, or Whisper isn't installed on that host, do
 the tags decide as before. The log shows each decision with a 🎧.
 
 ## Bad releases
