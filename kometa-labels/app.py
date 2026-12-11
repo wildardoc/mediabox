@@ -2080,7 +2080,8 @@ def _seasons_forever():
                 print(f"Seasons: fetching {r['started']['title']} season {r['started']['season']}", flush=True)
         except Exception as e:  # noqa: BLE001
             print(f"Seasons check failed: {type(e).__name__}: {e}", flush=True)
-        time.sleep(SEASONS_EVERY)
+        # while a season is being fetched, look every 2 minutes: a search that found nothing frees the slot
+        time.sleep(120 if SEASONS.load().get("inflight") else SEASONS_EVERY)
 
 
 def seasons_run():

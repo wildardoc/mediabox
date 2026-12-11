@@ -29,7 +29,9 @@ shows go first, then next seasons, then gaps, then fill-ins.
 
 "Watched" is Plex's play history, as for Cleanup: plays through the Tunarr
 channels don't count. A season that couldn't be found is tried again a week
-later. In the test copy, or switched off, it only records what it would do.
+later, then after 2, 4, 8 weeks and at most every 3 months while it keeps
+turning up nothing. A search that grabbed nothing frees the slot as soon as
+Sonarr's search ends. In the test copy, or switched off, it only records what it would do.
 State: seasons.json in the config folder.
 """
 
@@ -44,7 +46,8 @@ import urllib.request
 DAY = 86400
 DEFAULTS = {"on": True, "max_waiting": 10, "max_downloads": 0}
 LIMITS = {"max_waiting": (0, 200), "max_downloads": (0, 500)}
-RETRY = 7 * DAY         # a season that couldn't be (fully) found: try again after
+RETRY = 7 * DAY         # a season that couldn't be (fully) found: try again after a week,
+MAX_RETRY = 90 * DAY    # then 2, 4, 8 weeks... at most every 3 months
 SETTLE = 1800           # after a search, nothing grabbed for 30 minutes: done
 GIVE_UP = DAY           # still downloading after a day: let the next one start
 ACTIVE = {"downloading", "queued", "delay"}
@@ -118,7 +121,12 @@ def furthest(watched):
     return max(seasons) if seasons else None
 
 
-def plan_show(cfg, table, watched, tried, cleanup_type, now):
+def retry_after(misses):
+    """How long to wait before trying a season again after `misses` fruitless tries."""
+    return min(RETRY * 2 ** max(misses - 1, 0), MAX_RETRY)
+
+
+def plan_show(cfg, table, watched, tried, cleanup_type, now, misses=None):
     """What this show would like fetched, best first:
     [{season, kind, why, monitor, missing}]. watched: {person name: {(s, e): ts}}."""
     aired = sorted(s for s, t in table.items() if t["aired"])
@@ -159,7 +167,9 @@ def plan_show(cfg, table, watched, tried, cleanup_type, now):
         for s in aired:
             if table[s]["missing"] or table[s]["extra"]:
                 add(s, "fill", f"filling in season {s}", True)
-    out = [w for w in want.values() if now - tried.get(str(w["season"]), 0) >= RETRY]
+    misses = misses or {}
+    out = [w for w in want.values()
+           if now - tried.get(str(w["season"]), 0) >= retry_after(misses.get(str(w["season"]), 1))]
     return sorted(out, key=lambda w: (PRIORITY[w["kind"]], w["season"]))
 
 
@@ -211,6 +221,7 @@ class Manager:
         data.setdefault("since", time.time())   # shows Sonarr adds after this start staggered
         data.setdefault("shows", {})            # tvdb id -> {title, ahead, fill, people, set_at, status}
         data.setdefault("tried", {})            # tvdb id -> {season: when}
+        data.setdefault("misses", {})           # tvdb id -> {season: fruitless tries in a row}
         data.setdefault("inflight", None)
         data.setdefault("log", [])
         return data
@@ -415,7 +426,7 @@ class Manager:
                     fresh["shows"][tvdb] = cfg
                 else:
                     fresh["shows"][tvdb]["status"] = cfg.get("status")
-            for k in ("tried", "inflight", "gate", "since"):
+            for k in ("tried", "misses", "inflight", "gate", "since"):
                 fresh[k] = data[k] if k in data else fresh.get(k)
             fresh["log"] += log
             fresh["last_run"], fresh["last_error"] = now, error
@@ -462,17 +473,28 @@ class Manager:
         t = season_table(self.episodes(s["id"]), now).get(cur["season"], {})
         missing = (t.get("missing_monitored") or []) + [i for i in t.get("extra_monitored") or [] if i in cur.get("specials", [])]
         busy = any(r.get("seriesId") == s["id"] for r in self.downloading())
+        searched = self._searches_done(cur.get("commands") or [])
         done = None
         if not missing:
             done = f"Season {cur['season']}: downloaded"
+        elif not busy and searched and now - cur["started"] > 120:
+            done = (f"Season {cur['season']}: nothing found" if len(missing) >= cur.get("missing", 0)
+                    else f"Season {cur['season']}: {len(missing)} episode(s) not found")
         elif now - cur["started"] > GIVE_UP:
             done = f"Season {cur['season']}: still not all here after a day ({len(missing)} missing); moving on"
         elif not busy and now - cur["started"] > SETTLE:
-            done = (f"Season {cur['season']}: nothing found; trying again in a week" if len(missing) >= cur.get("missing", 0)
-                    else f"Season {cur['season']}: {len(missing)} episode(s) not found; trying them again in a week")
+            done = (f"Season {cur['season']}: nothing found" if len(missing) >= cur.get("missing", 0)
+                    else f"Season {cur['season']}: {len(missing)} episode(s) not found")
         if done:
+            key = str(cur["season"])
+            miss = data["misses"].setdefault(cur["tvdb"], {})
             if missing:
-                data["tried"].setdefault(cur["tvdb"], {})[str(cur["season"])] = now
+                data["tried"].setdefault(cur["tvdb"], {})[key] = now
+                miss[key] = miss.get(key, 0) + 1 if len(missing) >= cur.get("missing", 0) else 1
+                days = round(retry_after(miss[key]) / DAY)
+                done += f"; trying again in {days} days"
+            else:
+                miss.pop(key, None)
             say(cur["title"], done)
             data["inflight"] = None
 
@@ -502,7 +524,8 @@ class Manager:
                         hist[p["id"]] = self.cleanup.history(p["id"], skip)[0]
                     watched[p["name"]] = hist[p["id"]].get(plex_key, {})
             rule = cleanup_rules.get(plex_key) if plex_key else None
-            wish = plan_show(cfg, table, watched, data["tried"].get(tvdb, {}), (rule or {}).get("type"), now)
+            wish = plan_show(cfg, table, watched, data["tried"].get(tvdb, {}), (rule or {}).get("type"), now,
+                             data["misses"].get(tvdb, {}))
             downloading = sorted(w["season"] for w in wish if w["season"] in queued)
             wish = [w for w in wish if w["season"] not in queued]
             cfg["status"] = self._status(cfg, table, watched, wish, data["inflight"], tvdb, downloading)
@@ -556,15 +579,30 @@ class Manager:
             if latest:       # caught up: upcoming seasons too, and new ones as they're announced
                 seasons |= {n["seasonNumber"] for n in series[w["tvdb"]]["seasons"] if n["seasonNumber"] > w["season"]}
             self.monitor(w["series_id"], seasons, True, new_items="all" if latest else None)
+        commands = []
         if w["episodes"]:
-            self.sonarr.call("POST", "command", {"name": "SeasonSearch", "seriesId": w["series_id"],
-                                                 "seasonNumber": w["season"]})
+            commands.append(self.sonarr.call("POST", "command", {"name": "SeasonSearch", "seriesId": w["series_id"],
+                                                                 "seasonNumber": w["season"]}))
         if w["specials"]:       # its holiday specials, filed under Specials
             self.sonarr.call("PUT", "episode/monitor", {"episodeIds": w["specials"], "monitored": True})
-            self.sonarr.call("POST", "command", {"name": "EpisodeSearch", "episodeIds": w["specials"]})
+            commands.append(self.sonarr.call("POST", "command", {"name": "EpisodeSearch", "episodeIds": w["specials"]}))
         data["inflight"] = {"tvdb": w["tvdb"], "title": w["title"], "season": w["season"], "started": now,
-                            "missing": w["missing"], "why": w["why"], "specials": w["specials"]}
+                            "missing": w["missing"], "why": w["why"], "specials": w["specials"],
+                            "commands": [c["id"] for c in commands if c and c.get("id")]}
         return data["inflight"]
+
+    def _searches_done(self, ids):
+        """Have Sonarr's searches for the season finished (whatever they found)?"""
+        if not ids:
+            return False
+        for i in ids:
+            try:
+                c = self.sonarr.call("GET", f"command/{i}") or {}
+            except Exception:  # noqa: BLE001 - Sonarr forgets old commands: treat as finished
+                continue
+            if c.get("status") in ("queued", "started"):
+                return False
+        return True
 
     def _plex_shows(self):
         """{tvdb id: Plex rating key} for the TV library."""

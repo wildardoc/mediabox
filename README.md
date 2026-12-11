@@ -333,7 +333,8 @@ app does the searching. If Plex Channel Creator is stopped, requested shows aren
 runs again.
 
 One season at a time for the whole server: the next starts only once the last is downloaded (or
-nothing more turned up after 30 minutes; it's tried again a week later), the conversion queue has
+Sonarr's search ended with nothing grabbed; it's tried again after 1, 2, 4, 8 weeks and then
+every 3 months while nothing turns up), the conversion queue has
 fewer than 10 normal jobs waiting (library-scan jobs don't count), and Sonarr has no more than the
 set number of episodes downloading (set to 5). First seasons go first, then next seasons, gaps,
 and fill-ins. Checks every 10 minutes. State: `kometa/seasons.json`. The container reads Seerr's

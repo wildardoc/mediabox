@@ -21,8 +21,8 @@ def show(spec):
     return seasons.season_table(eps, NOW)
 
 
-def plan(table, watched=None, ahead=True, fill=False, rule=None, tried=None):
-    return seasons.plan_show({"ahead": ahead, "fill": fill}, table, watched or {}, tried or {}, rule, NOW)
+def plan(table, watched=None, ahead=True, fill=False, rule=None, tried=None, misses=None):
+    return seasons.plan_show({"ahead": ahead, "fill": fill}, table, watched or {}, tried or {}, rule, NOW, misses)
 
 
 class AheadTest(unittest.TestCase):
@@ -87,6 +87,17 @@ class SpecialsTest(unittest.TestCase):
     def test_a_complete_season_still_fetches_its_missing_special(self):
         w = plan(self.eps(), ahead=False, fill=True)
         self.assertEqual((w[0]["season"], w[0]["specials"], w[0]["episodes"]), (1, [20], False))
+
+
+class BackoffTest(unittest.TestCase):
+    def test_retry_doubles_up_to_three_months(self):
+        self.assertEqual([seasons.retry_after(n) // 86400 for n in (1, 2, 3, 4, 5, 9)], [7, 14, 28, 56, 90, 90])
+
+    def test_season_that_keeps_missing_waits_longer(self):
+        t = show({1: (5, 5, True, True), 2: (5, 0, False, True)})
+        w = {"A": {(1, 1): NOW}}
+        self.assertEqual(len(plan(t, w, tried={"2": NOW - 10 * 86400})), 1)
+        self.assertEqual(plan(t, w, tried={"2": NOW - 10 * 86400}, misses={"2": 2}), [])
 
 
 class FillTest(unittest.TestCase):
