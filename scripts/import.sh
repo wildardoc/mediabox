@@ -596,7 +596,26 @@ main() {
     
     log_message "INFO" "Detected application: $detected_app"
     log_message "INFO" "Event type: $detected_event"
-    
+
+    # Deletes and renames: drop the media cache entries of the files that went
+    # away (the converter's cache lives next to the files, one per folder)
+    local gone_path=""
+    case "$detected_app:$detected_event" in
+        Sonarr:EpisodeFileDelete) gone_path="${Sonarr_EpisodeFile_Path:-${sonarr_episodefile_path:-}}" ;;
+        Sonarr:SeriesDelete|Sonarr:Rename) gone_path="${Sonarr_Series_Path:-${sonarr_series_path:-}}" ;;
+        Radarr:MovieFileDelete) gone_path="${Radarr_MovieFile_Path:-${radarr_moviefile_path:-}}" ;;
+        Radarr:MovieDelete|Radarr:Rename) gone_path="${Radarr_Movie_Path:-${radarr_movie_path:-}}" ;;
+    esac
+    if [[ -n "$gone_path" ]]; then
+        local forget_out
+        if forget_out=$(python3 "$SCRIPT_DIR/cache_forget.py" "$gone_path" 2>&1); then
+            log_message "INFO" "Media cache: $forget_out"
+        else
+            log_message "WARNING" "Media cache cleanup failed for $gone_path: $forget_out"
+        fi
+        exit 0
+    fi
+
     # Check for test event early to skip validation
     local is_test_event=false
     if [[ "$detected_event" == "Test" ]]; then

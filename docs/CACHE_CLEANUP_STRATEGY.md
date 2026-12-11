@@ -36,23 +36,20 @@ Converted: FAILED
 Action: Update entry (abc123) with error message
 ```
 
-### 2. **Manual File Deletion**
+### 2. **File Replaced or Re-probed Under the Same Name**
 
-**When**: User deletes files manually via file manager or command line  
-**Problem**: Cache entry remains (stale)  
-**Solution**: Periodic cleanup scan
+**When**: a file is replaced outside the converter (Sonarr/Radarr same-name re-download, audio repair restore)  
+**How**: `store_probe()` drops any other entry with the same `file_name` before storing the new one — a folder holds one file of a name, so only the newest entry is kept
 
-### 3. **External System Deletion**
+### 3. **Sonarr/Radarr Deletes or Renames**
 
-**When**: Sonarr/Radarr/Lidarr deletes files (upgrades, unwatched cleanup, etc.)  
-**Problem**: Cache entry remains (stale)  
-**Solution**: Periodic cleanup scan
+**When**: Sonarr/Radarr delete an episode or movie file (upgrades, Cleanup page, manual), remove a series or movie, or rename files  
+**How**: the "MediaBox Converter" custom script connection also sends EpisodeFileDelete, SeriesDelete, Rename (Sonarr) and MovieFileDelete, MovieDelete, Rename (Radarr). `import.sh` passes the file or folder to `cache_forget.py`, which runs `cleanup_missing_files()` on the file's folder (or `cleanup_all_directories()` on a series/movie folder) and logs "Media cache: N cache entries removed" in `import_YYYYMMDD.log`
 
-### 4. **File Move/Rename**
+### 4. **Manual Deletion, Moves and Edits**
 
-**When**: Files moved to different directories or renamed  
-**Problem**: Old cache entry points to non-existent path  
-**Solution**: Periodic cleanup scan
+**When**: files are deleted, moved or changed by hand, or by anything that doesn't go through Sonarr/Radarr  
+**How**: the weekly `--cleanup` cron (Sundays 4 AM) removes entries whose file is gone or whose fingerprint (name + size + mtime) no longer matches
 
 ## Cleanup Methods
 
@@ -124,18 +121,10 @@ Already handles cleanup automatically during conversion via `update_after_conver
 
 ### Cron Jobs
 
-For production systems, schedule periodic cleanup:
+Weekly cleanup (installed in the crontab):
 
 ```bash
-# Weekly cleanup on Sundays at 3 AM
-0 3 * * 0 /Storage/docker/mediabox/scripts/cleanup-cache.sh
-```
-
-**cleanup-cache.sh** (to be created):
-```bash
-#!/bin/bash
-cd /Storage/docker/mediabox/scripts
-python3 build_media_database.py --cleanup /Storage/media/movies /Storage/media/tv /Storage/media/music
+0 4 * * 0 cd /Storage/docker/mediabox/scripts && python3 build_media_database.py --cleanup /Storage/media/movies /Storage/media/tv /Storage/media/music >> /Storage/docker/mediabox/scripts/cache_cleanup_$(date +\%Y\%m\%d_\%H\%M\%S).log 2>&1
 ```
 
 ## Performance Considerations

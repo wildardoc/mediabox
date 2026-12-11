@@ -419,6 +419,12 @@ class MediaDatabase:
         cache_file = self._get_cache_file_path(fingerprint['path'])
         cache_data = self._load_cache(cache_file)
         
+        # A folder holds one file of a name: an entry for an earlier version of
+        # it (replaced by a re-download, restored by the audio repair...) is stale
+        for old_hash in [h for h, e in cache_data.items()
+                         if h != fingerprint['hash'] and e.get('file_name') == entry.get('file_name')]:
+            del cache_data[old_hash]
+
         # Update with new entry
         cache_data[fingerprint['hash']] = entry
         
