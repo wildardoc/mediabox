@@ -18,6 +18,8 @@ User=robert
 Group=robert
 WorkingDirectory=/home/robert/mediabox/scripts
 ExecStart=/home/robert/mediabox/scripts/.venv/bin/python /home/robert/mediabox/scripts/transcode_worker.py run
+# systemctl reload: finish the current job, then load new code (reload.py)
+ExecReload=/bin/kill -HUP $MAINPID
 Environment=PYTHONUNBUFFERED=1
 Environment=TRANSCODE_WORKER_PREFER=gpu
 # busy_guard watches media's viewers; mercury converts regardless

@@ -62,6 +62,7 @@ import time
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 import env_config  # noqa: E402
+import reload  # noqa: E402
 env_config.load_env_file()
 import transcode_queue as tq  # noqa: E402
 import subtitle_whisper as sw  # noqa: E402
@@ -295,6 +296,9 @@ class Worker:
         self.adir = os.path.join(self.qdir, 'audio')
         os.makedirs(self.adir, exist_ok=True)
         self.stop = False
+        # New code is loaded between jobs when asked (systemctl reload). See reload.py.
+        self.reloader = reload.Reloader(auto_pull=reload.wants_pull(setting('WORKER_AUTO_PULL', '')))
+        self.threads = []
         self.current = None
         key = bazarr_key()
         self.bazarr = Bazarr(key) if key else None
@@ -580,14 +584,39 @@ class Worker:
             self.beat(state='running')
             time.sleep(60)
 
+    def start_threads(self):
+        self.threads = [threading.Thread(target=self.heartbeat_loop, daemon=True)]
+        if not self.remote:
+            self.threads.append(threading.Thread(target=self.prep_loop, daemon=True))
+        self.threads.append(threading.Thread(target=self.bazarr_loop, daemon=True))
+        for t in self.threads:
+            t.start()
+
+    def reload_now(self, why):
+        """Between jobs: let audio prep finish the file it's on, send Bazarr
+        what's waiting, then load the new code (returns only if it doesn't compile)."""
+        logging.info(f"♻ {why}: finishing audio prep and Bazarr notices first")
+        self.stop = True
+        for t in self.threads:
+            t.join(timeout=900)
+        if self.bazarr:
+            try:
+                self.bazarr_once(self.bazarr)
+            except Exception:  # noqa: BLE001
+                logging.exception("Bazarr rescans before reload")
+        self.reloader.reload(why)
+        self.stop = False                     # didn't compile: carry on as before
+        self.start_threads()
+
     def run(self):
         self.requeue_mine()
-        threading.Thread(target=self.heartbeat_loop, daemon=True).start()
-        if not self.remote:
-            threading.Thread(target=self.prep_loop, daemon=True).start()
-        threading.Thread(target=self.bazarr_loop, daemon=True).start()
+        self.start_threads()
         last_stale = 0
         while not self.stop:
+            why = self.reloader.due()
+            if why:
+                self.reload_now(why)
+                continue
             if time.time() - last_stale > 300:
                 self.requeue_stale()
                 last_stale = time.time()
@@ -666,6 +695,7 @@ def main():
         if w.current is None and args.cmd == 'run':
             raise SystemExit(0)
     signal.signal(signal.SIGTERM, stop)
+    signal.signal(signal.SIGHUP, w.reloader.request)   # systemctl reload: after the current job
     if args.cmd == 'file':
         print(json.dumps(w.do_file(os.path.abspath(args.path)), indent=1))
         if w.bazarr:

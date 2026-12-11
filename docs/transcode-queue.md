@@ -44,6 +44,24 @@ scripts/.venv/bin/python scripts/library_scan.py --enqueue 20     # queue them, 
 
 Logs: `scripts/logs/transcode-worker-<host>.log` (rotated at 10 MB, 5 kept).
 
+## Loading new code
+
+The workers run for days, and new code only counts once they reload. Nothing reloads
+on its own: code being written or tested on media isn't picked up until someone asks.
+When a change is committed and pushed:
+
+    sudo systemctl reload mediabox-transcode-worker     # on media, and on mercury
+    sudo systemctl reload mediabox-subtitle-worker
+
+Each worker finishes the job it's on, then replaces itself with a fresh copy (same
+process ID, so systemd doesn't notice; the subtitle worker first lets audio prep finish
+its file and sends Bazarr what's waiting). Mercury runs from its own clone of the repo,
+so its reload first fast-forwards to what's on GitHub. A host without /Storage/media pulls;
+set WORKER_AUTO_PULL=true/false to override. Code that doesn't compile isn't loaded: the
+worker logs why (♻) and keeps running what it had. The install scripts set up the reload
+(ExecReload) and let the user run both commands without a password. See
+`scripts/reload.py`.
+
 ## Recovery
 
 - A worker that restarts requeues its own leftover jobs (conversions can't resume).

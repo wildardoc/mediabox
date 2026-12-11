@@ -14,6 +14,8 @@ User=robert
 Group=robert
 WorkingDirectory=/Storage/docker/mediabox/scripts
 ExecStart=/Storage/docker/mediabox/scripts/.venv/bin/python /Storage/docker/mediabox/scripts/transcode_worker.py run
+# systemctl reload: finish the current job, then load new code (reload.py)
+ExecReload=/bin/kill -HUP $MAINPID
 Environment=PYTHONUNBUFFERED=1
 # Prefer HDR/4K (16 threads suit software x264); busy_guard stays on (.env)
 Environment=TRANSCODE_WORKER_PREFER=hdr

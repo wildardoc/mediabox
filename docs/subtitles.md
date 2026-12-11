@@ -75,6 +75,24 @@ if it changes (e.g. the converter rewrote it) or its full subtitle comes due. Fi
 for conversion are skipped until it's done. After writing subtitles the worker asks Plex to
 scan the season folder.
 
+## Loading new code
+
+The workers run for days, and new code only counts once they reload. Nothing reloads
+on its own: code being written or tested on media isn't picked up until someone asks.
+When a change is committed and pushed:
+
+    sudo systemctl reload mediabox-transcode-worker     # on media, and on mercury
+    sudo systemctl reload mediabox-subtitle-worker
+
+Each worker finishes the job it's on, then replaces itself with a fresh copy (same
+process ID, so systemd doesn't notice; the subtitle worker first lets audio prep finish
+its file and sends Bazarr what's waiting). Mercury runs from its own clone of the repo,
+so its reload first fast-forwards to what's on GitHub. A host without /Storage/media pulls;
+set WORKER_AUTO_PULL=true/false to override. Code that doesn't compile isn't loaded: the
+worker logs why (♻) and keeps running what it had. The install scripts set up the reload
+(ExecReload) and let the user run both commands without a password. See
+`scripts/reload.py`.
+
 ## Commands
 
 ```

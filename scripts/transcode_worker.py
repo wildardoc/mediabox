@@ -67,6 +67,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 
 import env_config  # noqa: E402
+import reload  # noqa: E402
 env_config.load_env_file()
 
 import transcode_queue as tq  # noqa: E402
@@ -167,6 +168,9 @@ class Worker:
         self.arr_enabled = truthy(setting('TRANSCODE_ARR_ACTIONS', 'true')) and arr_client.can_act()
         self.reject_delete = truthy(setting('TRANSCODE_REJECT_DELETE', 'true'))
         self.last_prune = 0
+        # New code is loaded between jobs when asked (systemctl reload; on
+        # mercury it first pulls what's on GitHub). See reload.py.
+        self.reloader = reload.Reloader(auto_pull=reload.wants_pull(setting('WORKER_AUTO_PULL', '')))
 
     # ---- lifecycle
 
@@ -177,6 +181,7 @@ class Worker:
             self.stop.set()
         signal.signal(signal.SIGTERM, handler)
         signal.signal(signal.SIGINT, handler)
+        signal.signal(signal.SIGHUP, self.reloader.request)   # systemctl reload
 
     def startup(self):
         tq.ensure_dirs(self.qdir)
@@ -207,7 +212,13 @@ class Worker:
                 self.tick()
             except Exception:
                 logging.exception("Worker loop error")
-            self.stop.wait(self.poll)
+            # between jobs: the only safe moment to load new code
+            for _ in range(int(max(self.poll, 1) // 5) or 1):
+                why = None if self.stop.is_set() else self.reloader.due()
+                if why:
+                    self.reloader.reload(why)       # returns only if the new code doesn't compile
+                if self.stop.wait(min(self.poll, 5)):
+                    break
         logging.info("Worker stopped")
 
     def tick(self, once=False):

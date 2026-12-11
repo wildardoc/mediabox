@@ -3,6 +3,8 @@
 #   sudo scripts/install-transcode-worker.sh            # picks media or mercury from the hostname
 #   sudo scripts/install-transcode-worker.sh mercury    # or name the unit explicitly
 # Re-run it after pulling changes to the unit file; it restarts the worker.
+# New code alone doesn't need that: `sudo systemctl reload mediabox-transcode-worker`
+# loads it after the current job (on mercury it pulls from GitHub first).
 # See docs/transcode-queue.md.
 set -euo pipefail
 
@@ -47,9 +49,19 @@ for g in render video; do
 done
 
 install -m 0644 "$UNIT_SRC" "$UNIT_DST"
+# Let the user restart it, or reload it with new code between jobs, without a password
+SUDOERS=/etc/sudoers.d/mediabox-transcode-worker
+echo "$RUN_USER ALL=(root) NOPASSWD: /usr/bin/systemctl restart mediabox-transcode-worker, /usr/bin/systemctl reload mediabox-transcode-worker" > "$SUDOERS"
+chmod 0440 "$SUDOERS"
+visudo -cf "$SUDOERS" >/dev/null
 systemctl daemon-reload
 systemctl enable mediabox-transcode-worker >/dev/null
-systemctl restart mediabox-transcode-worker
+# Running already: let it finish its job and reload (reload.py); else start it
+if systemctl is-active --quiet mediabox-transcode-worker; then
+    systemctl reload mediabox-transcode-worker && echo "Asked mediabox-transcode-worker to reload after its current job"
+else
+    systemctl restart mediabox-transcode-worker
+fi
 sleep 5
 systemctl --no-pager --lines=0 status mediabox-transcode-worker | sed -n '1,4p'
 echo

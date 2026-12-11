@@ -73,6 +73,8 @@ Environment=PYTHONUNBUFFERED=1
 Environment=SUBTITLE_DEVICE=$device
 ${ld:+Environment=LD_LIBRARY_PATH=$ld}
 ExecStart=$VENV/bin/python $SCRIPT_DIR/subtitle_worker.py run
+# systemctl reload: finish the current job, then load new code (reload.py)
+ExecReload=/bin/kill -HUP \$MAINPID
 Restart=on-failure
 RestartSec=60
 TimeoutStopSec=90
@@ -82,13 +84,18 @@ $nice
 WantedBy=multi-user.target
 EOF
 
-echo "$RUN_USER ALL=(root) NOPASSWD: /usr/bin/systemctl restart mediabox-subtitle-worker" > "$SUDOERS"
+echo "$RUN_USER ALL=(root) NOPASSWD: /usr/bin/systemctl restart mediabox-subtitle-worker, /usr/bin/systemctl reload mediabox-subtitle-worker" > "$SUDOERS"
 chmod 0440 "$SUDOERS"
 visudo -cf "$SUDOERS" >/dev/null
 
 systemctl daemon-reload
 systemctl enable mediabox-subtitle-worker >/dev/null
-systemctl restart mediabox-subtitle-worker
+# Running already: let it finish its job and reload (reload.py); else start it
+if systemctl is-active --quiet mediabox-subtitle-worker; then
+    systemctl reload mediabox-subtitle-worker && echo "Asked mediabox-subtitle-worker to reload after its current job"
+else
+    systemctl restart mediabox-subtitle-worker
+fi
 sleep 5
 systemctl --no-pager --lines=0 status mediabox-subtitle-worker | sed -n '1,4p'
 echo
