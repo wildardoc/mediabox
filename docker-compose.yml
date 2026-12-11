@@ -569,8 +569,8 @@ services:
   # ----------------------------------------
   # Builds the channels' show and franchise playlists in Plex, sets the
   # channels up in Tunarr and Plex Live TV, and runs their daily jobs. Also
-  # edits the lists Kometa builds: writes its rules into kometa/
-  # (manual_labels_*.yml, manual_playlists.yml) and runs Kometa on demand.
+  # keeps the lists: their labels, outside lists from TMDb, every list's
+  # playlist and the seasonal collections (Kometa only adds holiday labels).
   kometa-labels:
     build: ./kometa-labels
     container_name: kometa-labels
@@ -599,6 +599,8 @@ services:
       - ARR_HOST=${IP_ADDRESS}
       # Seasons (Cleanup page): who asked for each show, from Seerr
       - SEERR_URL=http://${IP_ADDRESS}:5055
+      # Outside lists from TMDb (collections, companies, keywords, lists)
+      - TMDB_API_KEY=${TMDB_API_KEY}
     volumes:
       - './kometa:/config'
       # Download manager: Deluge's login and the apps' API keys (read only),

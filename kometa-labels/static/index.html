@@ -450,7 +450,7 @@ tr.dl-err td { background: #2c2020; }
 
 <section id="activityView" hidden>
   <h1>Activity</h1>
-  <p class="muted">What the app does on its own, and Kometa's updates of your lists.</p>
+  <p class="muted">What the app does on its own, and the updates of your lists.</p>
   <h2>Channels</h2>
   <div id="jobsBox"></div>
   <h2>Lists</h2>
@@ -595,7 +595,7 @@ tr.dl-err td { background: #2c2020; }
       <label>Outside list<br><select id="newSource"></select></label>
       <label>Link or number<br><input id="newValue" size="44"></label>
       <label><input type="radio" name="newOrder" value="release" checked> Release-date order (you can always-include titles too)</label>
-      <label><input type="radio" name="newOrder" value="list"> The list's own order, e.g. a timeline (never-include only)</label>
+      <label><input type="radio" name="newOrder" value="list"> The list's own order, e.g. a timeline (TMDb lists; never-include only)</label>
     </div>
     <p class="muted" id="newHelp"></p>
     <div class="bar"><button value="cancel" formnovalidate>Cancel</button><button value="ok" class="primary">Create list</button></div>
@@ -608,7 +608,7 @@ tr.dl-err td { background: #2c2020; }
     <label>Link or number<br><input id="srcValue" size="44" required></label>
     <label>Order<br><select id="srcOrder">
       <option value="release">Release date (you can always-include titles too)</option>
-      <option value="list">The list's own order, e.g. a timeline (never-include only)</option></select></label>
+      <option value="list">The list's own order, e.g. a timeline (TMDb lists; never-include only)</option></select></label>
     <p class="muted">Your always-include and never-include titles stay as they are (always-include
     only applies in release-date order). The playlist changes at the next update.</p>
     <div class="bar"><button value="cancel" formnovalidate>Cancel</button><button value="ok" class="primary">Save</button></div>
@@ -679,22 +679,18 @@ async function loadStatus() {
   const r = s.run, btn = `<button class="primary" id="runNow"${r.running ? " disabled" : ""}>Update playlists now</button>`;
   let h;
   if (r.running) {
-    h = `<div class="note"><b>Updating the playlists…</b> started ${when(r.started)}. This usually takes a few minutes.</div>`;
+    h = `<div class="note"><b>Updating the lists…</b> started ${when(r.started)}. This usually takes under a minute.</div>`;
   } else if (s.pending.length) {
     h = `<div class="note"><div class="bar"><span style="flex:1"><b>${plural(s.pending.length, "change")} saved, not in the playlists yet.</b>
-      They go in automatically ${when(s.nextKometa)}${s.nextTunarrAfterKometa ? `, and reach the Tunarr channels ${when(s.nextTunarrAfterKometa)}` : ""}.
-      Or update now to see them in Plex and Tunarr in a few minutes.</span>${btn}</div>
+      They go in within a minute or so, Tunarr's channels included.</span>${btn}</div>
       <details><summary class="muted">What changed</summary><ul>${s.pending.slice(-30).reverse().map(c =>
         `<li>${esc(c.text)} <span class="muted">(${when(c.ts)})</span></li>`).join("")}</ul></details></div>`;
-  } else if (s.tunarrBehind) {
-    h = `<div class="note"><div class="bar"><span style="flex:1"><b>The playlists are up to date.</b>
-      The Tunarr channels pick them up ${when(s.nextTunarr)}, or now if you update.</span>${btn}</div></div>`;
   } else {
     h = `<div class="ok"><div class="bar"><span style="flex:1"><b>Everything is up to date</b>: the playlists and the Tunarr channels
-      <span class="muted">(Kometa last ran ${when(s.lastKometa)})</span>.</span>${btn}</div></div>`;
+      <span class="muted">(last updated ${s.lastSync ? when(s.lastSync) : "not yet"}; Kometa's holiday labels ${when(s.nextKometa)})</span>.</span>${btn}</div></div>`;
   }
   if (r.finished && !r.running && Date.now() / 1000 - r.finished < 600 && r.code !== 0)
-    h += `<div class="err">The last update failed (exit ${r.code}). See the log below.</div>`;
+    h += `<div class="err">The last update failed. See the log below.</div>`;
   $("status").innerHTML = h;
   if ($("runNow")) $("runNow").onclick = () => startRun();
   showRun(r);
@@ -706,7 +702,7 @@ let wasRunning = false;
 function showRun(r) {
   if (!r.started) return;
   $("runBox").hidden = false;
-  $("runStatus").textContent = r.running ? "Kometa and Tunarr log:"
+  $("runStatus").textContent = r.running ? "Update log:"
     : `Last update ${r.code === 0 ? "finished" : "FAILED"} ${when(r.finished)}:`;
   const log = $("runLog"), atEnd = log.scrollTop + log.clientHeight >= log.scrollHeight - 20;
   log.textContent = r.log.join("\n");
@@ -855,7 +851,7 @@ async function showCurrent() {
       <button class="noprint" onclick="openSource()">Change…</button></p>
       <p>Movies on that list that you have are in the playlist automatically, and new titles on the list join on their own.
       ${i.order === "list"
-        ? "The playlist keeps the list's own order. Fix what it gets wrong with <b>Never include</b>. (Always-include needs release-date order: Kometa builds a list-order playlist from the list alone.)"
+        ? "The playlist keeps the list's own order. Fix what it gets wrong with <b>Never include</b>. (Always-include needs release-date order: a list-order playlist follows the list alone.)"
         : "The playlist is in release-date order. Fix what the list gets wrong with <b>Never include</b> (beside each movie) and <b>Always include</b> (the add panel below)."}</p>`;
     contents = await api("/api/list?name=" + encodeURIComponent(c.name));
     renderExternal();
@@ -874,8 +870,8 @@ async function showCurrent() {
     renderPicker();
   } else {
     $("info").innerHTML = `<p>${playlistLine(c.info)}.</p><p>${c.kometa
-      ? "Kometa builds this playlist from a rule in <code>kometa/playlists.yml</code>, so it isn't edited here. You can view it, or copy it into a new list to edit."
-      : "This is your own Plex playlist: Kometa doesn't touch it. Edit it in Plex, or copy it into a new list to edit here."}</p>`;
+      ? "Kometa builds this playlist, so it isn't edited here. You can view it, or copy it into a new list to edit."
+      : "This is your own Plex playlist: the app doesn't change it. Edit it in Plex, or copy it into a new list to edit here."}</p>`;
     contents = await api("/api/playlist?title=" + encodeURIComponent(c.name));
     contents.rules = [];
     renderContents(false);
@@ -1229,7 +1225,7 @@ function saveRotation() {
     await api("/api/rotation", {rows: rot.rows});
     loadStatus();
     await showRotation();
-    msg("Rotation saved. Kometa changes the playlists at its next run; Tunarr's holiday channels switch on or off at 4:15 each morning.");
+    msg("Rotation saved. The playlists change within a minute; Tunarr's holiday channels switch on or off at 4:15 each morning.");
   });
 }
 function addHoliday() {
@@ -1626,7 +1622,7 @@ function drawPlaylist(box, s, c) {
   const rows = c.items.filter(x => !q || (x.title + " " + x.sub).toLowerCase().includes(q));
   const where = c.list === "rotation" ? `<button onclick="go('rotation:')">Edit the holiday rotation</button>`
     : c.list ? `<button onclick="go(${jsAttr("list:" + c.list).replace(/"/g, "&quot;")})">Edit the list</button>`
-    : c.kometa ? `<span class="muted">Kometa builds this one from a rule; change it in kometa/playlists.yml.</span>`
+    : c.kometa ? `<span class="muted">Kometa builds this one.</span>`
     : `<span class="muted">Your own Plex playlist: change it in Plex.</span>`;
   box.innerHTML = c.missing ? `<p class="muted">This playlist isn't in Plex, so the source plays nothing.</p>` :
     `<div class="bar"><span class="count-line"><b>${plural(c.count, "item")}</b>, in playlist order.
@@ -1941,7 +1937,8 @@ async function showActivity() {
     $("jobsBox").innerHTML = `<p>Every ${Math.round(j.every / 60)} minutes the app brings the channels' playlists up to date,
       and Tunarr picks up any change straight away. Each night Cleanup deletes what its rules say at ${clock(j.cleanup_time)},
       then every channel's playlists are brought up to date and copied to Tunarr again. At ${clock(j.season_time)} seasonal
-      channels switch on or off, and after Kometa runs, Tunarr copies its playlists again.</p>
+      channels switch on or off. The lists' playlists update within a minute of a change, after Kometa's
+      holiday labels each morning, and every 6 hours, and Tunarr copies any that changed.</p>
       ${j.empty.length ? `<div class="err"><b>Nothing left to play:</b> ${j.empty.map(e => esc(`channel ${e.channel}: ${e.source}`)).join("; ")}.
         Remove the source from the channel, or get the title back.</div>` : ""}
       <div class="bar"><button id="jobsNow">Check now</button><button class="quiet" id="reread">Re-read every channel from Tunarr</button>
@@ -1955,7 +1952,7 @@ async function showActivity() {
   } catch (e) { $("jobsBox").innerHTML = `<div class="err">${esc(e.message)}</div>`; }
   if (chans?.unknown?.length)
     $("jobsBox").insertAdjacentHTML("afterbegin", `<div class="note">In Tunarr but not in the app: ${chans.unknown.map(u => esc(u.number + " " + u.name)).join(", ")}. Re-read the channels to add them.</div>`);
-  $("statusHere").innerHTML = `<p class="muted">The lists' updates and Kometa's log are on any list's page.</p>`;
+  $("statusHere").innerHTML = `<p class="muted">The lists' updates and their log are on any list's page.</p>`;
 }
 
 // --------------------------------------------------------------- downloads --

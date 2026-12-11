@@ -1,8 +1,8 @@
 ## Holiday tagging rules for the Movies library
 ##
 ## These build no collections: they only add a Plex label (Holiday-<name>)
-## to whatever they find. The holiday playlists in playlists.yml are built
-## from the labels, so to add a movie the rules miss, just add the label to
+## to whatever they find. The holiday playlists (built by Plex Channel Creator)
+## come from the labels, so to add a movie the rules miss, just add the label to
 ## it in Plex. Rules only ever ADD labels; to keep a movie out, add a filter
 ## to the rule (removing the label by hand gets undone on the next run).
 ##

@@ -504,30 +504,27 @@ create_directory "plex-antenna" "$USE_ZFS_DATASETS"
 
 echo "✅ Directory structure created successfully"
 
-# Kometa starter config (kept if already customised)
-for kometa_file in config.yml playlists.yml holiday_labels_movies.yml holiday_labels_tv.yml \
-                   list_rules_movies.yml outside_lists_movies.yml manual_labels_movies.yml manual_labels_tv.yml \
-                   manual_playlists.yml; do
+# Kometa starter config (kept if already customised). Kometa only applies the
+# holiday labels (IMDb lists and keywords) and outside lists from IMDb,
+# Letterboxd and MDBList; Plex Channel Creator does every other label, all the
+# lists' playlists and the seasonal collections itself.
+for kometa_file in config.yml holiday_labels_movies.yml holiday_labels_tv.yml outside_lists_movies.yml; do
     if [ ! -f "kometa/$kometa_file" ]; then
         cp "prep/kometa/$kometa_file" "kometa/$kometa_file"
     fi
 done
-# Older configs: load the Plex Channel Creator app's files right after the holiday rules
-if ! grep -q "manual_labels_movies" kometa/config.yml; then
-    perl -0pi -e 's{^(\s*- file: config/)holiday_labels_movies\.yml\n}{$&$1manual_labels_movies.yml\n}m;
-                  s{^(\s*- file: config/)holiday_labels_tv\.yml\n}{$&$1manual_labels_tv.yml\n}m;
-                  s{^(\s*- file: config/)playlists\.yml\n}{$&$1manual_playlists.yml\n}m' kometa/config.yml
-fi
-# Older configs: automatic rules for Plex Channel Creator lists, before the app's own rules
-if ! grep -q "list_rules_movies" kometa/config.yml; then
-    perl -0pi -e 's{^(\s*- file: config/)holiday_labels_movies\.yml\n}{$&$1list_rules_movies.yml\n}m' kometa/config.yml
-fi
-# Older configs: the channels' playlists are built by Plex Channel Creator now
+# Older configs: drop what Plex Channel Creator does now (seasonal collections,
+# its label rule files, the playlist files) and the files themselves
+perl -0pi -e '
+    s{^[ \t]*#[^\n]*\n(?:[ \t]*#[^\n]*\n)*(?=[ \t]*- default: seasonal\n)}{}mg;
+    s{^([ \t]*)- default: seasonal\n(?:\1[ \t]+(?!#)[^\n]*\n)*}{}mg;
+    s{^[ \t]*#[^\n]*(Kometa Lists app|Plex Channel Creator app)[^\n]*\n}{}mg;
+    s{^[ \t]*#[^\n]*(their .remove. rules|keep them LAST)[^\n]*\n}{}mgi;
+    s{^[ \t]*- file: config/(list_rules_movies|manual_labels_movies|manual_labels_tv)\.yml[^\n]*\n}{}mg;
+    s{^playlist_files:\n(?:[ \t-][^\n]*\n|\n)*}{}m;' kometa/config.yml
+rm -f kometa/list_rules_movies.yml kometa/manual_labels_movies.yml kometa/manual_labels_tv.yml \
+      kometa/manual_playlists.yml kometa/playlists.yml kometa/channel_playlists.yml
 sed -i '/channel_playlists\.yml/d' kometa/config.yml
-rm -f kometa/channel_playlists.yml
-if ! grep -q "outside_lists_movies" kometa/config.yml; then
-    perl -0pi -e 's{^(\s*- file: config/)list_rules_movies\.yml\n}{$&$1outside_lists_movies.yml\n}m' kometa/config.yml
-fi
 
 # Starter channel logos (upload them in Plex Channel Creator: click a channel's logo)
 mkdir -p tunarr/channel-logos
@@ -1139,7 +1136,7 @@ show_kometa_configuration() {
     echo "   1. Get a free TMDb v3 API key: https://www.themoviedb.org/settings/api"
     echo "   2. Add it to .env as TMDB_API_KEY=..., plus MDBLIST_API_KEY=... (free, from mdblist.com"
     echo "      Preferences; used for the Christmas list), then: docker compose up -d kometa"
-    echo "   3. Edit kometa/config.yml, playlists.yml and holiday_labels_*.yml to taste"
+    echo "   3. Edit kometa/config.yml and holiday_labels_*.yml to taste (playlists are made in Plex Channel Creator)"
     echo "      (holiday rules add Holiday-<name> labels in Plex; each holiday's playlists are"
     echo "       built from them, and a channel's calendar in the app plays them by date)"
     echo "   4. To add or remove titles, make a new list, or change the TV channels: Plex Channel"

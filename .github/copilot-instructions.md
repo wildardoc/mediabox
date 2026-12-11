@@ -171,6 +171,7 @@ cd scripts
 # Download cleanup: Plex Channel Creator's Downloads page (kometa-labels/downloads.py)
 # Watched-media cleanup: its Cleanup page (kometa-labels/cleanup.py), nightly at 4:00
 # Season-at-a-time downloading: its Seasons page (kometa-labels/seasons.py); Seerr "prevent search" on
+# Lists (labels, TMDb outside lists, playlists, seasonal collections): kometa-labels/plexlists.py; Kometa only adds holiday labels from IMDb
 
 # View logs  
 cat import_$(date +%Y%m%d).log

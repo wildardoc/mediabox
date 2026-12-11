@@ -1,8 +1,8 @@
 ## Holiday tagging rules for the TV Shows library
 ##
 ## These build no collections: they only add a Plex label (Holiday-<name>)
-## to individual EPISODES. The holiday episode playlists in playlists.yml
-## are built from those labels, so to add an episode the rules miss, add the
+## to individual EPISODES. The holiday episode playlists (built by Plex Channel
+## Creator) come from those labels, so to add an episode the rules miss, add the
 ## label to the episode in Plex. Rules only ever ADD labels; to keep an
 ## episode out, add a filter to the rule (removing the label by hand gets
 ## undone on the next run).

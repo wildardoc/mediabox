@@ -31,8 +31,7 @@ if [[ "${1:-}" == "--fresh" ]]; then
 fi
 if [[ ! -f "$DEV_CONFIG/labeler.json" ]]; then
     mkdir -p "$DEV_CONFIG/logs"
-    for f in labeler.json config.yml playlists.yml manual_playlists.yml \
-             outside_lists_movies.yml manual_labels_movies.yml manual_labels_tv.yml tunarr_counts.json; do
+    for f in labeler.json config.yml outside_lists_movies.yml tunarr_counts.json; do
         [[ -f "$LIVE/kometa/$f" ]] && cp -p "$LIVE/kometa/$f" "$DEV_CONFIG/"
     done
     echo "Copied the live state into $DEV_CONFIG"
@@ -58,6 +57,7 @@ docker run -d --name "$NAME" --network bridge \
     -v "$LIVE/lidarr:/import/arr/lidarr:ro" \
     -v "$(envval DLDIR)/completed:/downloads/completed:ro" \
     -e SEERR_URL="http://$IP:5055" -v "$LIVE/overseerr:/import/seerr:ro" \
+    -e TMDB_API_KEY="$(envval TMDB_API_KEY)" \
     -v "$(envval TRANSCODE_QUEUE_HOST_DIR | grep . || echo /Storage/media/.transcode-queue):/transcode-queue:ro" \
     "$NAME" >/dev/null
 echo "Test copy running: http://$IP:$PORT"

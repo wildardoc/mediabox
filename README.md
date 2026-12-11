@@ -18,7 +18,7 @@ Your current Mediabox deployment includes:
 * **[Tautulli Plex Media Server Monitor](https://github.com/tautulli/tautulli)** ✅
 * **Plex Channel Creator** - make and edit the live TV channels you watch in Plex, and the lists they play (port 8383) ✅
 * **[Tunarr Live TV Channels](https://github.com/chrisbenincasa/tunarr)** - plays the channels; managed by Plex Channel Creator, not by hand (port 8001) ✅
-* **[Kometa](https://kometa.wiki)** - Plex collections & playlists from curated lists (seasonal Christmas, etc.; needs a free TMDb key) ✅
+* **[Kometa](https://kometa.wiki)** - holiday labels from curated IMDb lists and keywords (Plex Channel Creator builds the playlists and seasonal collections from them; needs a free TMDb key) ✅
 * **Plex Antenna** - optional second Plex server (port 32402) for an HDHomeRun antenna DVR, since Plex can't mix local listings and Tunarr's XMLTV guide on one server ✅
 
 ### **Optional Components** 
@@ -165,7 +165,7 @@ Mediabox now supports Docker Compose profiles for resource-efficient deployments
 **Available Profiles:**
 - **`core`**: Essential media management services (sonarr, radarr, prowlarr, delugevpn, homer)
 - **`full`**: All services - complete mediabox experience (default behavior)
-- **`plex`**: Plex Media Server with Tautulli monitoring, live TV channels (Plex Channel Creator and Tunarr) and Kometa collections
+- **`plex`**: Plex Media Server with Tautulli monitoring, live TV channels (Plex Channel Creator and Tunarr) and Kometa's holiday labels
 - **`monitoring`**: Plex with Tautulli for usage statistics (same as plex profile)
 - **`music`**: Lidarr for music management
 - **`usenet`**: NZBGet for Usenet downloads  
@@ -216,11 +216,18 @@ by hand: the app overwrites changes made in Tunarr.
   day's sets change), and it's hidden in Plex when none is. To keep it on all year, add a set such as
   "Everyday", 01-01 to 12-31, which then mixes in alongside the others. A list appears in the picker
   once its playlist is in Plex (has something in it).
-- **Lists:** holiday lists, franchise lists and your own, which Kometa turns into Plex playlists
-  (`kometa/labeler.json` holds the app's state; Kometa runs nightly).
+- **Lists:** holiday lists, franchise lists and your own. The app keeps them itself (`plexlists.py`):
+  it puts each list's label on what's in it (hand-picked titles, the Kids Animated Movies rule, and
+  outside lists from TMDb: collections, studios, keywords or a TMDb list), builds each list's
+  playlists from the labels in release order, and makes the holiday collections in the Movies
+  library during their dates (New Year's, Easter, Independence Day, Halloween, Thanksgiving,
+  Christmas). It updates within a minute of a change, after Kometa's morning run and every 6 hours,
+  and has Tunarr re-copy any playlist that changed. **Update playlists now** runs it at once.
+  Kometa only adds the holiday labels from IMDb lists and keywords, and the labels for outside lists
+  from IMDb, Letterboxd or MDBList (IMDb has no API). State: `kometa/labeler.json`; TMDb answers
+  are cached in `kometa/tmdb_cache.json`.
 - **On its own**, every 10 minutes the app keeps each show and franchise playlist up to date (new
-  episodes, converted files) and has Tunarr re-copy it; after Kometa's run Tunarr re-copies Kometa's
-  playlists; at 04:15 seasonal channels are switched on or off and calendar channels move to that day's lists. The **Activity** page shows what it did.
+  episodes, converted files) and has Tunarr re-copy it; at 04:15 seasonal channels are switched on or off and calendar channels move to that day's lists. The **Activity** page shows what it did.
 
 Channels stream in Tunarr's normal mode (`hls`): every program and the filler between them is
 re-encoded to the same 1080p H.264/AAC, using 3-4 cores per channel being watched (the converter and
@@ -306,9 +313,9 @@ deletion. State: `kometa/cleanup.json`. This replaced Maintainerr, which was rem
 
 Cleanup runs once a night at 4:00 (`CLEANUP_TIME`), so the automatic changes all land together while
 nobody is watching: Cleanup deletes, Plex rescans, then the channel jobs rebuild every playlist the
-channels play and Tunarr re-copies all of them (Kometa's too), so no channel goes on to a deleted
-file. Seasonal channels switch at 4:15 and Kometa runs at 5:00, after which Tunarr copies its lists
-again. **Check now** on the page runs it straight away and re-syncs the channels the same way.
+channels play and Tunarr re-copies all of them (the lists' too), so no channel goes on to a deleted
+file. Seasonal channels switch at 4:15 and Kometa adds the holiday labels at 5:00, after which the
+app updates the lists' playlists and Tunarr copies any that changed. **Check now** on the page runs it straight away and re-syncs the channels the same way.
 
 Each title on the page says which channels play it, and the rule form warns that what's deleted
 leaves those channels too. A channel source with nothing left in Plex is flagged on the Activity
@@ -490,7 +497,7 @@ docker compose --profile full up -d                    # All services (default)
 **Profile Reference:**
 - **Core**: `sonarr`, `radarr`, `prowlarr`, `delugevpn`, `homer` (essential media management)
 - **Full**: All 18 services (complete functionality)  
-- **Plex**: `plex`, `tautulli`, `tunarr`, `kometa` (media server with monitoring, live TV channels and collections)
+- **Plex**: `plex`, `tautulli`, `tunarr`, `kometa` (media server with monitoring, live TV channels and holiday labels)
 - **Monitoring**: `plex`, `tautulli` (same as plex profile)
 - **Music**: `lidarr` (music management)
 - **Usenet**: `nzbget` (Usenet downloads)
