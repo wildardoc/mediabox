@@ -991,7 +991,7 @@ EOF
 # Setup log rotation cron job
 echo "Setting up automatic log rotation..."
 CRON_ENTRY="0 2 * * 0 cd $SCRIPTS_DIR && ./rotate-logs.sh >> $SCRIPTS_DIR/log-rotation_\$(date +\%Y\%m\%d_\%H\%M\%S).log 2>&1"
-CRON_COMMENT="# Mediabox log rotation - runs weekly on Sundays at 2 AM"
+CRON_COMMENT="# Mediabox housekeeping (old logs, untagged Docker images) - weekly on Sundays at 2 AM"
 
 # Check if cron job already exists
 if ! crontab -l 2>/dev/null | grep -q "rotate-logs.sh"; then
@@ -1025,7 +1025,7 @@ fi
 
 # Setup conversion cleanup cron job (runs on system boot only)
 echo "Setting up automatic conversion cleanup..."
-CONVERSION_CLEANUP_CRON_ENTRY_BOOT="@reboot cd $SCRIPTS_DIR && ./cleanup-conversions.sh --live >> $SCRIPTS_DIR/cleanup-conversions_\$(date +\%Y\%m\%d_\%H\%M\%S).log 2>&1"
+CONVERSION_CLEANUP_CRON_ENTRY_BOOT="@reboot cd $SCRIPTS_DIR && ./cleanup-conversions.sh --live >> $SCRIPTS_DIR/cleanup-conversions_boot.log 2>&1"
 CONVERSION_CLEANUP_CRON_COMMENT="# Mediabox conversion cleanup - runs on boot to clean up any corruption from unexpected shutdown"
 
 # Check if conversion cleanup cron job already exists
@@ -1310,7 +1310,7 @@ echo "  - Webhook activity: $SCRIPTS_DIR/import_YYYYMMDD.log"
 echo "  - Media processing: $SCRIPTS_DIR/media_update_YYYYMMDDHHMMSS.log"
 echo "  - Log rotation: $SCRIPTS_DIR/log-rotation_YYYYMMDD_HHMMSS.log"
 echo "  - Media cleanup: $SCRIPTS_DIR/cleanup_downloads_YYYYMMDD_HHMMSS.log"
-echo "  - Conversion cleanup: $SCRIPTS_DIR/cleanup-conversions_YYYYMMDD_HHMMSS.log"
+echo "  - Conversion cleanup: $SCRIPTS_DIR/cleanup_conversions_YYYYMMDD_HHMMSS.log"
 echo "  - Retention policy: 14 days uncompressed, 90 days compressed, then deleted"
 echo ""
 
