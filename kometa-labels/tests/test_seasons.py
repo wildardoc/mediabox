@@ -56,6 +56,39 @@ class AheadTest(unittest.TestCase):
         self.assertEqual(len(plan(t, {"A": {(1, 1): NOW}}, tried={"2": NOW - 8 * 86400})), 1)
 
 
+class SpecialsTest(unittest.TestCase):
+    def eps(self):
+        e = [{"id": i, "seasonNumber": 1, "episodeNumber": i, "hasFile": True, "monitored": True,
+              "airDateUtc": f"2020-0{i}-01T00:00:00Z"} for i in range(1, 4)]
+        e += [{"id": 10 + i, "seasonNumber": 2, "episodeNumber": i, "hasFile": False, "monitored": False,
+               "airDateUtc": f"2021-0{i}-01T00:00:00Z"} for i in range(1, 4)]
+        e += [{"id": 20, "seasonNumber": 0, "episodeNumber": 1, "hasFile": False, "monitored": False,
+               "title": "Christmas Special", "airDateUtc": "2020-12-25T21:00:00Z"},
+              {"id": 21, "seasonNumber": 0, "episodeNumber": 2, "hasFile": False, "monitored": False,
+               "title": "The Snowmen", "airDate": "2021-12-25", "airDateUtc": "2021-12-25T18:00:00Z"},
+              {"id": 22, "seasonNumber": 0, "episodeNumber": 3, "hasFile": False, "monitored": False,
+               "title": "Behind the Scenes", "airDateUtc": "2021-06-01T00:00:00Z"}]
+        return seasons.season_table(e, NOW)
+
+    def test_holiday_specials_belong_to_the_season_before(self):
+        t = self.eps()
+        self.assertEqual(t[1]["extra"], [20])
+        self.assertEqual(t[2]["extra"], [21])      # aired at Christmas: counts though not named for it
+
+    def test_next_season_brings_its_specials(self):
+        w = plan(self.eps(), {"DawnS": {(1, 1): NOW}})
+        self.assertEqual([(x["season"], x["kind"], x["specials"]) for x in w], [(2, "next", [21]), (1, "gap", [20])])
+
+    def test_season_theyre_in_gets_its_special_unless_watched(self):
+        w = plan(self.eps(), {"DawnS": {(2, 1): NOW}})
+        self.assertEqual([(x["season"], x["kind"], x["specials"]) for x in w], [(2, "gap", [21])])
+        self.assertEqual(plan(self.eps(), {"DawnS": {(2, 1): NOW, (0, 2): NOW}}), [])
+
+    def test_a_complete_season_still_fetches_its_missing_special(self):
+        w = plan(self.eps(), ahead=False, fill=True)
+        self.assertEqual((w[0]["season"], w[0]["specials"], w[0]["episodes"]), (1, [20], False))
+
+
 class FillTest(unittest.TestCase):
     def test_fill_takes_the_earliest_missing_season(self):
         t = show({1: (5, 5, True, True), 2: (5, 0, False, True), 3: (5, 0, False, True)})

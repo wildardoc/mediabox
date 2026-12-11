@@ -8,6 +8,9 @@ series a show gets one season more than its people need:
           of it, which for most people is episode 1), the next season is
           fetched. Until anyone starts, only the first season is. Gaps in the
           season they're in are fetched too.
+  specials a season's holiday specials (season 0, shown after it started and
+          before the next season; named for a holiday or shown Dec 15-Jan 6)
+          are fetched with it: British shows file Christmas specials there.
   fill    (a switch per show) when the server is quiet, fetch the show's
           missing seasons one at a time, earliest first. Not with a delete
           rule: it would bring back what Cleanup deletes.
@@ -58,9 +61,23 @@ def _aired(e, now):
     return datetime.datetime.fromisoformat(d.replace("Z", "+00:00")).timestamp() <= now
 
 
+HOLIDAY_WORDS = ("christmas", "xmas", "holiday", "new year", "hogmanay", "halloween", "easter")
+
+
+def is_holiday_special(e):
+    """A special named for a holiday, or shown over Christmas and New Year."""
+    if any(w in (e.get("title") or "").lower() for w in HOLIDAY_WORDS):
+        return True
+    d = (e.get("airDate") or (e.get("airDateUtc") or "")[:10])
+    return len(d) == 10 and (d[5:7] == "12" and d[8:] >= "15" or d[5:7] == "01" and d[8:] <= "06")
+
+
 def season_table(episodes, now):
-    """{season: {aired, have, monitored, missing, missing_monitored, ids}}
-    from Sonarr's episode list, regular seasons only."""
+    """{season: {aired, have, monitored, missing, missing_monitored, ids,
+    extra, extra_monitored}} from Sonarr's episode list, regular seasons only.
+    extra: the holiday specials (season 0) shown after the season started and
+    before the next one, missing a file: British shows file Christmas
+    specials there."""
     out = {}
     for e in episodes:
         s = e["seasonNumber"]
@@ -78,6 +95,19 @@ def season_table(episodes, now):
                 t["missing"].append(e["id"])
                 if e.get("monitored"):
                     t["missing_monitored"].append(e["id"])
+    starts = sorted((min((e.get("airDateUtc") or "9999") for e in episodes if e["seasonNumber"] == s), s) for s in out)
+    for t in out.values():
+        t["extra"], t["extra_monitored"], t["extra_numbers"] = [], [], {}
+    for e in episodes:
+        if e["seasonNumber"] != 0 or e.get("hasFile") or not _aired(e, now) or not is_holiday_special(e):
+            continue
+        before = [s for start, s in starts if start <= e["airDateUtc"]]
+        if before:
+            t = out[before[-1]]
+            t["extra"].append(e["id"])
+            t["extra_numbers"][e["id"]] = e["episodeNumber"]
+            if e.get("monitored"):
+                t["extra_monitored"].append(e["id"])
     return out
 
 
@@ -101,14 +131,18 @@ def plan_show(cfg, table, watched, tried, cleanup_type, now):
             return
         t = table[season]
         missing = t["missing"] if monitor or not t["monitored"] else t["missing_monitored"]
+        extra = t["extra"]
         if kind == "gap":
+            # what Cleanup deleted is unmonitored; a special nobody has watched is still wanted
+            seen = {e for w in watched.values() for (s0, e) in w if s0 == 0}
             missing = t["missing_monitored"]
-        if not missing:
+            extra = [i for i in t["extra"] if i in t["extra_monitored"] or t["extra_numbers"][i] not in seen]
+        if not missing and not extra:
             return
         if season in want and PRIORITY[want[season]["kind"]] <= PRIORITY[kind]:
             return
-        want[season] = {"season": season, "kind": kind, "why": why,
-                        "monitor": not t["monitored"], "missing": len(missing)}
+        want[season] = {"season": season, "kind": kind, "why": why, "monitor": not t["monitored"] and bool(missing),
+                        "missing": len(missing) + len(extra), "specials": list(extra), "episodes": bool(missing)}
 
     if cfg.get("ahead"):
         started = {name: furthest(w) for name, w in watched.items()}
@@ -123,7 +157,7 @@ def plan_show(cfg, table, watched, tried, cleanup_type, now):
     if cfg.get("fill") and cleanup_type in (None, "keep"):
         # every missing season: the earliest that isn't waiting (tried, or downloading) goes first
         for s in aired:
-            if table[s]["missing"]:
+            if table[s]["missing"] or table[s]["extra"]:
                 add(s, "fill", f"filling in season {s}", True)
     out = [w for w in want.values() if now - tried.get(str(w["season"]), 0) >= RETRY]
     return sorted(out, key=lambda w: (PRIORITY[w["kind"]], w["season"]))
@@ -425,8 +459,8 @@ class Manager:
         if not s:
             data["inflight"] = None
             return
-        t = season_table(self.episodes(s["id"]), now).get(cur["season"], {"missing_monitored": [], "missing": []})
-        missing = t["missing_monitored"]
+        t = season_table(self.episodes(s["id"]), now).get(cur["season"], {})
+        missing = (t.get("missing_monitored") or []) + [i for i in t.get("extra_monitored") or [] if i in cur.get("specials", [])]
         busy = any(r.get("seriesId") == s["id"] for r in self.downloading())
         done = None
         if not missing:
@@ -489,7 +523,12 @@ class Manager:
         if inflight and inflight["tvdb"] == tvdb:
             bits.append(f"Fetching season {inflight['season']} now")
         elif wish:
-            bits.append(f"Next: season {wish[0]['season']} when the server is free")
+            w = wish[0]
+            what = (f"season {w['season']}" if w["episodes"] else
+                    f"season {w['season']}'s holiday special{'s' if len(w['specials']) > 1 else ''}")
+            if w["episodes"] and w["specials"]:
+                what += " and its holiday special" + ("s" if len(w["specials"]) > 1 else "")
+            bits.append(f"Next: {what} when the server is free")
         return ". ".join(bits)
 
     def _gate(self, data):
@@ -507,7 +546,8 @@ class Manager:
 
     def _start(self, data, series, w, now, act, say):
         verb = "Fetching" if act else "Would fetch"
-        say(w["title"], f"{verb} season {w['season']} ({w['missing']} episode(s)): {w['why']}")
+        sp = f", with {len(w['specials'])} holiday special(s)" if w["specials"] else ""
+        say(w["title"], f"{verb} season {w['season']} ({w['missing']} episode(s){sp}): {w['why']}")
         if not act:
             return None
         if w["monitor"]:
@@ -516,10 +556,14 @@ class Manager:
             if latest:       # caught up: upcoming seasons too, and new ones as they're announced
                 seasons |= {n["seasonNumber"] for n in series[w["tvdb"]]["seasons"] if n["seasonNumber"] > w["season"]}
             self.monitor(w["series_id"], seasons, True, new_items="all" if latest else None)
-        self.sonarr.call("POST", "command", {"name": "SeasonSearch", "seriesId": w["series_id"],
-                                             "seasonNumber": w["season"]})
+        if w["episodes"]:
+            self.sonarr.call("POST", "command", {"name": "SeasonSearch", "seriesId": w["series_id"],
+                                                 "seasonNumber": w["season"]})
+        if w["specials"]:       # its holiday specials, filed under Specials
+            self.sonarr.call("PUT", "episode/monitor", {"episodeIds": w["specials"], "monitored": True})
+            self.sonarr.call("POST", "command", {"name": "EpisodeSearch", "episodeIds": w["specials"]})
         data["inflight"] = {"tvdb": w["tvdb"], "title": w["title"], "season": w["season"], "started": now,
-                            "missing": w["missing"], "why": w["why"]}
+                            "missing": w["missing"], "why": w["why"], "specials": w["specials"]}
         return data["inflight"]
 
     def _plex_shows(self):
