@@ -108,6 +108,21 @@ def _tmdb_id(kind):
     return check
 
 
+def _tmdb_ids(kind):
+    """One TMDb id, or several (links or numbers, separated by commas or
+    spaces): Middle-earth is The Lord of the Rings and The Hobbit."""
+    def check(v):
+        ids = [int(x) for x in re.findall(rf"(?:/{kind}/)?(\d+)", str(v))]
+        if not ids:
+            raise ValueError(f"Give a TMDb {kind} link or its number (several: separate them with commas)")
+        return ids[0] if len(ids) == 1 else ids
+    return check
+
+
+def _tmdb_links(kind):
+    return lambda v: ", ".join(f"https://www.themoviedb.org/{kind}/{x}" for x in (v if isinstance(v, list) else [v]))
+
+
 def _imdb(v):
     v = v.strip()
     m = re.search(r"(ls\d+)", v)
@@ -127,10 +142,16 @@ SOURCES = {
                         "link": lambda v: v, "builder": lambda v: {"letterboxd_list": v}},
     "tmdb_list": {"name": "TMDb list", "hint": "https://www.themoviedb.org/list/<number>", "value": _tmdb_id("list"),
                   "link": lambda v: f"https://www.themoviedb.org/list/{v}", "builder": lambda v: {"tmdb_list": v}},
-    "tmdb_collection": {"name": "TMDb collection", "hint": "https://www.themoviedb.org/collection/<number>",
-                        "value": _tmdb_id("collection"),
-                        "link": lambda v: f"https://www.themoviedb.org/collection/{v}",
+    "tmdb_collection": {"name": "TMDb collection",
+                        "hint": "https://www.themoviedb.org/collection/<number> (several: separate with commas)",
+                        "value": _tmdb_ids("collection"),
+                        "link": _tmdb_links("collection"),
                         "builder": lambda v: {"tmdb_collection": v}},
+    "tmdb_company": {"name": "TMDb company (its films join automatically)",
+                     "hint": "https://www.themoviedb.org/company/<number> (several: separate with commas)",
+                     "value": _tmdb_ids("company"),
+                     "link": _tmdb_links("company"),
+                     "builder": lambda v: {"tmdb_company": v}},
     "tmdb_keyword": {"name": "TMDb keyword (newest films join automatically)",
                      "hint": "https://www.themoviedb.org/keyword/<number>", "value": _tmdb_id("keyword"),
                      "link": lambda v: f"https://www.themoviedb.org/keyword/{v}",
