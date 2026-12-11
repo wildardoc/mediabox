@@ -297,9 +297,18 @@ The page lists every show and movie: **Recently added** first (a show counts as 
 episode arrives), or **No rule yet**, **All** and **With a rule**, filtered by title or shows/movies.
 
 Files are deleted through Sonarr/Radarr, and the episode, season or movie is unmonitored there so it
-isn't downloaded again. Nothing being played (Tunarr included) is deleted. Plex rescans the folder,
-and the channels' copies are refreshed. Checks hourly; "What it did" lists every deletion. State:
-`kometa/cleanup.json`. This replaced Maintainerr, which was removed.
+isn't downloaded again. Nothing being played (Tunarr included) is deleted. "What it did" lists every
+deletion. State: `kometa/cleanup.json`. This replaced Maintainerr, which was removed.
+
+Cleanup runs once a night at 4:00 (`CLEANUP_TIME`), so the automatic changes all land together while
+nobody is watching: Cleanup deletes, Plex rescans, then the channel jobs rebuild every playlist the
+channels play and Tunarr re-copies all of them (Kometa's too), so no channel goes on to a deleted
+file. Seasonal channels switch at 4:15 and Kometa runs at 5:00, after which Tunarr copies its lists
+again. **Check now** on the page runs it straight away and re-syncs the channels the same way.
+
+Each title on the page says which channels play it, and the rule form warns that what's deleted
+leaves those channels too. A channel source with nothing left in Plex is flagged on the Activity
+page and in the jobs log; remove it from the channel or get the title back.
 
 ### **Subtitles (Bazarr)**
 The installer creates the Bazarr container but its settings are made in Bazarr's own page

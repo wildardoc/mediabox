@@ -1811,17 +1811,19 @@ def _load_jobs():
         return {"log": []}
 
 
-def run_jobs(now=None):
-    """One pass of the daily jobs. Returns what it did."""
+def run_jobs(now=None, recopy_all=False):
+    """One pass of the daily jobs. Returns what it did.
+    recopy_all: have Tunarr re-copy every playlist the channels play, Kometa's
+    too (after Cleanup deleted something)."""
     if not _jobs_lock.acquire(blocking=False):
         raise ValueError("The channel jobs are already running")
     try:
-        return _run_jobs(now or datetime.datetime.now())
+        return _run_jobs(now or datetime.datetime.now(), recopy_all)
     finally:
         _jobs_lock.release()
 
 
-def _run_jobs(now):
+def _run_jobs(now, recopy_all=False):
     jobs = _load_jobs()
     lines = []
     log = lambda line: (lines.append(line), print(line, flush=True))  # noqa: E731
@@ -1835,10 +1837,21 @@ def _run_jobs(now):
                if any(r.get(k) for k in ("created", "added", "removed", "moved"))]
     if changed:
         channels.recopy(tunarr, changed, log)
+    kometa_lists = sorted({s["playlist"] for c in defs for s in channels.all_sources(c) if s["type"] == "playlist"})
+    if recopy_all:
+        rest = [t for t in kometa_lists if t not in changed]
+        if PREVIEW:
+            log(f"(would have Tunarr re-copy {len(rest)} Kometa playlists after Cleanup)")
+        elif rest:
+            channels.recopy(tunarr, rest, log)
+    # A source with nothing left in Plex (Cleanup deleted the last of it)
+    jobs["empty"] = empty_sources(defs)
+    for e in jobs["empty"]:
+        log(f"! Channel {e['channel']}: {e['source']} has nothing left in Plex")
     # 2. After a Kometa run: its playlists
     finished = last_kometa_finish()
     if finished and finished > jobs.get("kometa_seen", 0):
-        titles = sorted({s["playlist"] for c in defs for s in channels.all_sources(c) if s["type"] == "playlist"})
+        titles = kometa_lists
         if PREVIEW:
             log(f"(would have Tunarr re-copy {len(titles)} Kometa playlists after Kometa's run)")
         else:
@@ -1871,9 +1884,33 @@ def _run_jobs(now):
     return {"log": lines, "playlists_changed": changed, "seconds": built["seconds"]}
 
 
+def source_playlist(src):
+    """The Plex playlist a channel source plays."""
+    if src["type"] == "playlist":
+        return src.get("playlist")
+    title = playlists.playlist_title(src)
+    return playlist_prefix() + title if title else None
+
+
+def empty_sources(defs):
+    """Sources of the channels (not their calendar dates, which come and go)
+    whose Plex playlist is empty or gone: [{channel, source}]."""
+    have = {p["title"]: p.get("leafCount") or 0
+            for p in CLEANUP.plex("/playlists?playlistType=video").get("Metadata") or []}
+    out = []
+    for ch in defs:
+        for src in ch.get("sources") or []:
+            title = source_playlist(src)
+            if title and not have.get(title):
+                out.append({"channel": f"{ch['number']} {ch['name']}".strip(),
+                            "source": title + ("" if title in have else " (no playlist)")})
+    return out
+
+
 def jobs_status():
     jobs = _load_jobs()
-    return {"last_run": jobs.get("last_run"), "season_day": jobs.get("season_day"),
+    return {"last_run": jobs.get("last_run"), "season_day": jobs.get("season_day"), "empty": jobs.get("empty") or [],
+            "cleanup_time": CLEANUP_TIME,
             "every": JOBS_EVERY, "season_time": SEASON_TIME, "log": (jobs.get("log") or [])[-50:]}
 
 
@@ -1941,30 +1978,99 @@ CLEANUP = cleanup.Manager(CONFIG, PLEX_URL, PLEX_TOKEN, os.environ.get("ARR_HOST
                           os.environ.get("ARR_CONFIGS", "/import/arr"), preview=PREVIEW)
 
 
+CLEANUP_TIME = os.environ.get("CLEANUP_TIME", "04:00")
+
+
+def cleanup_view():
+    return {**CLEANUP.view(), "time": CLEANUP_TIME}
+
+
 def cleanup_run():
     result = CLEANUP.run()
     if result["deleted"]:
         print(f"Cleanup: deleted {result['deleted']} file(s)", flush=True)
-        # Plex drops them with its scan; then the channels' copies are refreshed
-        # so Tunarr doesn't try to play a deleted file
-        def recopy():
-            time.sleep(120)
-            try:
-                run_jobs()
-            except Exception as e:  # noqa: BLE001
-                print(f"Channel jobs after cleanup: {e}", flush=True)
-        threading.Thread(target=recopy, daemon=True).start()
-    return {**CLEANUP.view(), "result": result}
+        threading.Thread(target=_sync_after_cleanup, daemon=True).start()
+    _channel_use["at"] = 0
+    return {**cleanup_view(), "result": result}
+
+
+def _sync_after_cleanup():
+    """Plex drops the deleted files with its scan; then every playlist the
+    channels play is brought up to date and Tunarr re-copies them all, so no
+    channel goes on to a deleted file."""
+    time.sleep(120)
+    for _ in range(20):
+        try:
+            run_jobs(recopy_all=True)
+            return
+        except ValueError:          # the channel jobs are running: wait for them
+            time.sleep(30)
+        except Exception as e:  # noqa: BLE001
+            print(f"Channel jobs after cleanup: {type(e).__name__}: {e}", flush=True)
+            return
+
+
+def next_cleanup(after):
+    """CLEANUP_TIME's next stroke after `after` (a datetime)."""
+    h, m = (int(x) for x in CLEANUP_TIME.split(":"))
+    t = after.replace(hour=h, minute=m, second=0, microsecond=0)
+    return t if t > after else t + datetime.timedelta(days=1)
 
 
 def _cleanup_forever():
-    time.sleep(600)
+    """Once a night at CLEANUP_TIME: before the seasons switch (SEASON_TIME)
+    and Kometa runs (KOMETA_TIMES), so the deletions, the playlists and the
+    channels are all brought up to date together while nobody is watching."""
     while True:
+        due = next_cleanup(datetime.datetime.now())
+        while datetime.datetime.now() < due:
+            time.sleep(min(300, max(1, (due - datetime.datetime.now()).total_seconds())))
         try:
             cleanup_run()
         except Exception as e:  # noqa: BLE001
             print(f"Cleanup failed: {type(e).__name__}: {e}", flush=True)
-        time.sleep(3600)
+
+
+_channel_use = {"at": 0, "data": {}}
+
+
+def channel_use():
+    """{Plex key of a show or movie: [channels that play it]}, from the
+    playlists the channels play (kept for 10 minutes)."""
+    if time.time() - _channel_use["at"] < 600:
+        return _channel_use["data"]
+    wanted = {}
+    for ch in load_state()["channels"]:
+        label = f"{ch['number']} {ch['name']}".strip()
+        for src in channels.all_sources(ch):
+            title = source_playlist(src)
+            if title:
+                wanted.setdefault(title, set()).add(label)
+    keys = {p["title"]: p["ratingKey"] for p in CLEANUP.plex("/playlists?playlistType=video").get("Metadata") or []}
+    data = {}
+    for title, labels in wanted.items():
+        rk = keys.get(title) or keys.get(title[len(playlist_prefix()):] if title.startswith(playlist_prefix()) else "")
+        if not rk:
+            continue
+        for i in CLEANUP.plex(f"/playlists/{rk}/items").get("Metadata") or []:
+            k = i.get("grandparentRatingKey") if i.get("type") == "episode" else i.get("ratingKey")
+            if k:
+                data.setdefault(str(k), set()).update(labels)
+    data = {k: sorted(v, key=lambda x: (len(x.split()[0]), x)) for k, v in data.items()}
+    _channel_use.update(at=time.time(), data=data)
+    return data
+
+
+def cleanup_library():
+    lib = CLEANUP.library()
+    try:
+        use = channel_use()
+    except (OSError, ValueError) as e:
+        print(f"Cleanup: couldn't read the channels' playlists: {e}", flush=True)
+        use = {}
+    for item in lib["items"]:
+        item["channels"] = use.get(str(item["key"]), [])
+    return lib
 
 
 def delete_test_playlists():
@@ -2118,10 +2224,10 @@ class Handler(BaseHTTPRequestHandler):
             "/api/downloads": downloads_view,
             "/api/music": MUSIC.view,
             "/api/music/search": lambda: MUSIC.search(q.get("q")),
-            "/api/cleanup": CLEANUP.view,
+            "/api/cleanup": cleanup_view,
             "/api/cleanup/search": lambda: CLEANUP.search(q.get("q")),
             "/api/cleanup/users": lambda: {"users": CLEANUP.users()},
-            "/api/cleanup/library": CLEANUP.library,
+            "/api/cleanup/library": cleanup_library,
         }
         if path in routes:
             return self.handle_safely(routes[path])
@@ -2164,8 +2270,8 @@ class Handler(BaseHTTPRequestHandler):
             "/api/music/run": lambda: MUSIC.run(),
             "/api/music/album": lambda: MUSIC.add_album(body.get("id")),
             "/api/music/mix": MUSIC.build_mix,
-            "/api/cleanup/settings": lambda: CLEANUP.save_settings(body.get("settings") or {}),
-            "/api/cleanup/rule": lambda: CLEANUP.set_rule(body.get("key"), body.get("rule")),
+            "/api/cleanup/settings": lambda: {**CLEANUP.save_settings(body.get("settings") or {}), "time": CLEANUP_TIME},
+            "/api/cleanup/rule": lambda: {**CLEANUP.set_rule(body.get("key"), body.get("rule")), "time": CLEANUP_TIME},
             "/api/cleanup/run": cleanup_run,
         }
         path = urlparse(self.path).path

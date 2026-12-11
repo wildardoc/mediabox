@@ -1910,8 +1910,11 @@ async function showActivity() {
   try {
     const j = await api("/api/channels/jobs");
     $("jobsBox").innerHTML = `<p>Every ${Math.round(j.every / 60)} minutes the app brings the channels' playlists up to date,
-      and Tunarr picks up any change straight away. After Kometa runs, Tunarr copies its playlists again. Each morning at
-      ${esc(j.season_time)} seasonal channels switch on or off.</p>
+      and Tunarr picks up any change straight away. Each night Cleanup deletes what its rules say at ${clock(j.cleanup_time)},
+      then every channel's playlists are brought up to date and copied to Tunarr again. At ${clock(j.season_time)} seasonal
+      channels switch on or off, and after Kometa runs, Tunarr copies its playlists again.</p>
+      ${j.empty.length ? `<div class="err"><b>Nothing left to play:</b> ${j.empty.map(e => esc(`channel ${e.channel}: ${e.source}`)).join("; ")}.
+        Remove the source from the channel, or get the title back.</div>` : ""}
       <div class="bar"><button id="jobsNow">Check now</button><button class="quiet" id="reread">Re-read every channel from Tunarr</button>
       <span class="muted">Last check: ${j.last_run ? when(j.last_run) : "not yet"}</span></div>` +
       (j.log.length ? `<pre>${j.log.slice(-60).reverse().map(l => esc(new Date(l.ts * 1000).toLocaleString() + "  " + l.text)).join("\n")}</pre>` : "");
@@ -2150,6 +2153,10 @@ function ruleText(r) {
     : `Delete it on ${fmtDate(r.deadline)}`;
   return base + (r.type !== "deadline" && r.deadline ? `; whatever's left goes ${fmtDate(r.deadline)}` : "");
 }
+function clock(hhmm) {
+  const [h, m] = (hhmm || "04:00").split(":").map(Number);
+  return new Date(2000, 0, 1, h, m).toLocaleTimeString([], {hour: "numeric", minute: "2-digit"});
+}
 function fmtDate(d) { return new Date(d + "T12:00").toLocaleDateString(undefined, {month: "short", day: "numeric", year: "numeric"}); }
 function ago(ts) {
   const days = Math.floor((Date.now() / 1000 - ts) / 86400);
@@ -2175,18 +2182,19 @@ function drawLibrary() {
       <div><div class="t">${esc(t.title)}${t.year && !t.title.includes(`(${t.year})`) ? ` <span class="muted">(${esc(t.year)})</span>` : ""}</div>
         <div class="cl-tag">${t.kind === "show" ? `Show${t.episodes ? `, ${plural(t.episodes, "episode")}` : ""}` : "Movie"} ·
           ${t.episode ? `${esc(t.episode)} added ${ago(t.added)}` : `added ${ago(t.added)}`}</div>
+        ${t.channels?.length ? `<div class="cl-tag">On channel${t.channels.length > 1 ? "s" : ""} ${esc(t.channels.join(", "))}</div>` : ""}
         <div class="cl-tag${t.rule ? "" : " none"}">${t.rule ? `<b>${esc(ruleText(t.rule))}</b>${t.rule.status ? ` · ${esc(t.rule.status)}` : ""}` : "No rule"}</div></div>
       <button data-i="${i}">${t.rule ? "Change" : "Set a rule"}</button></li>`).join("")}</ul>` +
     (total > items.length ? `<div class="bar"><button id="clMore" class="quiet">Show more (${total - items.length} left)</button></div>` : "");
   for (const b of $("clLib").querySelectorAll("button[data-i]")) b.onclick = () => {
     const t = items[+b.dataset.i];
     editRule(t.rule || {key: t.key, kind: t.kind, title: t.title, year: t.year, type: "", users: [], deadline: null},
-             !t.rule, b.closest("li"));
+             !t.rule, b.closest("li"), t.channels || []);
   };
   if ($("clMore")) $("clMore").onclick = () => { clShown += 40; drawLibrary(); };
 }
 
-function editRule(r, isNew, row) {
+function editRule(r, isNew, row, chans = []) {
   document.querySelector("#clLib .cl-edit")?.remove();
   const mine = new Set((r.users || []).map(u => String(u.id)));
   const types = [["keep", "Keep it: nothing is deleted"],
@@ -2200,6 +2208,8 @@ function editRule(r, isNew, row) {
     <fieldset class="clWho"><legend>Who has to watch it</legend><div class="cl-users">${[...clUsers].sort((a, b) => mine.has(String(b.id)) - mine.has(String(a.id))).map(u =>
       `<label><input type="checkbox" name="user" value="${esc(u.id)}" ${mine.has(String(u.id)) ? "checked" : ""}> ${esc(u.name)}</label>`).join("")}</div>
       <p class="muted" style="margin:6px 0 0">Everyone ticked has to have watched it. Plays on the TV channels don't count.</p></fieldset>
+    ${chans.length ? `<div class="note clChan" hidden>${esc(r.title)} plays on channel${chans.length > 1 ? "s" : ""} ${esc(chans.join(", "))}.
+      What's deleted leaves the channel too: the channels are re-synced straight after each cleanup.</div>` : ""}
     <fieldset class="clDate"><legend>Delete whatever is left on this date (optional)</legend>
       <input type="date" name="deadline" value="${esc(r.deadline || "")}" aria-label="Date"></fieldset>
     <div class="bar"><button class="primary" type="submit">Save rule</button>
@@ -2210,6 +2220,7 @@ function editRule(r, isNew, row) {
     const t = box.querySelector("input[name=type]:checked")?.value;
     box.querySelector(".clWho").hidden = t !== "watched";
     box.querySelector(".clDate").hidden = !t || t === "keep";
+    if (box.querySelector(".clChan")) box.querySelector(".clChan").hidden = !t || t === "keep";
     box.querySelector(".clDate legend").textContent = t === "deadline" ? "Delete it on this date" : "Delete whatever is left on this date (optional)";
   };
   for (const i of box.querySelectorAll("input[name=type]")) i.onchange = sync;
@@ -2225,7 +2236,7 @@ function editRule(r, isNew, row) {
     const rule = {type: fd.get("type"), users: fd.getAll("user"), deadline: fd.get("deadline") || null};
     guarded(async () => {
       cl = await api("/api/cleanup/rule", {key: r.key, rule}); drawCleanup();
-      msg(rule.type === "keep" ? "Kept." : "Rule saved. It's checked within the hour.");
+      msg(rule.type === "keep" ? "Kept." : `Rule saved. It's checked tonight at ${clock(cl.time)}.`);
     });
   };
   box.querySelector("input[name=type]:checked, input[name=type]").focus({preventScroll: true});
@@ -2235,7 +2246,7 @@ function editRule(r, isNew, row) {
 function drawCleanup() {
   const d = cl, s = d.settings;
   const mode = d.preview ? `<span class="pill wait">Test copy: only notes what it would delete</span>`
-    : s.on ? `<span class="pill on">On: checks every hour</span>` : `<span class="pill wait">Off: only notes what it would delete</span>`;
+    : s.on ? `<span class="pill on">On: runs each night at ${clock(d.time)}, then the channels are re-synced</span>` : `<span class="pill wait">Off: only notes what it would delete</span>`;
   $("clState").innerHTML = `<div class="bar">${mode}<span class="muted">${d.last_run ? `Last checked ${when(d.last_run)}.` : "Not checked yet."}</span>
       <button id="clNow">Check now</button></div>` +
     (d.last_error ? `<div class="err"><b>The last check failed:</b> ${esc(d.last_error)}</div>` : "");
