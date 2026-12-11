@@ -69,6 +69,18 @@ queued too and go the way of a bad download (below): the app deletes the file,
 blocklists the release and searches again. A file with no grab in the app's history (a
 disc rip, a manual import) is left alone and shows under "*arr requests" in `status`.
 
+## Audio language is checked by ear
+
+Tags lie: an untagged track used to be taken as English, and a release whose only track is
+tagged Portuguese was thrown out unheard. When a file has no audio track tagged English
+(en, en-US and English all count), the converter has Whisper listen to each track at 20%,
+50% and 80% of the way in, 30 seconds each (`scripts/detect_language.py`, about 30 seconds
+a file, run under `.venv-whisper`). Two confident spots that agree decide the language,
+which replaces the tag before the usual rules run: an untagged dub is rejected like any
+foreign-only release, and an English track mis-tagged as another language is kept and
+tagged English. When Whisper isn't sure (music, no speech), or isn't installed on that host,
+the tags decide as before. The log shows each decision with a 🎧.
+
 ## Bad releases
 
 Some releases can't be fixed by converting them, so the worker hands them back to the

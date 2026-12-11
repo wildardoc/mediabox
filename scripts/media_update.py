@@ -114,7 +114,9 @@ import busy_guard
 import transcode_queue
 from ffmpeg_probe import (detect_hdr_video, build_hdr_tonemap_filter, detect_hardware_acceleration, is_network_drive,
                           vaapi_device, unconvertible_reason,
-                          select_audio_source, track_rule_issues)
+                          select_audio_source, track_rule_issues,
+                          streams_to_hear, apply_heard)
+import detect_language  # noqa: E402
 from plex_notify import processed_files, batch_notify_plex
 
 # Import media database for caching
@@ -1149,6 +1151,19 @@ def transcode_file(input_file, force_stereo=False, downgrade_resolution=False,
                         logging.warning(f"Failed to cache probe data: {e}")
         
             if is_video:
+                # No track tagged English: listen to what's really spoken before
+                # trusting "untagged = English" or rejecting a "foreign" one
+                hear = streams_to_hear(probe)
+                if hear:
+                    heard = detect_language.ask(input_file, hear)
+                    if heard is None:
+                        logging.info("Couldn't listen to the audio (no Whisper here); going by the tags")
+                    else:
+                        for change in apply_heard(probe, heard) or ['tags match what is spoken']:
+                            logging.info(f"🎧 {change}")
+                        logging.info("🎧 heard: " + "; ".join(f"stream {k}: {v.get('lang') or 'not sure'} ({', '.join(v.get('votes', []))})"
+                                                             for k, v in heard.items()))
+
                 # A source no conversion can fix: the worker asks the *arr app for another release
                 reject = unconvertible_reason(probe)
                 if reject:

@@ -138,6 +138,35 @@ def select_audio_source(probe):
     return max(candidates, key=lambda s: (int(s.get('channels', 0)), _stream_bitrate(s)))
 
 
+def streams_to_hear(probe, limit=4):
+    """Audio tracks whose language should be checked by ear (detect_language.py):
+    all non-commentary ones, when none is tagged English. With an English-tagged
+    track there's nothing to decide, since only that one is kept."""
+    audio = [st for st in (probe or {}).get('streams', [])
+             if st.get('codec_type') == 'audio' and not is_commentary(st)]
+    if any(_language(st) == 'eng' for st in audio):
+        return []
+    return [st['index'] for st in audio][:limit]
+
+
+def apply_heard(probe, heard):
+    """Retag the probe's audio tracks with the language Whisper heard, so the
+    usual rules (select_audio_source, unconvertible_reason) decide on what's
+    really spoken. heard: {stream index: {"lang": "por" or "" ...}}; "" (not
+    sure) leaves the tag alone. Returns the changes, for the log."""
+    changes = []
+    for st in (probe or {}).get('streams', []):
+        got = (heard or {}).get(st.get('index'), {}).get('lang')
+        if st.get('codec_type') != 'audio' or not got:
+            continue
+        before = _language(st) or 'unlabeled'
+        if before != got:
+            changes.append(f"stream {st['index']}: tagged {before}, sounds {got}")
+        st.setdefault('tags', {})['language'] = got
+        st['language_heard'] = True
+    return changes
+
+
 def track_rule_issues(probe):
     """Ways a file's audio and subtitle tracks break the house rules.
 
