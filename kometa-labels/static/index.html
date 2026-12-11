@@ -1962,10 +1962,12 @@ async function showActivity() {
 const DL_DONE = {remove: "Removed after import", give_up: "Gave up, looking for another release",
                  skip_files: "Skipped extra files", delete_leftover: "Deleted a leftover",
                  slow: "Too slow, nothing better yet", race: "Too slow: grabbed another release to race it",
-                 replace: "Can't finish: replaced", race_over: "Race over", duplicate: "Removed a duplicate"};
+                 replace: "Can't finish: replaced", park: "Can't finish, nothing better: paused it",
+                 wake: "Woke a paused download", race_over: "Race over", duplicate: "Removed a duplicate"};
 const DL_WOULD = {remove: "Would remove", give_up: "Would give up on", skip_files: "Would skip extra files in",
                   delete_leftover: "Would delete", slow: "Too slow, nothing better yet",
                   race: "Too slow: would race another release against", replace: "Can't finish: would replace",
+                  park: "Can't finish, nothing better: would pause", wake: "Would wake",
                   race_over: "Race over", duplicate: "Would remove a duplicate"};
 const DL_FIELDS = [
   ["seed_hours", "Seed for", "hours", "after its app imports it (0: don't seed)"],
@@ -1979,8 +1981,8 @@ const DL_FIELDS = [
   ["protect_pct", "Let it finish once it's", "% done", ""],
   ["protect_hours", "unless more than", "hours", "are still to go"],
   ["better_seeders", "A torrent instead needs", "times", "the seeders (an accepted Usenet release always counts)"],
-  ["slow_recheck_hours", "When nothing better exists, look again after", "hours", ""],
-  ["incomplete_hours", "Can't finish: under one full copy available for", "hours", "(replaced only if something better exists)"],
+  ["slow_recheck_hours", "When nothing better exists, look again after", "hours", "(a paused one is woken for an hour first)"],
+  ["incomplete_hours", "Can't finish: under one full copy available for", "hours", "(replaced if something better exists, else paused)"],
 ];
 let dl = null;
 

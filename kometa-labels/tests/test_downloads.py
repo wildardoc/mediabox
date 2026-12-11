@@ -329,5 +329,47 @@ class Duplicates(unittest.TestCase):
         self.assertEqual(dm.duplicates(q, [imp('X', 1, '2026-12-10T12:00:00Z')], 'episodeId'), [])
 
 
+class Parked(unittest.TestCase):
+    def stuck(self, **kw):
+        base = dict(total_done=GB, total_wanted=10 * GB, num_seeds=0, num_peers=3, distributed_copies=0.6)
+        base.update(kw)
+        return torrent(VID, **base)
+
+    def test_searched_recently_nothing_better_parks(self):
+        seen = {'short_since': NOW - 30 * H, 'looked': NOW - H}
+        self.assertEqual(dm.decide(self.stuck(), NOW, seen, APP)[0], 'park')
+
+    def test_search_due_looks_first(self):
+        seen = {'short_since': NOW - 30 * H}
+        self.assertEqual(dm.decide(self.stuck(), NOW, seen, APP)[0], 'look')
+
+    def test_parked_waits_then_wakes(self):
+        seen = {'short_since': NOW - 30 * H, 'looked': NOW, 'parked': NOW}
+        a, r, _ = dm.decide(self.stuck(state='Paused'), NOW + 6 * H, seen, APP)
+        self.assertEqual(a, 'keep')
+        self.assertIn('waking it in', r)
+        self.assertEqual(dm.decide(self.stuck(state='Paused'), NOW + 12 * H, seen, APP)[0], 'wake')
+
+    def test_awake_for_an_hour_then_looks(self):
+        seen = {'short_since': NOW - 40 * H, 'looked': NOW - 12 * H, 'woke': NOW}
+        self.assertEqual(dm.decide(self.stuck(), NOW + 1800, seen, APP)[0], 'keep')
+        self.assertEqual(dm.decide(self.stuck(), NOW + H + 300, seen, APP)[0], 'look')
+
+    def test_full_copy_back_clears_it(self):
+        seen = {'short_since': NOW - 40 * H, 'looked': NOW - 12 * H, 'woke': NOW}
+        a, r, _ = dm.decide(self.stuck(distributed_copies=1.4, num_seeds=1), NOW + 1800, seen, APP)
+        self.assertNotIn('short_since', seen)
+        self.assertNotIn("can't finish", r)
+
+    def test_resumed_by_hand_judged_afresh(self):
+        seen = {'parked': NOW - H}
+        dm.decide(self.stuck(distributed_copies=1.2), NOW, seen, APP)
+        self.assertNotIn('parked', seen)
+
+    def test_paused_by_hand_left_alone(self):
+        a, r, _ = dm.decide(self.stuck(state='Paused', distributed_copies=0), NOW, {}, APP)
+        self.assertEqual((a, r), ('keep', 'downloading'))
+
+
 if __name__ == '__main__':
     unittest.main()

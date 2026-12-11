@@ -27,8 +27,10 @@ folders left in downloads/completed, and decides:
                 were all imported from another download after it was grabbed:
                 removed without blocklisting. This also settles a race.
   can't finish  under one full copy in the swarm for a day: replaced (the
-                new release grabbed, this one blocklisted), but only when
-                something better exists; otherwise left alone
+                new release grabbed, this one blocklisted) when something
+                better exists; otherwise paused so it doesn't hold a slot,
+                woken (top of the queue) for an hour every 12 hours in case
+                a seeder is back, and searched for again each time
   leftover      a folder in completed/ that nothing owns or waits for,
                 untouched for a day: deleted
 
@@ -68,6 +70,7 @@ LIMITS = {"no_list_hours": (0.25, 72), "stall_hours": (0.5, 240), "seed_hours": 
           "slow_hours": (1, 720), "slow_grace_hours": (0.5, 48), "protect_pct": (0, 100),
           "protect_hours": (1, 720), "better_seeders": (1, 50), "slow_recheck_hours": (1, 168),
           "incomplete_hours": (1, 720)}
+WAKE = HOUR             # a paused can't-finish torrent runs this long each time it's woken
 WINDOW = 3 * HOUR        # speed: measured over this much downloading time
 MAX_LOOKS = 6            # release searches per pass
 QUEUE_ONLY = 'Release in queue'   # rejections that only say this one is already downloading
@@ -234,6 +237,15 @@ def slow_or_stuck(t, now, seen, label, s=DEFAULTS):
     can't finish. Lidarr's albums are left alone."""
     if label == 'lidarr':
         return 'keep', 'downloading', None
+    parked = seen.get('parked')
+    if parked:
+        if t.get('state') != 'Paused':
+            seen.pop('parked')          # resumed by hand: judge it afresh
+        elif now - parked >= s['slow_recheck_hours'] * HOUR:
+            return 'wake', "can't finish, paused: waking it for an hour in case a seeder is back", None
+        else:
+            return 'keep', (f"paused: can't finish and nothing better; waking it in "
+                            f"{hours(parked + s['slow_recheck_hours'] * HOUR - now)}"), None
     race = seen.get('race')
     if race:
         return 'keep', f"racing the {race['protocol']} release {race['title']}", None
@@ -243,7 +255,12 @@ def slow_or_stuck(t, now, seen, label, s=DEFAULTS):
     short = seen.get('short_since')
     if short and now - short >= s['incomplete_hours'] * HOUR:
         why = f"can't finish: under one full copy available for {hours(now - short)}"
-        return ('look', why, {'why': 'incomplete'}) if again else ('keep', why + later, None)
+        woke = seen.get('woke')
+        if woke and now - woke < WAKE:
+            return 'keep', why + "; woken for an hour in case a seeder is back", None
+        if again:
+            return 'look', why, {'why': 'incomplete'}
+        return 'park', why + "; nothing better: pausing it", None
     est = time_left(t, seen)
     if not est or seen.get('dl_time', 0) < s['slow_grace_hours'] * HOUR:
         return 'keep', 'downloading', None
@@ -621,10 +638,30 @@ class Manager:
                 looks += 1
                 mem['looked'] = now
                 try:
-                    event.update(self._look(apps, t, view, extra['why'], reason, act, mem, s, now))
+                    event.update(self._look(c, apps, t, view, extra['why'], reason, act, mem, s, now))
                 except Exception as e:  # noqa: BLE001
                     event['error'] = f"{type(e).__name__}: {e}"
+                if event['action'] == 'park' and 'error' not in event:
+                    if mem.get('told_park'):
+                        continue    # paused again after a wake: already said so
+                    mem['told_park'] = True
                 data['events'].append(event)
+                continue
+            if action in ('park', 'wake'):
+                if act:
+                    try:
+                        if action == 'park':
+                            self._park(c, t, mem, now)
+                        else:
+                            c.call('core.resume_torrents', [t['hash']])
+                            c.call('core.queue_top', [t['hash']])
+                            mem.pop('parked', None)
+                            mem['woke'] = now
+                    except Exception as e:  # noqa: BLE001
+                        event['error'] = f"{type(e).__name__}: {e}"
+                if 'error' in event or not mem.get(f"told_{action}"):
+                    mem[f"told_{action}"] = True    # every 12 hours would only be noise
+                    data['events'].append(event)
                 continue
             if not act and mem.get('reported') == action:
                 continue    # report-only: note each decision once, not every pass
@@ -641,16 +678,22 @@ class Manager:
             data['events'].append(event)
         data['now'] = sorted(current, key=lambda x: (x['action'] == 'keep', x['name'].lower()))
 
-    def _look(self, apps, t, view, why, reason, act, mem, s, now):
+    def _look(self, c, apps, t, view, why, reason, act, mem, s, now):
         """Search the app for a better release than slow or stuck torrent t;
         race it (slow) or replace it (can't finish). Returns event fields."""
         label, recs = t['label'], (view or {}).get('records') or []
         later = f"; looking again in {hours(s['slow_recheck_hours'] * HOUR)}"
         if not recs:
             return {'action': 'slow', 'reason': f"{reason}; its app has no queue entry for it{later}"}
+        mem.pop('woke', None)
         pack = label == 'tv-sonarr' and len({r.get('episodeId') for r in recs}) > 1
         rel = pick_alternative(apps.releases(label, recs[0], pack), t['hash'], [t['name'], recs[0].get('title')],
                                max(t.get('total_seeds', 0), t.get('num_seeds', 0)), pack, s['better_seeders'])
+        if not rel and why == 'incomplete':
+            if act:
+                self._park(c, t, mem, now)
+            return {'action': 'park', 'reason': f"{reason}; nothing better found, so paused; waking it every "
+                                                f"{hours(s['slow_recheck_hours'] * HOUR)} for an hour"}
         if not rel:
             return {'action': 'slow', 'reason': f"{reason}; nothing better found{later}"}
         what = f"{rel['protocol']} release {rel['title']}" + (
@@ -666,6 +709,12 @@ class Manager:
             mem['race'] = {'since': now, 'title': rel['title'], 'protocol': rel['protocol'],
                            'items': sorted({r[key] for r in recs if r.get(key)})}
         return {'action': 'race', 'reason': f"{reason}; racing the {what} against it"}
+
+    @staticmethod
+    def _park(c, t, mem, now):
+        c.call('core.pause_torrents', [t['hash']])
+        mem['parked'] = now
+        mem.pop('woke', None)
 
     def _settle_race(self, apps, h, t, view, mem, now):
         """A slow torrent racing another release. Whichever imports first, the
