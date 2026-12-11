@@ -283,6 +283,16 @@ tr.dl-err td { background: #2c2020; }
 .mu-album .t { font-weight: 600; overflow-wrap: anywhere; }
 .mu-album .muted { font-size: 13px; }
 .mu-why { font-size: 13px; color: var(--muted); }
+.cl-filters { display: grid; gap: 10px; margin-bottom: 12px; max-width: 760px; }
+.cl-filters .mu-search { margin: 0; }
+.cl-list { list-style: none; padding: 0; margin: 0; max-width: 760px; }
+.cl-list > li { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 4px 12px; align-items: center;
+  padding: 9px 0; border-bottom: 1px solid var(--line); }
+.cl-list > li > .cl-edit { grid-column: 1 / -1; margin: 6px 0 4px; }
+.cl-list .t { font-weight: 600; overflow-wrap: anywhere; }
+.cl-tag { font-size: 13px; color: var(--muted); }
+.cl-tag b { font-weight: 600; color: var(--text); }
+.cl-tag.none { color: #f3c77c; }
 .cl-edit { max-width: 640px; padding: 14px 16px; border-radius: 8px; background: var(--panel); margin: 8px 0 16px; }
 .cl-edit fieldset { border: 0; padding: 0; margin: 0 0 12px; }
 .cl-edit legend { font-weight: 600; margin-bottom: 6px; }
@@ -482,15 +492,21 @@ tr.dl-err td { background: #2c2020; }
   <p class="muted">Deletes what's been watched, only from shows and movies you give a rule. Deleted episodes and movies
     are unmonitored in Sonarr or Radarr so they aren't downloaded again.</p>
   <div id="clState"></div>
-  <h2>Give a show or movie a rule</h2>
-  <form id="clSearch" class="mu-search" role="search" autocomplete="off">
-    <input id="clQ" type="search" placeholder="Show or movie" aria-label="Show or movie to look for">
-    <button class="primary" type="submit">Search</button>
-  </form>
-  <div id="clResults" aria-live="polite"></div>
-  <div id="clEdit"></div>
-  <h2>Rules</h2>
-  <div id="clRules"></div>
+  <h2>Your shows and movies</h2>
+  <div class="cl-filters">
+    <div class="seg" role="tablist" aria-label="Which to list">
+      <button role="tab" data-f="recent" aria-selected="true">Recently added</button>
+      <button role="tab" data-f="norule" aria-selected="false">No rule yet</button>
+      <button role="tab" data-f="all" aria-selected="false">All</button>
+      <button role="tab" data-f="rules" aria-selected="false">With a rule</button>
+    </div>
+    <div class="mu-search">
+      <input id="clQ" type="search" placeholder="Filter by title" aria-label="Filter by title" autocomplete="off">
+      <select id="clKind" aria-label="Shows or movies"><option value="">Shows and movies</option>
+        <option value="show">Shows</option><option value="movie">Movies</option></select>
+    </div>
+  </div>
+  <div id="clLib" aria-live="polite"></div>
   <h2>Settings</h2>
   <form id="clForm" class="dl-form" autocomplete="off"></form>
   <h2>What it did</h2>
@@ -2110,77 +2126,110 @@ function drawMusic() {
 // ----------------------------------------------------------------- cleanup --
 let cl = null, clUsers = null;
 
+let clLib = null, clFilter = "recent", clShown = 40;
+
 async function showCleanup() {
   $("clState").innerHTML = `<p class="muted">Loading…</p>`;
-  $("clSearch").onsubmit = e => { e.preventDefault(); guarded(searchCleanup); };
-  [cl, clUsers] = await Promise.all([api("/api/cleanup"), clUsers || api("/api/cleanup/users").then(r => r.users)]);
+  $("clLib").innerHTML = `<p class="muted">Loading your library…</p>`;
+  for (const b of document.querySelectorAll("#cleanView .seg button")) b.onclick = () => {
+    clFilter = b.dataset.f; clShown = 40;
+    for (const x of document.querySelectorAll("#cleanView .seg button")) x.setAttribute("aria-selected", x === b);
+    drawLibrary();
+  };
+  $("clQ").oninput = $("clKind").onchange = () => { clShown = 40; drawLibrary(); };
+  [cl, clUsers, clLib] = await Promise.all([api("/api/cleanup"), clUsers || api("/api/cleanup/users").then(r => r.users),
+                                          api("/api/cleanup/library").then(r => r.items)]);
   drawCleanup();
 }
 
 function ruleText(r) {
   const what = r.kind === "show" ? "episode" : "movie";
+  if (r.type === "keep") return "Keep";
   const base = r.type === "watched" ? `Delete each ${what} once ${r.users.map(u => u.name).join(" and ")} watched it`
-    : r.type === "rolling" ? "Keep the latest season: the one before goes once the next season starts downloading"
+    : r.type === "rolling" ? "Keep the latest season"
     : `Delete it on ${fmtDate(r.deadline)}`;
-  return base + (r.type !== "deadline" && r.deadline ? `; everything left goes on ${fmtDate(r.deadline)}` : "");
+  return base + (r.type !== "deadline" && r.deadline ? `; whatever's left goes ${fmtDate(r.deadline)}` : "");
 }
 function fmtDate(d) { return new Date(d + "T12:00").toLocaleDateString(undefined, {month: "short", day: "numeric", year: "numeric"}); }
-
-async function searchCleanup() {
-  const q = $("clQ").value.trim();
-  if (q.length < 2) return;
-  $("clResults").innerHTML = `<p class="muted">Looking…</p>`;
-  const found = (await api("/api/cleanup/search?q=" + encodeURIComponent(q))).results;
-  if (!found.length) { $("clResults").innerHTML = `<p class="muted">Nothing in Plex called “${esc(q)}”.</p>`; return; }
-  $("clResults").innerHTML = `<ul class="plainlist">${found.map((t, i) => `<li><b>${esc(t.title)}</b>
-    <span class="muted">${t.year ? esc(t.year) + " · " : ""}${t.kind === "show" ? "show" : "movie"}${t.rule ? " · has a rule" : ""}</span>
-    <button data-i="${i}">${t.rule ? "Change rule" : "Set a rule"}</button></li>`).join("")}</ul>`;
-  for (const b of $("clResults").querySelectorAll("button[data-i]")) b.onclick = () => {
-    const t = found[+b.dataset.i];
-    editRule(t.rule || {key: t.key, kind: t.kind, title: t.title, year: t.year, type: "watched", users: [], deadline: null}, !t.rule);
-  };
+function ago(ts) {
+  const days = Math.floor((Date.now() / 1000 - ts) / 86400);
+  return days < 1 ? "today" : days < 2 ? "yesterday" : days < 60 ? `${days} days ago`
+    : new Date(ts * 1000).toLocaleDateString(undefined, {month: "short", year: "numeric"});
 }
 
-function editRule(r, isNew) {
+function drawLibrary() {
+  if (!clLib) return;
+  const rules = Object.fromEntries(cl.rules.map(r => [r.key, r]));
+  const q = $("clQ").value.trim().toLowerCase(), kind = $("clKind").value;
+  let items = clLib.map(t => ({...t, rule: rules[t.key] || null}))
+    .filter(t => (!kind || t.kind === kind) && (!q || t.title.toLowerCase().includes(q)));
+  if (clFilter === "norule") items = items.filter(t => !t.rule);
+  if (clFilter === "rules") items = items.filter(t => t.rule);
+  if (clFilter === "recent") items.sort((a, b) => b.added - a.added);
+  else items.sort((a, b) => a.title.localeCompare(b.title, undefined, {sensitivity: "base"}) || (a.year || 0) - (b.year || 0));
+  const total = items.length;
+  items = items.slice(0, clShown);
+  const none = {recent: "Nothing matches.", norule: "Every show and movie has a rule.", all: "Nothing matches.",
+                rules: "No rules yet, so nothing is deleted."}[clFilter];
+  $("clLib").innerHTML = !total ? `<p class="muted">${none}</p>` : `<ul class="cl-list">${items.map((t, i) => `<li data-i="${i}">
+      <div><div class="t">${esc(t.title)}${t.year && !t.title.includes(`(${t.year})`) ? ` <span class="muted">(${esc(t.year)})</span>` : ""}</div>
+        <div class="cl-tag">${t.kind === "show" ? `Show${t.episodes ? `, ${plural(t.episodes, "episode")}` : ""}` : "Movie"} ·
+          ${t.episode ? `${esc(t.episode)} added ${ago(t.added)}` : `added ${ago(t.added)}`}</div>
+        <div class="cl-tag${t.rule ? "" : " none"}">${t.rule ? `<b>${esc(ruleText(t.rule))}</b>${t.rule.status ? ` · ${esc(t.rule.status)}` : ""}` : "No rule"}</div></div>
+      <button data-i="${i}">${t.rule ? "Change" : "Set a rule"}</button></li>`).join("")}</ul>` +
+    (total > items.length ? `<div class="bar"><button id="clMore" class="quiet">Show more (${total - items.length} left)</button></div>` : "");
+  for (const b of $("clLib").querySelectorAll("button[data-i]")) b.onclick = () => {
+    const t = items[+b.dataset.i];
+    editRule(t.rule || {key: t.key, kind: t.kind, title: t.title, year: t.year, type: "", users: [], deadline: null},
+             !t.rule, b.closest("li"));
+  };
+  if ($("clMore")) $("clMore").onclick = () => { clShown += 40; drawLibrary(); };
+}
+
+function editRule(r, isNew, row) {
+  document.querySelector("#clLib .cl-edit")?.remove();
   const mine = new Set((r.users || []).map(u => String(u.id)));
-  const types = [["watched", `Delete each ${r.kind === "show" ? "episode" : "movie"} once it's been watched by…`]]
+  const types = [["keep", "Keep it: nothing is deleted"],
+                 ["watched", `Delete each ${r.kind === "show" ? "episode" : "movie"} once it's been watched by…`]]
     .concat(r.kind === "show" ? [["rolling", "Keep the latest season: delete a season once the next one has its first episodes"]] : [])
     .concat([["deadline", "Only a date: delete it then"]]);
-  $("clEdit").innerHTML = `<form class="cl-edit" id="clRuleForm" autocomplete="off">
-    <h3 style="margin-top:0">${esc(r.title)}${r.year ? ` <span class="muted">(${esc(r.year)})</span>` : ""}</h3>
-    <fieldset class="radios"><legend>What happens</legend>${types.map(([v, t]) =>
-      `<label><input type="radio" name="type" value="${v}" ${r.type === v ? "checked" : ""}> ${esc(t)}</label>`).join("")}</fieldset>
-    <fieldset id="clWho"><legend>Who has to watch it</legend><div class="cl-users">${clUsers.map(u =>
+  const box = document.createElement("form");
+  box.className = "cl-edit"; box.autocomplete = "off";
+  box.innerHTML = `<fieldset class="radios"><legend>${esc(r.title)}: what happens</legend>${types.map(([v, t]) =>
+      `<label><input type="radio" name="type" value="${v}" ${r.type === v ? "checked" : ""} required> ${esc(t)}</label>`).join("")}</fieldset>
+    <fieldset class="clWho"><legend>Who has to watch it</legend><div class="cl-users">${[...clUsers].sort((a, b) => mine.has(String(b.id)) - mine.has(String(a.id))).map(u =>
       `<label><input type="checkbox" name="user" value="${esc(u.id)}" ${mine.has(String(u.id)) ? "checked" : ""}> ${esc(u.name)}</label>`).join("")}</div>
       <p class="muted" style="margin:6px 0 0">Everyone ticked has to have watched it. Plays on the TV channels don't count.</p></fieldset>
-    <fieldset><legend id="clDateHead">Delete whatever is left on this date (optional)</legend>
-      <input type="date" name="deadline" value="${esc(r.deadline || "")}" aria-labelledby="clDateHead"></fieldset>
+    <fieldset class="clDate"><legend>Delete whatever is left on this date (optional)</legend>
+      <input type="date" name="deadline" value="${esc(r.deadline || "")}" aria-label="Date"></fieldset>
     <div class="bar"><button class="primary" type="submit">Save rule</button>
-      ${isNew ? "" : `<button type="button" class="del" id="clDrop">Remove rule</button>`}
-      <button type="button" class="quiet" id="clCancel">Cancel</button></div></form>`;
-  const f = $("clRuleForm");
+      ${isNew ? "" : `<button type="button" class="del clDrop">Remove rule</button>`}
+      <button type="button" class="quiet clCancel">Cancel</button></div>`;
+  row.append(box);
   const sync = () => {
-    const t = f.querySelector("input[name=type]:checked")?.value;
-    $("clWho").hidden = t !== "watched";
-    $("clDateHead").textContent = t === "deadline" ? "Delete it on this date" : "Delete whatever is left on this date (optional)";
+    const t = box.querySelector("input[name=type]:checked")?.value;
+    box.querySelector(".clWho").hidden = t !== "watched";
+    box.querySelector(".clDate").hidden = !t || t === "keep";
+    box.querySelector(".clDate legend").textContent = t === "deadline" ? "Delete it on this date" : "Delete whatever is left on this date (optional)";
   };
-  for (const i of f.querySelectorAll("input[name=type]")) i.onchange = sync;
+  for (const i of box.querySelectorAll("input[name=type]")) i.onchange = sync;
   sync();
-  $("clCancel").onclick = () => { $("clEdit").innerHTML = ""; };
-  if ($("clDrop")) $("clDrop").onclick = () => guarded(async () => {
-    if (!await ask("Remove this rule?", `Nothing more is deleted from <b>${esc(r.title)}</b>.`, "Remove rule")) return;
-    cl = await api("/api/cleanup/rule", {key: r.key, rule: null}); $("clEdit").innerHTML = ""; drawCleanup(); msg("Rule removed.");
-  });
-  f.onsubmit = e => {
+  box.querySelector(".clCancel").onclick = () => box.remove();
+  box.querySelector(".clDrop")?.addEventListener("click", () => guarded(async () => {
+    if (!await ask("Remove this rule?", `<b>${esc(r.title)}</b> goes back to having no rule: nothing is deleted from it.`, "Remove rule")) return;
+    cl = await api("/api/cleanup/rule", {key: r.key, rule: null}); drawCleanup(); msg("Rule removed.");
+  }));
+  box.onsubmit = e => {
     e.preventDefault();
-    const fd = new FormData(f);
+    const fd = new FormData(box);
     const rule = {type: fd.get("type"), users: fd.getAll("user"), deadline: fd.get("deadline") || null};
     guarded(async () => {
-      cl = await api("/api/cleanup/rule", {key: r.key, rule});
-      $("clEdit").innerHTML = ""; $("clResults").innerHTML = ""; drawCleanup(); msg("Rule saved. It's checked within the hour.");
+      cl = await api("/api/cleanup/rule", {key: r.key, rule}); drawCleanup();
+      msg(rule.type === "keep" ? "Kept." : "Rule saved. It's checked within the hour.");
     });
   };
-  $("clEdit").scrollIntoView({block: "nearest"});
+  box.querySelector("input[name=type]:checked, input[name=type]").focus({preventScroll: true});
+  box.scrollIntoView({block: "nearest"});
 }
 
 function drawCleanup() {
@@ -2198,12 +2247,7 @@ function drawCleanup() {
         cl.result.error ? "err" : "ok");
   });
 
-  $("clRules").innerHTML = d.rules.length ? `<ul class="plainlist">${d.rules.map((r, i) => `<li>
-      <b>${esc(r.title)}</b>${r.year ? ` <span class="muted">(${esc(r.year)})</span>` : ""}
-      <button class="quiet" data-i="${i}">Change</button>
-      <div class="mu-why">${esc(ruleText(r))}</div>${r.status ? `<div class="mu-why">${esc(r.status)}</div>` : ""}</li>`).join("")}</ul>`
-    : `<p class="muted">No rules yet, so nothing is deleted. Search above for a show or movie to give it one.</p>`;
-  for (const b of $("clRules").querySelectorAll("button[data-i]")) b.onclick = () => editRule(d.rules[+b.dataset.i], false);
+  drawLibrary();
 
   $("clForm").innerHTML = `
     <div class="radios">

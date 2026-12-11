@@ -8,6 +8,7 @@ Nothing is ever deleted from a title without a rule. A rule is one of:
   rolling   (shows) a season is deleted once the next season has its first
             episodes on disk (default 2, or all of a shorter season); specials stay
   deadline  only a date
+  keep      nothing is deleted: marks it as decided, so it's off the "no rule yet" list
 
 Any rule can have a deadline: on that date whatever is left is deleted and the
 rule is finished.
@@ -35,7 +36,7 @@ import urllib.request
 DAY = 86400
 DEFAULTS = {"on": True, "wait_days": 1, "next_season_eps": 2}
 LIMITS = {"wait_days": (0, 60), "next_season_eps": (1, 10)}
-TYPES = ("watched", "rolling", "deadline")
+TYPES = ("watched", "rolling", "deadline", "keep")
 ARR = {"show": ("sonarr", 8989), "movie": ("radarr", 7878)}
 SECTIONS = {"show": "TV Shows", "movie": "Movies"}
 LOG_KEEP = 300
@@ -231,7 +232,7 @@ class Manager:
         users = [{"id": str(u), "name": names[str(u)]} for u in rule.get("users") or [] if str(u) in names]
         if typ == "watched" and not users:
             raise ValueError("Pick who has to watch it")
-        deadline = rule.get("deadline") or None
+        deadline = (rule.get("deadline") or None) if typ != "keep" else None
         if deadline:
             try:
                 datetime.date.fromisoformat(deadline)
@@ -291,6 +292,29 @@ class Manager:
                 out.append({"key": m["ratingKey"], "kind": kind, "title": m["title"], "year": m.get("year"),
                             "thumb": m.get("thumb"), "rule": rules.get(m["ratingKey"])})
         return {"results": out}
+
+    def library(self):
+        """Every show and movie, with when it (or a show's newest episode) was added
+        and its rule, for the page's list."""
+        rules = self.load()["rules"]
+        secs = self.sections()
+        newest = {}
+        if "show" in secs:
+            for e in self.plex(f"/library/sections/{secs['show']}/all?type=4&sort=addedAt:desc"
+                               "&X-Plex-Container-Start=0&X-Plex-Container-Size=3000").get("Metadata") or []:
+                k = e.get("grandparentRatingKey")
+                if k and k not in newest and e.get("addedAt"):
+                    newest[k] = (e["addedAt"], f"S{e.get('parentIndex') or 0:02d}E{e.get('index') or 0:02d}")
+        out = []
+        for kind, sid in secs.items():
+            for m in self.plex(f"/library/sections/{sid}/all?type={2 if kind == 'show' else 1}").get("Metadata") or []:
+                added, ep = m.get("addedAt") or 0, None
+                if m["ratingKey"] in newest and newest[m["ratingKey"]][0] > added + DAY:
+                    added, ep = newest[m["ratingKey"]]
+                out.append({"key": m["ratingKey"], "kind": kind, "title": m["title"], "year": m.get("year"),
+                            "added": added, "episode": ep, "episodes": m.get("leafCount"),
+                            "rule": rules.get(m["ratingKey"])})
+        return {"items": out}
 
     def tunarr_devices(self):
         return {d["id"] for d in self.plex("/devices").get("Device", [])
@@ -381,6 +405,8 @@ class Manager:
 
     def _one(self, data, rule, hist, names, now, settings, act, arr_cache, playing_eps, playing_movie):
         """Check one rule; delete what's due. Returns (files deleted, status line)."""
+        if rule["type"] == "keep":
+            return 0, None
         arr = self.arr[rule["kind"]]
         item = self.plex_item(rule["key"])
         ids = {g["id"].split("://")[0]: g["id"].split("://")[1] for g in item.get("Guid") or []}
@@ -467,7 +493,8 @@ def describe(rule):
                " and ".join(u["name"] for u in rule["users"])
     elif rule["type"] == "rolling":
         text = "keep the latest season"
+    elif rule["type"] == "keep":
+        return "keep"
     else:
-        text = "delete on " + rule["deadline"]
-        return text
+        return "delete on " + rule["deadline"]
     return text + (f", everything left by {rule['deadline']}" if rule.get("deadline") else "")

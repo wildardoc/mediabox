@@ -291,6 +291,10 @@ with no rule is never touched. Each rule is one of:
 - **Keep the latest season**: a season is deleted once the next one has its first episodes on disk
   (default 2). Specials stay.
 - **Only a date**: deleted on that day. Any rule can also have a date, when whatever is left goes.
+- **Keep**: nothing is deleted; it just marks the title as decided.
+
+The page lists every show and movie: **Recently added** first (a show counts as added when a new
+episode arrives), or **No rule yet**, **All** and **With a rule**, filtered by title or shows/movies.
 
 Files are deleted through Sonarr/Radarr, and the episode, season or movie is unmonitored there so it
 isn't downloaded again. Nothing being played (Tunarr included) is deleted. Plex rescans the folder,

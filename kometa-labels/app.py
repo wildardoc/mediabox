@@ -2100,6 +2100,7 @@ class Handler(BaseHTTPRequestHandler):
             "/api/cleanup": CLEANUP.view,
             "/api/cleanup/search": lambda: CLEANUP.search(q.get("q")),
             "/api/cleanup/users": lambda: {"users": CLEANUP.users()},
+            "/api/cleanup/library": CLEANUP.library,
         }
         if path in routes:
             return self.handle_safely(routes[path])
