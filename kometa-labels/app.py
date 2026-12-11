@@ -51,6 +51,7 @@ import yaml
 from plexapi.server import PlexServer
 
 import channels
+import cleanup
 import downloads
 import music
 import playlists
@@ -1912,6 +1913,39 @@ def _music_forever():
         time.sleep(3600)
 
 
+# ----------------------------------------------------------------- cleanup --
+# Deletes what's been watched, by the rule set on each title (cleanup.py).
+# The test copy only records what it would delete.
+CLEANUP = cleanup.Manager(CONFIG, PLEX_URL, PLEX_TOKEN, os.environ.get("ARR_HOST", "127.0.0.1"),
+                          os.environ.get("ARR_CONFIGS", "/import/arr"), preview=PREVIEW)
+
+
+def cleanup_run():
+    result = CLEANUP.run()
+    if result["deleted"]:
+        print(f"Cleanup: deleted {result['deleted']} file(s)", flush=True)
+        # Plex drops them with its scan; then the channels' copies are refreshed
+        # so Tunarr doesn't try to play a deleted file
+        def recopy():
+            time.sleep(120)
+            try:
+                run_jobs()
+            except Exception as e:  # noqa: BLE001
+                print(f"Channel jobs after cleanup: {e}", flush=True)
+        threading.Thread(target=recopy, daemon=True).start()
+    return {**CLEANUP.view(), "result": result}
+
+
+def _cleanup_forever():
+    time.sleep(600)
+    while True:
+        try:
+            cleanup_run()
+        except Exception as e:  # noqa: BLE001
+            print(f"Cleanup failed: {type(e).__name__}: {e}", flush=True)
+        time.sleep(3600)
+
+
 def delete_test_playlists():
     if not PREVIEW:
         raise ValueError("Only the test copy deletes test playlists")
@@ -1998,7 +2032,7 @@ PREVIEW_ALLOWED = {"/api/channels/import", "/api/channels/playlists/build", "/ap
                    "/api/channels/save", "/api/channels/apply-one", "/api/channels/delete", "/api/channels/logo",
                    "/api/channels/contents", "/api/downloads/settings", "/api/downloads/run",
                    "/api/music/settings", "/api/music/preview", "/api/music/run", "/api/music/album",
-                   "/api/music/mix"}
+                   "/api/music/mix", "/api/cleanup/settings", "/api/cleanup/rule", "/api/cleanup/run"}
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -2063,6 +2097,9 @@ class Handler(BaseHTTPRequestHandler):
             "/api/downloads": downloads_view,
             "/api/music": MUSIC.view,
             "/api/music/search": lambda: MUSIC.search(q.get("q")),
+            "/api/cleanup": CLEANUP.view,
+            "/api/cleanup/search": lambda: CLEANUP.search(q.get("q")),
+            "/api/cleanup/users": lambda: {"users": CLEANUP.users()},
         }
         if path in routes:
             return self.handle_safely(routes[path])
@@ -2105,6 +2142,9 @@ class Handler(BaseHTTPRequestHandler):
             "/api/music/run": lambda: MUSIC.run(),
             "/api/music/album": lambda: MUSIC.add_album(body.get("id")),
             "/api/music/mix": MUSIC.build_mix,
+            "/api/cleanup/settings": lambda: CLEANUP.save_settings(body.get("settings") or {}),
+            "/api/cleanup/rule": lambda: CLEANUP.set_rule(body.get("key"), body.get("rule")),
+            "/api/cleanup/run": cleanup_run,
         }
         path = urlparse(self.path).path
         if PREVIEW and path in routes and path not in PREVIEW_ALLOWED:
@@ -2130,6 +2170,7 @@ def main():
     threading.Thread(target=_jobs_forever, daemon=True).start()
     threading.Thread(target=_downloads_forever, daemon=True).start()
     threading.Thread(target=_music_forever, daemon=True).start()
+    threading.Thread(target=_cleanup_forever, daemon=True).start()
     print(f"Plex Channel Creator on port {PORT}{' (PREVIEW: changes nothing)' if PREVIEW else ''}", flush=True)
     ThreadingHTTPServer(("0.0.0.0", PORT), Handler).serve_forever()
 

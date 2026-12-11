@@ -283,6 +283,11 @@ tr.dl-err td { background: #2c2020; }
 .mu-album .t { font-weight: 600; overflow-wrap: anywhere; }
 .mu-album .muted { font-size: 13px; }
 .mu-why { font-size: 13px; color: var(--muted); }
+.cl-edit { max-width: 640px; padding: 14px 16px; border-radius: 8px; background: var(--panel); margin: 8px 0 16px; }
+.cl-edit fieldset { border: 0; padding: 0; margin: 0 0 12px; }
+.cl-edit legend { font-weight: 600; margin-bottom: 6px; }
+.cl-edit .radios label, .cl-users label { display: block; margin: 4px 0; }
+.cl-users { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 2px 12px; }
 .plainlist { list-style: none; padding: 0; margin: 0 0 12px; display: grid; gap: 8px; max-width: 760px; }
 @media (max-width: 860px) {
   .mu-album { grid-template-columns: 48px minmax(0, 1fr); }
@@ -424,7 +429,8 @@ tr.dl-err td { background: #2c2020; }
   <div id="moreNav"></div>
   <ul class="nav" style="margin-top:12px"><li><button class="plain" data-key="activity:" onclick="go('activity:')">Activity</button></li>
     <li><button class="plain" data-key="downloads:" onclick="go('downloads:')">Downloads</button></li>
-    <li><button class="plain" data-key="music:" onclick="go('music:')">Music</button></li></ul>
+    <li><button class="plain" data-key="music:" onclick="go('music:')">Music</button></li>
+    <li><button class="plain" data-key="cleanup:" onclick="go('cleanup:')">Cleanup</button></li></ul>
   <div class="rail-foot" id="railFoot"></div>
 </nav>
 
@@ -469,6 +475,26 @@ tr.dl-err td { background: #2c2020; }
   <div id="muNext"></div>
   <h3>Added</h3>
   <div id="muAdded"></div>
+</section>
+
+<section id="cleanView" hidden>
+  <h1>Cleanup</h1>
+  <p class="muted">Deletes what's been watched, only from shows and movies you give a rule. Deleted episodes and movies
+    are unmonitored in Sonarr or Radarr so they aren't downloaded again.</p>
+  <div id="clState"></div>
+  <h2>Give a show or movie a rule</h2>
+  <form id="clSearch" class="mu-search" role="search" autocomplete="off">
+    <input id="clQ" type="search" placeholder="Show or movie" aria-label="Show or movie to look for">
+    <button class="primary" type="submit">Search</button>
+  </form>
+  <div id="clResults" aria-live="polite"></div>
+  <div id="clEdit"></div>
+  <h2>Rules</h2>
+  <div id="clRules"></div>
+  <h2>Settings</h2>
+  <form id="clForm" class="dl-form" autocomplete="off"></form>
+  <h2>What it did</h2>
+  <div id="clLog"></div>
 </section>
 
 <section id="listView" hidden>
@@ -725,8 +751,8 @@ function select(value) {
   if (type === "channel") {
     const c = liveOf(+name);
     current = {type, number: +name, name: c ? c.name : name};
-  } else if (["rotation", "activity", "downloads", "music", "new"].includes(type)) {
-    current = {type, name: {rotation: "Holiday rotation", activity: "Activity", downloads: "Downloads", music: "Music",
+  } else if (["rotation", "activity", "downloads", "music", "cleanup", "new"].includes(type)) {
+    current = {type, name: {rotation: "Holiday rotation", activity: "Activity", downloads: "Downloads", music: "Music", cleanup: "Cleanup",
                             new: "New channel"}[type], info: {}};
   } else {
     const info = type === "list" ? overview.lists.find(l => l.name === name)
@@ -756,14 +782,15 @@ async function showCurrent() {
   msg("");
   const c = current;
   const view = c.type === "channel" || c.type === "new" ? "chanView" : c.type === "activity" ? "activityView"
-    : c.type === "downloads" ? "downloadsView" : c.type === "music" ? "musicView" : "listView";
-  for (const v of ["chanView", "activityView", "downloadsView", "musicView", "listView"]) $(v).hidden = v !== view;
+    : c.type === "downloads" ? "downloadsView" : c.type === "music" ? "musicView" : c.type === "cleanup" ? "cleanView" : "listView";
+  for (const v of ["chanView", "activityView", "downloadsView", "musicView", "cleanView", "listView"]) $(v).hidden = v !== view;
   document.title = `${c.type === "channel" ? c.number + " " : ""}${c.name} · Plex Channel Creator`;
   if (view !== "chanView") { draft = null; dirty = false; renderSavebar(); }
   if (view === "chanView") return showChannel();
   if (view === "activityView") return showActivity();
   if (view === "downloadsView") return showDownloads();
   if (view === "musicView") return showMusic();
+  if (view === "cleanView") return showCleanup();
   if (c.type === "rotation") return showRotation();
   $("copyBtn").hidden = false;
   $("title").textContent = c.name;
@@ -2078,6 +2105,130 @@ function drawMusic() {
   $("muAdded").innerHTML = (d.added.length ? `<ul class="plainlist">${d.added.map(row).join("")}</ul>` : `<p class="muted">No artists yet.</p>`) +
     (d.albums.length ? `<h3>Albums</h3><ul class="plainlist">${d.albums.map(a =>
       `<li><b>${esc(a.title)}</b> <span class="muted">${esc(a.artist || "")} · ${when(a.at)}</span></li>`).join("")}</ul>` : "");
+}
+
+// ----------------------------------------------------------------- cleanup --
+let cl = null, clUsers = null;
+
+async function showCleanup() {
+  $("clState").innerHTML = `<p class="muted">Loading…</p>`;
+  $("clSearch").onsubmit = e => { e.preventDefault(); guarded(searchCleanup); };
+  [cl, clUsers] = await Promise.all([api("/api/cleanup"), clUsers || api("/api/cleanup/users").then(r => r.users)]);
+  drawCleanup();
+}
+
+function ruleText(r) {
+  const what = r.kind === "show" ? "episode" : "movie";
+  const base = r.type === "watched" ? `Delete each ${what} once ${r.users.map(u => u.name).join(" and ")} watched it`
+    : r.type === "rolling" ? "Keep the latest season: the one before goes once the next season starts downloading"
+    : `Delete it on ${fmtDate(r.deadline)}`;
+  return base + (r.type !== "deadline" && r.deadline ? `; everything left goes on ${fmtDate(r.deadline)}` : "");
+}
+function fmtDate(d) { return new Date(d + "T12:00").toLocaleDateString(undefined, {month: "short", day: "numeric", year: "numeric"}); }
+
+async function searchCleanup() {
+  const q = $("clQ").value.trim();
+  if (q.length < 2) return;
+  $("clResults").innerHTML = `<p class="muted">Looking…</p>`;
+  const found = (await api("/api/cleanup/search?q=" + encodeURIComponent(q))).results;
+  if (!found.length) { $("clResults").innerHTML = `<p class="muted">Nothing in Plex called “${esc(q)}”.</p>`; return; }
+  $("clResults").innerHTML = `<ul class="plainlist">${found.map((t, i) => `<li><b>${esc(t.title)}</b>
+    <span class="muted">${t.year ? esc(t.year) + " · " : ""}${t.kind === "show" ? "show" : "movie"}${t.rule ? " · has a rule" : ""}</span>
+    <button data-i="${i}">${t.rule ? "Change rule" : "Set a rule"}</button></li>`).join("")}</ul>`;
+  for (const b of $("clResults").querySelectorAll("button[data-i]")) b.onclick = () => {
+    const t = found[+b.dataset.i];
+    editRule(t.rule || {key: t.key, kind: t.kind, title: t.title, year: t.year, type: "watched", users: [], deadline: null}, !t.rule);
+  };
+}
+
+function editRule(r, isNew) {
+  const mine = new Set((r.users || []).map(u => String(u.id)));
+  const types = [["watched", `Delete each ${r.kind === "show" ? "episode" : "movie"} once it's been watched by…`]]
+    .concat(r.kind === "show" ? [["rolling", "Keep the latest season: delete a season once the next one has its first episodes"]] : [])
+    .concat([["deadline", "Only a date: delete it then"]]);
+  $("clEdit").innerHTML = `<form class="cl-edit" id="clRuleForm" autocomplete="off">
+    <h3 style="margin-top:0">${esc(r.title)}${r.year ? ` <span class="muted">(${esc(r.year)})</span>` : ""}</h3>
+    <fieldset class="radios"><legend>What happens</legend>${types.map(([v, t]) =>
+      `<label><input type="radio" name="type" value="${v}" ${r.type === v ? "checked" : ""}> ${esc(t)}</label>`).join("")}</fieldset>
+    <fieldset id="clWho"><legend>Who has to watch it</legend><div class="cl-users">${clUsers.map(u =>
+      `<label><input type="checkbox" name="user" value="${esc(u.id)}" ${mine.has(String(u.id)) ? "checked" : ""}> ${esc(u.name)}</label>`).join("")}</div>
+      <p class="muted" style="margin:6px 0 0">Everyone ticked has to have watched it. Plays on the TV channels don't count.</p></fieldset>
+    <fieldset><legend id="clDateHead">Delete whatever is left on this date (optional)</legend>
+      <input type="date" name="deadline" value="${esc(r.deadline || "")}" aria-labelledby="clDateHead"></fieldset>
+    <div class="bar"><button class="primary" type="submit">Save rule</button>
+      ${isNew ? "" : `<button type="button" class="del" id="clDrop">Remove rule</button>`}
+      <button type="button" class="quiet" id="clCancel">Cancel</button></div></form>`;
+  const f = $("clRuleForm");
+  const sync = () => {
+    const t = f.querySelector("input[name=type]:checked")?.value;
+    $("clWho").hidden = t !== "watched";
+    $("clDateHead").textContent = t === "deadline" ? "Delete it on this date" : "Delete whatever is left on this date (optional)";
+  };
+  for (const i of f.querySelectorAll("input[name=type]")) i.onchange = sync;
+  sync();
+  $("clCancel").onclick = () => { $("clEdit").innerHTML = ""; };
+  if ($("clDrop")) $("clDrop").onclick = () => guarded(async () => {
+    if (!await ask("Remove this rule?", `Nothing more is deleted from <b>${esc(r.title)}</b>.`, "Remove rule")) return;
+    cl = await api("/api/cleanup/rule", {key: r.key, rule: null}); $("clEdit").innerHTML = ""; drawCleanup(); msg("Rule removed.");
+  });
+  f.onsubmit = e => {
+    e.preventDefault();
+    const fd = new FormData(f);
+    const rule = {type: fd.get("type"), users: fd.getAll("user"), deadline: fd.get("deadline") || null};
+    guarded(async () => {
+      cl = await api("/api/cleanup/rule", {key: r.key, rule});
+      $("clEdit").innerHTML = ""; $("clResults").innerHTML = ""; drawCleanup(); msg("Rule saved. It's checked within the hour.");
+    });
+  };
+  $("clEdit").scrollIntoView({block: "nearest"});
+}
+
+function drawCleanup() {
+  const d = cl, s = d.settings;
+  const mode = d.preview ? `<span class="pill wait">Test copy: only notes what it would delete</span>`
+    : s.on ? `<span class="pill on">On: checks every hour</span>` : `<span class="pill wait">Off: only notes what it would delete</span>`;
+  $("clState").innerHTML = `<div class="bar">${mode}<span class="muted">${d.last_run ? `Last checked ${when(d.last_run)}.` : "Not checked yet."}</span>
+      <button id="clNow">Check now</button></div>` +
+    (d.last_error ? `<div class="err"><b>The last check failed:</b> ${esc(d.last_error)}</div>` : "");
+  $("clNow").onclick = () => guarded(async () => {
+    $("clNow").disabled = true; $("clNow").textContent = "Checking…";
+    cl = await api("/api/cleanup/run", {}); drawCleanup();
+    const n = cl.result.deleted;
+    msg(cl.result.error ? "The check failed: see above." : n ? `Deleted ${plural(n, "file")}.` : "Checked: nothing to delete yet.",
+        cl.result.error ? "err" : "ok");
+  });
+
+  $("clRules").innerHTML = d.rules.length ? `<ul class="plainlist">${d.rules.map((r, i) => `<li>
+      <b>${esc(r.title)}</b>${r.year ? ` <span class="muted">(${esc(r.year)})</span>` : ""}
+      <button class="quiet" data-i="${i}">Change</button>
+      <div class="mu-why">${esc(ruleText(r))}</div>${r.status ? `<div class="mu-why">${esc(r.status)}</div>` : ""}</li>`).join("")}</ul>`
+    : `<p class="muted">No rules yet, so nothing is deleted. Search above for a show or movie to give it one.</p>`;
+  for (const b of $("clRules").querySelectorAll("button[data-i]")) b.onclick = () => editRule(d.rules[+b.dataset.i], false);
+
+  $("clForm").innerHTML = `
+    <div class="radios">
+      <label><input type="radio" name="clOn" value="1" ${s.on ? "checked" : ""}> Delete what the rules say</label>
+      <label><input type="radio" name="clOn" value="0" ${s.on ? "" : "checked"}> Don't: only note what would go</label>
+    </div>
+    <div class="dl-rows">
+      <label class="dl-row"><span>Wait after watching</span>
+        <input type="number" name="wait_days" value="${esc(s.wait_days)}" min="${d.limits.wait_days[0]}" max="${d.limits.wait_days[1]}" step="1" required>
+        <span class="muted">days</span></label>
+      <label class="dl-row"><span>Next season starts at</span>
+        <input type="number" name="next_season_eps" value="${esc(s.next_season_eps)}" min="${d.limits.next_season_eps[0]}" max="${d.limits.next_season_eps[1]}" step="1" required>
+        <span class="muted">episodes downloaded</span></label>
+    </div>
+    <div class="bar"><button class="primary" type="submit">Save settings</button></div>`;
+  $("clForm").onsubmit = e => {
+    e.preventDefault();
+    const f = new FormData($("clForm"));
+    const settings = {on: f.get("clOn") === "1", wait_days: f.get("wait_days"), next_season_eps: f.get("next_season_eps")};
+    guarded(async () => { cl = await api("/api/cleanup/settings", {settings}); drawCleanup(); msg("Settings saved."); });
+  };
+
+  $("clLog").innerHTML = d.log.length ? `<ul class="plainlist">${d.log.map(x => `<li><b>${esc(x.title)}</b>
+      <span class="muted">${when(x.at)}</span><div class="mu-why">${esc(x.text)}</div></li>`).join("")}</ul>`
+    : `<p class="muted">Nothing yet.</p>`;
 }
 
 // ---------------------------------------------------------------- startup --

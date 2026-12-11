@@ -283,6 +283,22 @@ already on disk stay, whatever their type.
   liked ones. No Christmas songs, nothing rated under 3 stars, one copy of each song, at most 2-3 songs
   per new artist. **Rebuild now** makes a fresh one; name and size are set on the page.
 
+### **Cleanup (Plex Channel Creator's Cleanup page)**
+Deletes what's been watched, but only from shows and movies given a rule on the page; a title
+with no rule is never touched. Each rule is one of:
+
+- **Watched by…**: each episode (or the movie) is deleted once everyone ticked has watched it,
+  after a wait (default 1 day). Plays through the Tunarr channels don't count.
+- **Keep the latest season**: a season is deleted once the next one has its first episodes on disk
+  (default 2). Specials stay.
+- **Only a date**: deleted on that day. Any rule can also have a date, when whatever is left goes.
+
+Files are deleted through Sonarr/Radarr, and the episode, season or movie is unmonitored there so it
+isn't downloaded again. Nothing being played (Tunarr included) is deleted. Plex rescans the folder,
+and the channels' copies are refreshed. Checks hourly; "What it did" lists every deletion. State:
+`kometa/cleanup.json`. This replaces Maintainerr (its container is still in the compose file but
+unused).
+
 ### **Subtitles (Bazarr)**
 The installer creates the Bazarr container but its settings are made in Bazarr's own page
 (port 6767). Use these settings so it only fetches the subtitles we keep, English only:
