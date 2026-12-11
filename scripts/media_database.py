@@ -206,7 +206,7 @@ class MediaDatabase:
             reasons.append('10bit_needs_conversion')
 
         # Rule 8: nothing above 1080p (the converter always scales 4K down)
-        if entry.get('height', 0) > 1080:
+        if (entry.get('height') or 0) > 1080:
             reasons.append('resolution_downgrade_requested')
 
         # Rule 9: Audio and subtitle tracks (English only, one source track
