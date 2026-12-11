@@ -238,6 +238,11 @@ Transcoder) and by doing its thumbnails, intro/credits detection and loudness an
 2-6 AM maintenance window, not as files arrive. media also caps the ZFS cache at 12 GB
 (`/etc/modprobe.d/zfs-arc.conf`) with `vm.swappiness=10`, so Tunarr and Plex aren't pushed into swap.
 
+Every channel uses the Tunarr stream selection profile **English forced subtitles**: when a program
+has an English forced subtitle (the lines for foreign or alien dialogue), Tunarr burns it into the
+picture; other programs play without subtitles. Plex Channel Creator makes the profile if it's missing
+and puts every channel it creates or updates on it.
+
 Logos uploaded in the app are served to Plex through `TUNARR_LOGO_URL` (a public address that proxies
 Tunarr's `/images/uploads/`), because Plex won't load pictures from a LAN address. To try changes to the
 app without touching the real channels, run `kometa-labels/dev.sh`: a test copy on port 8384 that only

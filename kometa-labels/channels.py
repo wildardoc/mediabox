@@ -391,6 +391,20 @@ class Tunarr:
                 # Several copies of one playlist: use the first
                 self.customs.setdefault(str(cs["syncExternalPlaylistId"]), cs)
         self.channels = call("GET", "/api/channels") or []
+        self._subs_profile = None
+
+    def subs_profile(self):
+        """Id of the stream selection profile every channel uses (made if
+        missing): default audio, English forced subtitles burned in."""
+        if not self._subs_profile:
+            for p in self.call("GET", "/api/stream-selection-profiles") or []:
+                if p.get("name") == SUBS_PROFILE["name"]:
+                    self._subs_profile = p["uuid"]
+                    break
+            else:
+                made = self.call("POST", "/api/stream-selection-profiles", SUBS_PROFILE)
+                self._subs_profile = made["uuid"]
+        return self._subs_profile
 
     def custom_show(self, title, name, sync=False, log=print):
         """(id, item count) of the custom show copying Plex playlist `title`,
@@ -467,6 +481,20 @@ def build_schedule(ch, t, prefix="", log=print):
 # not set": an empty stream, a failed tune).
 STREAM_MODE = "hls"
 
+# Subtitles: Tunarr burns a chosen subtitle into the picture (the stream to
+# Plex can't carry a subtitle track). Only English *forced* ones (foreign or
+# alien dialogue the film means to be read) - programs without one play as is.
+# Since Tunarr 1.x the channel's stream selection profile decides; the old
+# per-channel subtitlesEnabled switch is unused.
+SUBS_PROFILE = {
+    "name": "English forced subtitles",
+    "rules": [{"label": "Forced English subtitles", "condition": "true",
+               "audioAction": {"type": "default"},
+               "subtitleAction": {"type": "by_language", "languages": ["eng"],
+                                  "filterType": "forced", "allowImageBased": True,
+                                  "allowExternal": True, "preferTextBased": False}}],
+}
+
 
 def find_or_create_channel(t, number, name, hidden=False, channel_id=None, log=print):
     """The Tunarr channel for a definition: by its Tunarr id when known (so a
@@ -488,7 +516,7 @@ def find_or_create_channel(t, number, name, hidden=False, channel_id=None, log=p
                offline={"mode": "pic", "picture": "", "soundtrack": ""},
                # Direct: Tunarr passes the (already H.264/AAC) files through
                # instead of re-encoding them; starts in ~1 s, not 10-20 s
-               streamMode=STREAM_MODE)
+               streamMode=STREAM_MODE, streamSelectionProfileId=t.subs_profile())
     created = t.call("POST", "/api/channels", {"type": "new", "channel": new})
     if not (created or {}).get("id"):
         created = next(c for c in t.call("GET", "/api/channels") if c["number"] == number)
@@ -516,7 +544,11 @@ def update_channel(t, live, name, number, logo, hidden, log=print):
     if hidden is not None and bool(full.get("stealth")) != hidden:
         full["stealth"] = hidden
         changed.append("hidden" if hidden else "shown")
+    if full.get("streamSelectionProfileId") != t.subs_profile():
+        full["streamSelectionProfileId"] = t.subs_profile()
+        changed.append("forced subtitles")
     if changed:
+        full = {k: v for k, v in full.items() if k not in ("programs", "sessions", "programCount")}
         t.call("PUT", f"/api/channels/{live['id']}", full)
         live.update(name=name, number=number)
         log(f"  updated: {', '.join(changed)}")
