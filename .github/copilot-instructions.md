@@ -77,7 +77,6 @@ cd scripts && python3 media_update.py --help
 
 **Media & System Management**:
 - **Overseerr** (Port 5055): Media request management interface
-- **Maintainerr** (Port 6246): Plex library cleanup automation
 - **Tautulli** (Port 8181): Plex usage statistics and monitoring
 - **Homer** (Port 80): System dashboard and homepage
 - **Portainer** (Ports 8000/9443): Docker container management interface

@@ -145,7 +145,6 @@ check_service_connectivity() {
     services["portainer"]="9443"
     services["delugevpn"]="8112"
     services["plex"]="32400"
-    services["maintainerr"]="6246"
     
     local healthy_services=0
     local total_services=${#services[@]}

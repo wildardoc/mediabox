@@ -33,7 +33,7 @@ Everything! All containers will start:
 - Usenet (NZBGet)
 - Plex + monitoring
 - Request management (Overseerr)
-- Maintenance tools (Portainer, Maintainerr)
+- Maintenance tools (Portainer)
 
 ### **music** - Music Services
 - **Lidarr** - Music management and automation
@@ -53,7 +53,6 @@ Everything! All containers will start:
 
 ### **maintenance** - System Maintenance
 - **Portainer** - Docker container management
-- **Maintainerr** - Plex library cleanup automation
 
 ## Usage Examples
 
@@ -114,7 +113,6 @@ COMPOSE_PROFILES=core,plex,monitoring
 | **Tautulli** | monitoring, plex, full |
 | **Overseerr** | requests, full |
 | **Portainer** | maintenance, full |
-| **Maintainerr** | maintenance, full |
 
 ## Common Scenarios
 

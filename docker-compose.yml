@@ -138,25 +138,6 @@ services:
       start_period: 40s
 
   # ----------------------------------------
-  # MAINTAINERR - Plex Library Management
-  # ----------------------------------------
-  maintainerr:
-    image: ghcr.io/jorenn92/maintainerr:latest
-    container_name: maintainerr
-    logging: *default-logging
-    user: ${PUID}:${PGID}
-    profiles: ["maintenance", "full"]
-    volumes:
-      - './maintainerr:/opt/data'
-    network_mode: 'bridge'
-    environment:
-      - TZ=${TZ}
-      # - DEBUG=true # uncomment to enable debug logs
-    ports:
-      - '${IP_ADDRESS}:6246:6246'
-    restart: unless-stopped
-
-  # ----------------------------------------
   # NZBGet - Usenet Downloader
   # ----------------------------------------
   nzbget:

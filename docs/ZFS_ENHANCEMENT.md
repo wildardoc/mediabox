@@ -26,7 +26,7 @@ Create ZFS datasets for service directories? (y/n):
 ### 3. Selective Dataset Creation
 - **Content directories**: Always regular directories (for media storage)
 - **Service directories**: ZFS datasets if user chooses (for configurations)
-- **Services included**: delugevpn, homer, lidarr, nzbget, overseerr, portainer, prowlarr, radarr, sonarr, tautulli, maintainerr
+- **Services included**: delugevpn, homer, lidarr, nzbget, overseerr, portainer, prowlarr, radarr, sonarr, tautulli
 
 ### 4. Enhanced make_zfs.sh Script
 - **Input validation**: Checks if service exists and ZFS is available

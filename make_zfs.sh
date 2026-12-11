@@ -12,7 +12,7 @@ if [[ $# -ne 1 ]]; then
     echo ""
     echo "Available services:"
     echo "  delugevpn, homer, lidarr, nzbget, overseerr"
-    echo "  portainer, prowlarr, radarr, sonarr, tautulli, maintainerr"
+    echo "  portainer, prowlarr, radarr, sonarr, tautulli"
     exit 1
 fi
 

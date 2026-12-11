@@ -15,7 +15,6 @@ Your current Mediabox deployment includes:
 * **[Overseerr Media Request Management](https://github.com/sct/overseerr)** ✅
 * **[Homer - Server Home Page](https://github.com/bastienwirtz/homer)** ✅
 * **[Portainer Docker Container Manager](https://portainer.io/)** ✅
-* **[Maintainerr Media Manager](https://maintainerr.info/)** ✅
 * **[Tautulli Plex Media Server Monitor](https://github.com/tautulli/tautulli)** ✅
 * **Plex Channel Creator** - make and edit the live TV channels you watch in Plex, and the lists they play (port 8383) ✅
 * **[Tunarr Live TV Channels](https://github.com/chrisbenincasa/tunarr)** - plays the channels; managed by Plex Channel Creator, not by hand (port 8001) ✅
@@ -171,7 +170,7 @@ Mediabox now supports Docker Compose profiles for resource-efficient deployments
 - **`music`**: Lidarr for music management
 - **`usenet`**: NZBGet for Usenet downloads  
 - **`requests`**: Overseerr for media request management
-- **`maintenance`**: Maintainerr and Portainer for system management
+- **`maintenance`**: Portainer for system management
 
 **Usage Examples:**
 ```bash
@@ -296,8 +295,7 @@ with no rule is never touched. Each rule is one of:
 Files are deleted through Sonarr/Radarr, and the episode, season or movie is unmonitored there so it
 isn't downloaded again. Nothing being played (Tunarr included) is deleted. Plex rescans the folder,
 and the channels' copies are refreshed. Checks hourly; "What it did" lists every deletion. State:
-`kometa/cleanup.json`. This replaces Maintainerr (its container is still in the compose file but
-unused).
+`kometa/cleanup.json`. This replaced Maintainerr, which was removed.
 
 ### **Subtitles (Bazarr)**
 The installer creates the Bazarr container but its settings are made in Bazarr's own page
@@ -445,7 +443,7 @@ docker compose --profile full up -d                    # All services (default)
 - **Music**: `lidarr` (music management)
 - **Usenet**: `nzbget` (Usenet downloads)
 - **Requests**: `overseerr` (media requests)
-- **Maintenance**: `maintainerr`, `portainer` (system management)
+- **Maintenance**: `portainer` (system management)
 
 **Note**: The `mediabox.sh` script uses `docker compose --profile full up -d` for initial deployment. You can customize this after setup.  
 

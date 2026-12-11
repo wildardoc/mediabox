@@ -17,7 +17,6 @@
 
 ✅ **Media Management**:
 - `overseerr` - Media Request Management
-- `maintainerr` - Plex Library Cleanup
 - `tautulli` - Plex Usage Statistics
 
 ✅ **System Management**:
