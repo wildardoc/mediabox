@@ -310,9 +310,11 @@ Each title on the page says which channels play it, and the rule form warns that
 leaves those channels too. A channel source with nothing left in Plex is flagged on the Activity
 page and in the jobs log; remove it from the channel or get the title back.
 
-### **Downloading a season at a time (Cleanup page)**
+### **Downloading a season at a time (Plex Channel Creator's Seasons page)**
 Big blocks of episodes back up the conversion queue, so shows can be fetched a season at a time.
-Each show's form on the Cleanup page has a **Downloading** part:
+The Seasons page lists every show in Sonarr (**Set up**, **Missing seasons**, **All shows**) with
+the seasons on disk and who asked for it in Seerr. Separate from Cleanup's removal rules, each show
+can have:
 
 - **Stay a season ahead of…** chosen people: the first season asked for is fetched first, then
   when anyone ticked starts a season (plays any episode of it), the next season is fetched. Gaps in
@@ -330,7 +332,7 @@ runs again.
 One season at a time for the whole server: the next starts only once the last is downloaded (or
 nothing more turned up after 30 minutes; it's tried again a week later), the conversion queue has
 fewer than 10 normal jobs waiting (library-scan jobs don't count), and Sonarr has no more than the
-set number of episodes downloading (default 0). First seasons go first, then next seasons, gaps,
+set number of episodes downloading (set to 5). First seasons go first, then next seasons, gaps,
 and fill-ins. Checks every 10 minutes. State: `kometa/seasons.json`. The container reads Seerr's
 API key from `overseerr/settings.json` and the queue from the transcode queue folder (read only).
 

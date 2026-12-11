@@ -231,6 +231,43 @@ class Manager:
             self.save(data)
         return self.view()
 
+    def shows_list(self):
+        """Every show in Sonarr, for the Seasons page: what's on disk, who
+        asked for it, and its settings here."""
+        data = self.load()
+        try:
+            asked = self.requesters()
+        except (OSError, ValueError):
+            asked = {}
+        plex = self._plex_shows()
+        rules = self.cleanup.load()["rules"]
+        out = []
+        for s in self.sonarr.call("GET", "series") or []:
+            tvdb = str(s.get("tvdbId") or "")
+            if not tvdb:
+                continue
+            table = {}
+            numbers = [x["seasonNumber"] for x in s.get("seasons") or [] if (x.get("statistics") or {}).get("totalEpisodeCount")]
+            last = max(numbers, default=0)
+            for x in s.get("seasons") or []:
+                n, st = x["seasonNumber"], x.get("statistics") or {}
+                # Sonarr only dates monitored seasons: any season before the last has aired
+                aired = st.get("previousAiring") or (st.get("totalEpisodeCount") and (n < last or s.get("status") == "ended"))
+                if n < 1 or not aired:
+                    continue
+                need = st.get("episodeCount", 0) if x.get("monitored") else st.get("totalEpisodeCount", 0)
+                have = st.get("episodeFileCount", 0)
+                table[n] = {"aired": max(need, have, 1), "have": have, "missing": [1] if have < need or not have else []}
+            cfg = data["shows"].get(tvdb, {})
+            rule = rules.get(plex.get(tvdb)) or {}
+            out.append({"tvdb": tvdb, "title": s["title"], "year": s.get("year"), "ended": s.get("status") == "ended",
+                        "seasons": len(table), "complete": seasons_text(table),
+                        "incomplete": sorted(n for n, t in table.items() if t["missing"]),
+                        "requested_by": asked.get(tvdb, []), "people": cfg.get("people"),
+                        "ahead": bool(cfg.get("ahead")), "fill": bool(cfg.get("fill")), "status": cfg.get("status"),
+                        "rule": rule.get("type"), "added": _ts(s.get("added"))})
+        return {"shows": sorted(out, key=lambda x: x["title"].lower())}
+
     # -- outside
     def requesters(self):
         """{tvdb id: [{id, name}]}: who asked for each show in Seerr, as Plex accounts."""

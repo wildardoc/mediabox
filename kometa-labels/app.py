@@ -2265,6 +2265,7 @@ class Handler(BaseHTTPRequestHandler):
             "/api/cleanup/users": lambda: {"users": CLEANUP.users()},
             "/api/cleanup/library": cleanup_library,
             "/api/seasons": SEASONS.view,
+            "/api/seasons/shows": SEASONS.shows_list,
         }
         if path in routes:
             return self.handle_safely(routes[path])
