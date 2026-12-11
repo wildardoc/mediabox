@@ -60,7 +60,12 @@ class FillTest(unittest.TestCase):
     def test_fill_takes_the_earliest_missing_season(self):
         t = show({1: (5, 5, True, True), 2: (5, 0, False, True), 3: (5, 0, False, True)})
         w = plan(t, ahead=False, fill=True)
-        self.assertEqual([(x["season"], x["kind"]) for x in w], [(2, "fill")])
+        self.assertEqual([(x["season"], x["kind"]) for x in w][0], (2, "fill"))
+
+    def test_fill_moves_past_a_season_that_couldnt_be_found(self):
+        t = show({1: (5, 5, True, True), 2: (5, 4, True, True), 3: (5, 0, False, True)})
+        w = plan(t, ahead=False, fill=True, tried={"2": NOW - 3600})
+        self.assertEqual([(x["season"], x["kind"]) for x in w], [(3, "fill")])
 
     def test_no_fill_with_a_delete_rule(self):
         t = show({1: (5, 0, False, True), 2: (5, 5, True, True)})

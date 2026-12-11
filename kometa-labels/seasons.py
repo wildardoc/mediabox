@@ -121,10 +121,10 @@ def plan_show(cfg, table, watched, tried, cleanup_type, now):
             add(s + 1, "next", f"{name} started season {s}", True)
             add(s, "gap", f"{name} is in season {s}", False)
     if cfg.get("fill") and cleanup_type in (None, "keep"):
+        # every missing season: the earliest that isn't waiting (tried, or downloading) goes first
         for s in aired:
             if table[s]["missing"]:
                 add(s, "fill", f"filling in season {s}", True)
-                break
     out = [w for w in want.values() if now - tried.get(str(w["season"]), 0) >= RETRY]
     return sorted(out, key=lambda w: (PRIORITY[w["kind"]], w["season"]))
 
