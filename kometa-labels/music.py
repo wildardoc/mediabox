@@ -13,13 +13,21 @@ are added with only their latest album monitored, plus anything they release
 from now on. Each addition is listed with the artists it came from; one you
 remove from Lidarr is never suggested again.
 
+Discover Mix (a Plexamp playlist, rebuilt nightly): about half songs you rated
+4-5 stars, the rest songs you've never played by your favourite artists and
+artists like them already in the library, and popular songs from albums added
+in the last 60 days; one copy of each song, new ones spread among the liked,
+no Christmas music.
+
 Albums: Lidarr's album search. Adding one adds its artist with nothing else
 monitored (no back catalogue, no new releases), so you get just that album.
 """
 
 import json
+import datetime
 import math
 import os
+import random
 import re
 import threading
 import time
@@ -28,9 +36,14 @@ import urllib.parse
 import urllib.request
 
 DAY = 86400
-DEFAULTS = {"on": True, "per_week": 5, "genre": "country"}
+DEFAULTS = {"on": True, "per_week": 5, "genre": "country",
+            "mix_on": True, "mix_name": "Discover Mix", "mix_size": 100}
 LOOKUPS = 100                 # suggestions checked for genre per pass
-LIMITS = {"per_week": (0, 25)}
+LIMITS = {"per_week": (0, 25), "mix_size": (20, 500)}
+MIX_SHARES = (0.5, 0.3, 0.2)  # liked, unheard by similar artists, new albums
+NEW_ALBUM_DAYS = 60
+CHRISTMAS = re.compile(r"christmas|xmas|holiday|santa|jingle|noel|sleigh|rudolph|mistletoe|navidad|"
+                       r"silent night|winter wonderland|let it snow|frosty|feliz", re.I)
 SEEDS = 30                    # your artists used as starting points
 SIMILAR = 30                  # suggestions read per starting point
 HISTORY_DAYS = 365
@@ -82,6 +95,68 @@ def in_genre(genres, genre):
     """Whether genre is among an artist's top three (Lidarr's order)."""
     g = (genre or "").strip().casefold()
     return not g or any(g in x.casefold() for x in (genres or [])[:3])
+
+
+def song_key(t):
+    """Same song on several albums (compilations, deluxe editions): one key."""
+    title = re.sub(r"\s*[\(\[].*?[\)\]]", "", t.get("title") or "")
+    return norm(t.get("originalTitle") or t.get("grandparentTitle")), norm(title)
+
+
+def is_christmas(t):
+    return bool(CHRISTMAS.search(f"{t.get('title', '')} {t.get('parentTitle', '')}"))
+
+
+def pick_mix(tracks, similar_artists, size, now, rng):
+    """tracks: Plex track dicts; similar_artists: {norm(name): weight} for your
+    favourites and artists like them. Returns ratingKeys in play order."""
+    seen, liked, unheard, fresh = set(), [], [], []
+    for t in sorted(tracks, key=lambda t: -(t.get("ratingCount") or 0)):
+        if is_christmas(t) or (t.get("userRating") or 0) and t["userRating"] < 6:
+            continue          # Christmas has its own playlists; 1-2 stars: not wanted
+        k = song_key(t)
+        if k in seen:
+            continue
+        seen.add(k)
+        artist = k[0]
+        if (t.get("userRating") or 0) >= 8:
+            liked.append(t)
+        elif not t.get("viewCount") and now - t.get("addedAt", 0) < NEW_ALBUM_DAYS * DAY:
+            fresh.append(t)
+        elif not t.get("viewCount") and artist in similar_artists:
+            unheard.append(t)
+
+    def per_artist(pool, n, limit, weight=None):
+        out, count = [], {}
+        if weight:   # better-matched artists first, then each artist's popular songs
+            pool = sorted(pool, key=lambda t: -weight.get(song_key(t)[0], 0))
+        for t in pool:
+            a = song_key(t)[0]
+            if count.get(a, 0) < limit:
+                out.append(t)
+                count[a] = count.get(a, 0) + 1
+            if len(out) >= n:
+                break
+        return out
+
+    n_new = round(size * MIX_SHARES[2])
+    new = per_artist(fresh, n_new, 3)
+    n_unheard = size - round(size * MIX_SHARES[0]) - len(new)
+    picks_u = per_artist(unheard, n_unheard * 3, 2, similar_artists)
+    rng.shuffle(picks_u)
+    others = new + picks_u[:n_unheard]
+    rng.shuffle(liked)
+    mine = liked[:size - len(others)]
+    # Spread the new ones evenly among the liked
+    out, step = [], (len(mine) + 1) / (len(others) + 1) if others else 0
+    i = 0
+    for j, t in enumerate(mine):
+        while i < len(others) and (i + 1) * step <= j + 1:
+            out.append(others[i])
+            i += 1
+        out.append(t)
+    out += others[i:]
+    return [t["ratingKey"] for t in out], {"liked": len(mine), "unheard": len(others) - len(new), "new": len(new)}
 
 
 def fits_albums_profile(album):
@@ -155,6 +230,22 @@ class Manager:
             s = dict(data["settings"])
             if "on" in new:
                 s["on"] = bool(new["on"])
+            if "mix_on" in new:
+                s["mix_on"] = bool(new["mix_on"])
+            if "mix_name" in new:
+                name = str(new["mix_name"] or "").strip()[:60]
+                if not name:
+                    raise ValueError("The playlist needs a name")
+                s["mix_name"] = name
+            if new.get("mix_size") not in (None, ""):
+                try:
+                    v = int(new["mix_size"])
+                except (TypeError, ValueError):
+                    raise ValueError("Songs in the playlist must be a whole number")
+                lo, hi = LIMITS["mix_size"]
+                if not lo <= v <= hi:
+                    raise ValueError(f"Songs in the playlist must be between {lo} and {hi}")
+                s["mix_size"] = v
             if "genre" in new:
                 s["genre"] = str(new["genre"] or "").strip()[:40]
             if new.get("per_week") not in (None, ""):
@@ -176,19 +267,24 @@ class Manager:
                 "last_run": data.get("last_run"), "last_error": data.get("last_error"),
                 "next": data.get("next", []), "added": data["added"][-60:][::-1],
                 "albums": data["albums"][-30:][::-1], "seeds": data.get("seeds", []),
-                "next_run": (data["last_run"] + 7 * DAY) if data.get("last_run") else None}
+                "next_run": (data["last_run"] + 7 * DAY) if data.get("last_run") else None,
+                "mix": data.get("mix")}
 
     # -- what you listen to
-    def plex(self, path):
+    def plex(self, path, method="GET"):
         sep = "&" if "?" in path else "?"
-        req = urllib.request.Request(f"{self.plex_url}{path}{sep}X-Plex-Token={self.plex_token}",
+        req = urllib.request.Request(f"{self.plex_url}{path}{sep}X-Plex-Token={self.plex_token}", method=method,
                                      headers={"Accept": "application/json"})
-        with urllib.request.urlopen(req, timeout=120) as r:
-            return json.load(r)["MediaContainer"]
+        with urllib.request.urlopen(req, timeout=300) as r:
+            raw = r.read()
+        return (json.loads(raw).get("MediaContainer") or {}) if raw else {}
+
+    def music_sections(self):
+        return [d["key"] for d in self.plex("/library/sections").get("Directory", []) if d["type"] == "artist"]
 
     def listening(self):
         """({artist: plays in the last year}, {artist: tracks rated 4-5 stars})."""
-        sections = [d["key"] for d in self.plex("/library/sections").get("Directory", []) if d["type"] == "artist"]
+        sections = self.music_sections()
         plays, liked = {}, {}
         since = int(time.time() - HISTORY_DAYS * DAY)
         for key in sections:
@@ -243,6 +339,14 @@ class Manager:
                 similar[m] = []
             time.sleep(0.5)
         data["seeds"] = [n for n, _ in sorted(seeds.values(), key=lambda s: -s[1])]
+        # Your favourites and the library artists most like them, for the mix
+        library = {a["foreignArtistId"]: a for a in artists}
+        alike = {norm(n): w for n, w in seeds.values()}
+        for score, m, n, _ in rank_candidates(seeds, similar, set(), set()):
+            if m in library and in_genre(library[m].get("genres"), genre):
+                alike.setdefault(norm(library[m]["artistName"]), score)
+        data["alike"] = alike
+        data["alike_at"] = time.time()
         ranked = rank_candidates(seeds, similar, have, never)
         if not genre:
             return ranked
@@ -298,6 +402,54 @@ class Manager:
                 data["last_error"] = None
             except Exception as e:  # noqa: BLE001
                 data["last_error"] = f"{type(e).__name__}: {e}"
+            self.save(data)
+            return self.view()
+        finally:
+            self.lock.release()
+
+    # -- the Discover Mix playlist
+    def mix_due(self, now=None):
+        """Once a day, after 4 AM (Plex's own maintenance is 2-6, but this is light)."""
+        data = self.load()
+        if not data["settings"]["mix_on"] or self.preview:
+            return False
+        now = datetime.datetime.fromtimestamp(now or time.time())
+        last = (data.get("mix") or {}).get("at")
+        return now.hour >= 4 and (not last or datetime.datetime.fromtimestamp(last).date() < now.date())
+
+    def write_playlist(self, title, keys):
+        mid = self.plex("/")["machineIdentifier"]
+        uri = urllib.parse.quote(f"server://{mid}/com.plexapp.plugins.library/library/metadata/{','.join(keys)}")
+        mine = [p for p in self.plex("/playlists?playlistType=audio").get("Metadata", [])
+                if p.get("title") == title and not p.get("smart")]
+        if mine:
+            pid = mine[0]["ratingKey"]       # same playlist (keeps its place in Plexamp), new songs
+            self.plex(f"/playlists/{pid}/items", "DELETE")
+            self.plex(f"/playlists/{pid}/items?uri={uri}", "PUT")
+        else:
+            self.plex(f"/playlists?type=audio&smart=0&title={urllib.parse.quote(title)}&uri={uri}", "POST")
+
+    def build_mix(self):
+        if not self.lock.acquire(blocking=False):
+            raise ValueError("Already busy with the music")
+        try:
+            data = self.load()
+            s = data["settings"]
+            try:
+                if not data.get("alike") or time.time() - data.get("alike_at", 0) > 7 * DAY:
+                    self.suggest(self.lidarr(), data)         # works out who's alike
+                tracks = []
+                for key in self.music_sections():
+                    tracks += self.plex(f"/library/sections/{key}/all?type=10").get("Metadata", [])
+                keys, counts = pick_mix(tracks, data["alike"], int(s["mix_size"]), time.time(), random.Random())
+                if not keys:
+                    raise ValueError("No songs to put in it (rate some songs in Plexamp)")
+                if not self.preview:
+                    self.write_playlist(s["mix_name"], keys)
+                data["mix"] = {"at": time.time(), "name": s["mix_name"], "count": len(keys), **counts,
+                               "written": not self.preview, "error": None}
+            except Exception as e:  # noqa: BLE001
+                data["mix"] = {**(data.get("mix") or {}), "error": f"{type(e).__name__}: {e}"}
             self.save(data)
             return self.view()
         finally:

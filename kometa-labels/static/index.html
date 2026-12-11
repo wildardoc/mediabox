@@ -461,6 +461,8 @@ tr.dl-err td { background: #2c2020; }
     <button class="primary" type="submit">Search</button>
   </form>
   <div id="muResults" aria-live="polite"></div>
+  <h2>Playlist</h2>
+  <div id="muMix"></div>
   <h2>New artists</h2>
   <div id="muState"></div>
   <form id="muForm" class="dl-form" autocomplete="off"></form>
@@ -2022,6 +2024,22 @@ function drawMusic() {
     mu = await api("/api/music/run", {}); drawMusic(); msg("Added.");
   });
 
+  const m = d.mix || {};
+  $("muMix").innerHTML = `<p class="muted">A Plexamp playlist rebuilt every morning: about half songs you rated 4-5 stars,
+      the rest songs you've never played by your favourite artists and ones like them, and popular songs from albums
+      added in the last two months. No Christmas music, and one copy of each song.</p>
+    <div class="bar">${!s.mix_on ? `<span class="pill wait">Off</span>` : d.preview ? `<span class="pill wait">Test copy: works it out but doesn't write it</span>`
+      : `<span class="pill on">${esc(s.mix_name)}</span>`}
+      <span class="muted">${m.at ? `${m.written ? "Rebuilt" : "Worked out"} ${when(m.at)}: ${plural(m.count, "song")}
+        (${m.liked} you like, ${m.unheard} not played yet, ${m.new} from new albums).` : "Not built yet."}</span>
+      <button id="muMixNow">${d.preview ? "Work it out now" : "Rebuild now"}</button></div>` +
+    (m.error ? `<div class="err"><b>The last rebuild failed:</b> ${esc(m.error)}</div>` : "");
+  $("muMixNow").onclick = () => guarded(async () => {
+    $("muMixNow").disabled = true;
+    mu = await api("/api/music/mix", {}); drawMusic();
+    msg(mu.mix && mu.mix.error ? "The rebuild failed: see above." : "Playlist rebuilt.", mu.mix && mu.mix.error ? "err" : "ok");
+  });
+
   $("muForm").innerHTML = `
     <div class="radios">
       <label><input type="radio" name="muOn" value="1" ${s.on ? "checked" : ""}> Add new artists every week</label>
@@ -2034,11 +2052,23 @@ function drawMusic() {
       <label class="dl-row"><span>Genre</span><input type="text" name="genre" value="${esc(s.genre)}" style="text-align:left">
         <span class="muted">among an artist's top three genres (empty: any)</span></label>
     </div>
+    <div class="radios">
+      <label><input type="radio" name="mixOn" value="1" ${s.mix_on ? "checked" : ""}> Rebuild the playlist every morning</label>
+      <label><input type="radio" name="mixOn" value="0" ${s.mix_on ? "" : "checked"}> Don't</label>
+    </div>
+    <div class="dl-rows">
+      <label class="dl-row"><span>Playlist name</span><input type="text" name="mix_name" value="${esc(s.mix_name)}" style="text-align:left" required>
+        <span class="muted"></span></label>
+      <label class="dl-row"><span>Songs in it</span>
+        <input type="number" name="mix_size" value="${esc(s.mix_size)}" min="${d.limits.mix_size[0]}" max="${d.limits.mix_size[1]}" step="1" required>
+        <span class="muted"></span></label>
+    </div>
     <div class="bar"><button class="primary" type="submit">Save settings</button></div>`;
   $("muForm").onsubmit = e => {
     e.preventDefault();
     const f = new FormData($("muForm"));
-    const settings = {on: f.get("muOn") === "1", per_week: f.get("per_week"), genre: f.get("genre")};
+    const settings = {on: f.get("muOn") === "1", per_week: f.get("per_week"), genre: f.get("genre"),
+                      mix_on: f.get("mixOn") === "1", mix_name: f.get("mix_name"), mix_size: f.get("mix_size")};
     guarded(async () => { mu.settings = await api("/api/music/settings", {settings}); drawMusic(); msg("Settings saved."); });
   };
 

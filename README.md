@@ -277,6 +277,11 @@ already on disk stay, whatever their type.
 - **Add an album**: search Lidarr's catalogue and add just that album; its artist is added with nothing
   else wanted. An album Lidarr already wants but hasn't found is set to accept any edition and searched
   again.
+- **Discover Mix playlist**: a normal Plex playlist (default 100 songs, rebuilt each morning after 4 AM)
+  for Plexamp: about half songs you rated 4-5 stars, 30% songs you've never played by artists similar to
+  the ones you play, and 20% unplayed songs from albums added in the last 60 days, spread through the
+  liked ones. No Christmas songs, nothing rated under 3 stars, one copy of each song, at most 2-3 songs
+  per new artist. **Rebuild now** makes a fresh one; name and size are set on the page.
 
 ### **Subtitles (Bazarr)**
 The installer creates the Bazarr container but its settings are made in Bazarr's own page

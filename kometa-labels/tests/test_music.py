@@ -50,5 +50,41 @@ class Picking(unittest.TestCase):
         self.assertTrue(m.due(now=1000.0 + 7 * music.DAY))
 
 
+class Mix(unittest.TestCase):
+    NOW = 1_000_000_000.0
+
+    def track(self, key, artist, title, rating=None, plays=0, popular=0, added=0, album="Album"):
+        return {"ratingKey": str(key), "grandparentTitle": artist, "title": title, "userRating": rating,
+                "viewCount": plays, "ratingCount": popular, "addedAt": added or self.NOW - 400 * music.DAY,
+                "parentTitle": album}
+
+    def test_mix_has_liked_unheard_and_new_without_repeats_or_christmas(self):
+        import random
+        t = [self.track(i, "Alabama", f"Liked {i}", rating=10, plays=3) for i in range(60)]
+        alike = ["Travis Tritt", "Merle Haggard", "Hank Williams", "Randy Travis"]
+        t += [self.track(100 + i, alike[i % 4], f"Unheard {i}", popular=100 - i) for i in range(20)]
+        t += [self.track(200 + i, "Nobody Alike", f"Other {i}") for i in range(10)]
+        t += [self.track(300 + i, ["Jake Owen", "Brett Eldredge"][i % 2], f"New {i}", popular=50 - i,
+                         added=self.NOW - 5 * music.DAY) for i in range(10)]
+        t += [self.track(400, "Alabama", "Liked 1 (Remastered)", rating=10, album="Greatest Hits"),   # same song
+              self.track(401, "Alabama", "Christmas in Dixie", rating=10),
+              self.track(402, "Alabama", "Bad one", rating=2)]
+        keys, counts = music.pick_mix(t, {"alabama": 10, "travistritt": 5, "merlehaggard": 4, "hankwilliams": 3, "randytravis": 2}, 20, self.NOW, random.Random(1))
+        self.assertEqual(len(keys), 20)
+        self.assertEqual(len(set(keys)), 20)
+        self.assertEqual(counts, {"liked": 10, "unheard": 6, "new": 4})
+        self.assertTrue(all(k not in keys for k in ("401", "402")))
+        self.assertTrue(all(not 200 <= int(k) < 300 for k in keys))          # artist not alike
+        new = [i for i, k in enumerate(keys) if int(k) >= 100]
+        self.assertLess(max(b - a for a, b in zip(new, new[1:])), 4)         # spread out, not bunched
+
+    def test_most_popular_new_songs_first_and_few_per_artist(self):
+        import random
+        t = [self.track(i, "Jake Owen", f"New {i}", popular=i, added=self.NOW - music.DAY) for i in range(10)]
+        keys, counts = music.pick_mix(t, {}, 10, self.NOW, random.Random(1))
+        self.assertEqual(counts["new"], 2)            # 20% of 10, max 3 per artist
+        self.assertEqual(sorted(keys), ["8", "9"])
+
+
 if __name__ == "__main__":
     unittest.main()

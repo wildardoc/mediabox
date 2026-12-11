@@ -1893,6 +1893,10 @@ def _music_forever():
                 v = MUSIC.run()
                 print(f"Music: added {len([a for a in v['added'] if time.time() - a['at'] < 600])} artist(s)"
                       + (f"; {v['last_error']}" if v.get("last_error") else ""), flush=True)
+            if MUSIC.mix_due():
+                mix = MUSIC.build_mix().get("mix") or {}
+                print(f"Music: {mix.get('name')} rebuilt with {mix.get('count')} songs"
+                      + (f"; {mix['error']}" if mix.get("error") else ""), flush=True)
         except Exception as e:  # noqa: BLE001
             print(f"Music run failed: {type(e).__name__}: {e}", flush=True)
         time.sleep(3600)
@@ -1983,7 +1987,8 @@ PREVIEW_ALLOWED = {"/api/channels/import", "/api/channels/playlists/build", "/ap
                    "/api/channels/apply", "/api/channels/plex", "/api/channels/jobs/run",
                    "/api/channels/save", "/api/channels/apply-one", "/api/channels/delete", "/api/channels/logo",
                    "/api/channels/contents", "/api/downloads/settings", "/api/downloads/run",
-                   "/api/music/settings", "/api/music/preview", "/api/music/run", "/api/music/album"}
+                   "/api/music/settings", "/api/music/preview", "/api/music/run", "/api/music/album",
+                   "/api/music/mix"}
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -2089,6 +2094,7 @@ class Handler(BaseHTTPRequestHandler):
             "/api/music/preview": lambda: MUSIC.run(add=False),
             "/api/music/run": lambda: MUSIC.run(),
             "/api/music/album": lambda: MUSIC.add_album(body.get("id")),
+            "/api/music/mix": MUSIC.build_mix,
         }
         path = urlparse(self.path).path
         if PREVIEW and path in routes and path not in PREVIEW_ALLOWED:
