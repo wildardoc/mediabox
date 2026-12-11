@@ -265,10 +265,11 @@ class Worker:
                 continue
             directory = tq.to_abs(job['rel_path'], self.root)
             files = self.mu.get_media_files(directory, job.get('media_type', 'both')) if os.path.isdir(directory) else []
-            added = 0
+            added, ready = 0, []
             for f in files:
                 if job.get('media_type') == 'audio' and f.lower().endswith('.mp3'):
-                    continue  # already the target format
+                    ready.append(f)  # already the target format: only Plex needs to hear of it
+                    continue
                 rel = tq.to_rel(f, self.root)
                 if rel:
                     status, _ = tq.enqueue(rel, kind='file', media_type=job.get('media_type', 'both'),
@@ -278,7 +279,13 @@ class Worker:
                                            extra={'from_dir': job['rel_path']})
                     added += status == 'queued'
             os.remove(path)
-            logging.info(f"Expanded directory job {job['rel_path']} into {added} file job(s)")
+            logging.info(f"Expanded directory job {job['rel_path']} into {added} file job(s)"
+                         + (f"; {len(ready)} already fine" if ready else ""))
+            if ready:
+                # Nothing to convert, so no conversion will tell Plex: do it here
+                # (e.g. a Lidarr import of MP3s would otherwise wait for Plex's own scan)
+                self.mu.processed_files.extend(ready)
+                self.notify_plex()
 
     def probe_path(self, jid):
         return os.path.join(self.qdir, 'probe', f"{jid}.json")

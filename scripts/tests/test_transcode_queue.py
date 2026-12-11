@@ -342,6 +342,20 @@ class RejectionTests(unittest.TestCase):
         self.worker(mu).run_job(run, job)
         return job['id']
 
+    def test_music_folder_of_mp3s_still_tells_plex(self):
+        """A Lidarr import that needs no conversion is announced to Plex right away."""
+        for n in ('01 - a.mp3', '02 - b.mp3', '03 - c.flac'):
+            touch(os.path.join(self.root, 'music', 'Artist', 'Album', n))
+        tq.enqueue('music/Artist', kind='dir', media_type='audio', source='lidarr', qdir=self.qdir)
+        told = []
+        mu = self.fake_mu('converted')
+        mu.get_media_files = lambda d, t: sorted(os.path.join(dp, f) for dp, _, fs in os.walk(d) for f in fs)
+        mu.batch_notify_plex = lambda: told.extend(mu.processed_files)
+        self.worker(mu).expand_dirs()
+        self.assertEqual(sorted(os.path.basename(f) for f in told), ['01 - a.mp3', '02 - b.mp3'])
+        self.assertEqual([tq.read_json(p)['rel_path'] for _, p in tq.list_dir(self.qdir, 'pending')],
+                         ['music/Artist/Album/03 - c.flac'])
+
     def test_rejected_job_files_an_arr_request(self):
         jid = self.run_one('tv/NCIS/S24/e06.mkv', self.fake_mu('rejected', 'Dolby Vision profile 5 ...'))
         failed = tq.read_json(os.path.join(self.qdir, 'failed', f"{jid}.json"))
