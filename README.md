@@ -327,6 +327,11 @@ Mediabox includes intelligent media processing that automatically triggers when 
 - **📋 Subtitles**: PGS subtitle extraction and preservation
 - **🔗 *arr Integration**: Webhook-based automation with Sonarr/Radarr/Lidarr
 
+Nothing stays above 1080p: 4K video is always scaled down to 1080p H.264 (re-encoding 4K at 4K on the
+CPU took 10+ hours an episode and made bigger files). Sonarr's and Radarr's quality profiles match:
+upgrades stop at 1080p, and 4K and remuxes rank below 1080p, so they're only grabbed when nothing else
+exists. Set these in each app's Settings > Profiles (cutoff WEB 1080p in Sonarr, HDTV-1080p in Radarr).
+
 ### **Intelligent Log Management**
 - **📊 Automatic rotation**: Weekly log compression and cleanup
 - **💾 Space optimization**: 90%+ space savings on historical logs
