@@ -378,6 +378,14 @@ def window_days(row):
             d = datetime.date(2000, 1, 1)
 
 
+def nothing_in(info, rules):
+    """A hand-picked list nothing has been added to yet. Its label isn't in Plex,
+    and Kometa fails a search for a label Plex doesn't have, so no playlist."""
+    if info.get("auto") or info.get("type") == "external":
+        return False
+    return not any(r["label"] == info["label"] and r["action"] == "add" for r in rules)
+
+
 def rotation_playlists(state):
     """The rotating playlists: one definition per holiday and rotation, each
     writing the shared playlist only during its window (Kometa schedule)."""
@@ -389,7 +397,7 @@ def rotation_playlists(state):
         window = "range({}-{})".format(row["from"].replace("-", "/"), row["to"].replace("-", "/"))
         for feed, prefix in ROTATIONS:
             info = lists.get(row.get(feed) or "")
-            if not info or info.get("type") == "external":
+            if not info or info.get("type") == "external" or nothing_in(info, state["rules"]):
                 continue
             # Tunarr reads these, so they're never deleted: between windows (or if a
             # holiday finds nothing) they keep the previous holiday's content
@@ -410,6 +418,8 @@ def playlist_file(lists, rules=(), rotation=None):
         label = info["label"]
         if info.get("type") == "external":
             playlists[info["playlist"]] = external_playlist(name, info, rules)
+            continue
+        if nothing_in(info, rules):
             continue
         if info.get("movies"):
             playlists[info["movies"]] = {
