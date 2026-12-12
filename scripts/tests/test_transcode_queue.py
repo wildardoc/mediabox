@@ -180,8 +180,9 @@ class WorkerDecisionTests(unittest.TestCase):
     def tearDown(self):
         shutil.rmtree(self.root, ignore_errors=True)
 
-    def worker(self, host, prefer):
+    def worker(self, host, prefer, only=''):
         os.environ['TRANSCODE_WORKER_PREFER'] = prefer
+        os.environ['TRANSCODE_WORKER_ONLY'] = only
         w = self.tw.Worker()
         w.host = host
         w.mu = type('MU', (), {'busy_guard': FakeGuard(), 'VIDEO_EXTS': ('.mkv', '.mp4')})()
@@ -201,6 +202,30 @@ class WorkerDecisionTests(unittest.TestCase):
         hdr_new = self.add('movies/c.mkv', {'height': 2160, 'hdr': True}, 50)
         self.assertEqual(self.worker('mercury', 'gpu').pick()['id'], light_old)
         self.assertEqual(self.worker('media', 'hdr').pick()['id'], hdr_new)
+
+    def test_copy_only_worker(self):
+        h264 = {'height': 1080, 'width': 1920, 'hdr': False, 'codec': 'h264', 'pix_fmt': 'yuv420p'}
+        self.add('tv/old-probe.mkv', {'height': 1080, 'hdr': False, 'codec': 'h264'}, 900)  # no pix_fmt yet
+        self.add('tv/10bit.mkv', dict(h264, pix_fmt='yuv420p10le'), 800)
+        self.add('tv/hevc.mkv', dict(h264, codec='hevc'), 700)
+        self.add('movies/uhd.mkv', dict(h264, height=2160, width=3840), 600)
+        copy_low = self.add('tv/copy-low.mkv', h264, 500, low=True)
+        copy = self.add('tv/copy.mkv', h264, 100)
+        helper = self.worker('dnd', 'hdr', only='copy')
+        self.assertFalse(helper.takeover_enabled)
+        self.assertEqual(helper.pick()['id'], copy)
+        os.remove(os.path.join(self.qdir, 'pending', f"{copy}.json"))
+        self.assertEqual(helper.pick()['id'], copy_low)
+        os.remove(os.path.join(self.qdir, 'pending', f"{copy_low}.json"))
+        self.assertIsNone(helper.pick())
+        # the big hosts still take everything
+        self.assertIsNotNone(self.worker('mercury', 'gpu').pick())
+
+    def test_old_probes_are_redone(self):
+        self.assertFalse(self.tw.probe_current({'height': 1080, 'hdr': False, 'codec': 'h264'}))
+        self.assertTrue(self.tw.probe_current({'height': 1080, 'codec': 'h264', 'pix_fmt': None}))
+        self.assertTrue(self.tw.probe_current({'audio': True}))
+        self.assertTrue(self.tw.probe_current({'error': 'x'}))
 
     def test_library_scan_jobs_wait_for_downloads(self):
         self.add('movies/old.mkv', {'height': 2160, 'hdr': True}, 900, low=True)

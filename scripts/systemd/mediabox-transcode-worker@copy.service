@@ -1,0 +1,38 @@
+# Transcode worker for the shared queue - a "copy only" helper (dnd, pluto).
+# Small boxes (4-core i5-3470S) that can't re-encode video quickly: they take
+# only jobs whose video the converter copies as is (8-bit SDR H.264 at 1080p
+# or less), so the work is moving the file and redoing audio and subtitles.
+# Set up by scripts/setup-copy-worker.sh (NFS automount, repo clone, venvs,
+# config), which then runs: sudo scripts/install-transcode-worker.sh copy
+[Unit]
+Description=Mediabox transcode worker (shared queue, copy-only helper)
+Wants=network-online.target
+After=network-online.target remote-fs.target autofs.service
+RequiresMountsFor=/FileServer/media
+
+[Service]
+Type=simple
+User=robert
+Group=robert
+WorkingDirectory=/home/robert/mediabox/scripts
+ExecStart=/home/robert/mediabox/scripts/.venv/bin/python /home/robert/mediabox/scripts/transcode_worker.py run
+# systemctl reload: finish the current job, then load new code (reload.py pulls from GitHub first)
+ExecReload=/bin/kill -HUP $MAINPID
+Environment=PYTHONUNBUFFERED=1
+Environment=TRANSCODE_WORKER_ONLY=copy
+# busy_guard watches media's viewers; helpers work regardless, like mercury
+Environment=CONVERSION_BUSY_GUARD=false
+Environment=TRANSCODE_MEDIA_ROOT=/FileServer/media
+# Work on the local disk; only the finished file goes to the share
+Environment=TRANSCODE_TEMP_DIR=/tmp/mediabox-transcode
+Environment=FFMPEG_THREADS=4
+# Plex knows the media server's paths
+Environment=TRANSCODE_PLEX_MEDIA_ROOT=/Storage/media
+Nice=5
+KillMode=mixed
+TimeoutStopSec=120
+Restart=on-failure
+RestartSec=30
+
+[Install]
+WantedBy=multi-user.target

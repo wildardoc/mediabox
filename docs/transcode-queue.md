@@ -26,7 +26,14 @@ library only), `scripts/transcode_worker.py` (the service), tests in
 | Takeover | Hands over a job that has been paused for a while when mercury asks | When idle, asks for a job media has had paused `TRANSCODE_TAKEOVER_AFTER` minutes (default 15) |
 
 Oldest first within each preference. Library-scan jobs (`priority: low`) come after every
-download, on both hosts. Each worker runs one job at a time.
+download, on every host. Each worker runs one job at a time.
+
+**Copy-only helpers (dnd, pluto):** two 4-core i5-3470S boxes with 1 Gb/s links, too slow to
+re-encode video, run the worker with `TRANSCODE_WORKER_ONLY=copy`. They take only jobs whose
+video the converter copies as is (8-bit `yuv420p` H.264, SDR, 1080p or less: it only redoes
+audio, subtitles and the container), never ask for another host's job, and ignore viewers like
+mercury. `status` marks these jobs `copy`. Probes record `pix_fmt` since 2026-12-12; older probes
+are redone by whichever worker probes next, and a helper waits for that.
 
 ## Commands
 
@@ -168,6 +175,7 @@ Rules that look arbitrary but prevent real failures. Keep them when changing the
 |---|---|---|
 | `TRANSCODE_QUEUE` | `false` | `true` makes import.sh queue jobs instead of converting in the container |
 | `TRANSCODE_WORKER_PREFER` | `hdr` | `gpu` on mercury (set in its unit) |
+| `TRANSCODE_WORKER_ONLY` | unset | `copy` on the helpers: take only jobs whose video is copied |
 | `TRANSCODE_TAKEOVER_AFTER` | `15` | minutes a media job must sit paused before mercury asks for it |
 | `TRANSCODE_STALE_AFTER` | `600` | seconds of unchanged heartbeat before another host's job is requeued |
 | `TRANSCODE_POLL` | `45` | seconds between queue checks |
@@ -193,3 +201,20 @@ Rules that look arbitrary but prevent real failures. Keep them when changing the
    (picks the unit from the hostname, adds robert to render/video, removes any
    user-service copy, and restarts the worker; re-run it after unit changes).
    The same script installs media's worker.
+
+## Setting up a copy-only helper
+
+On the box (Ubuntu, `robert` with the same uid 5000 as media), run once with sudo:
+
+```
+curl -fsSL https://raw.githubusercontent.com/wildardoc/mediabox/master/scripts/setup-copy-worker.sh -o setup-copy-worker.sh
+sudo bash setup-copy-worker.sh
+```
+
+It installs ffmpeg, git, nfs-common, autofs and python3-venv; automounts media's shares the way
+mercury does (`/etc/auto.master.d/FileServer.autofs` → `/etc/FileServer.mount`:
+`* -fstype=nfs,rw media.lan:/Storage/&`); clones the repo to `~/mediabox` over HTTPS; builds
+`scripts/.venv` and a CPU `scripts/.venv-whisper` (language checks only, no subtitle service);
+writes `mediabox_config.json` and `.env` (Plex URL and token copied from media's `.env` over the
+share); and runs `install-transcode-worker.sh copy`. Running it again is safe. New code: commit
+and push, then `sudo systemctl reload mediabox-transcode-worker` on the helper (it pulls first).

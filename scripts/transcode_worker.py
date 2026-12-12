@@ -126,9 +126,9 @@ def import_media_update():
 # -------------------------------------------------------------------- probe
 
 def probe_video(path):
-    """{'height', 'width', 'hdr', 'codec'} for the first video stream."""
+    """{'height', 'width', 'hdr', 'codec', 'pix_fmt'} for the first video stream."""
     cmd = ['ffprobe', '-v', 'error', '-select_streams', 'v:0', '-show_entries',
-           'stream=codec_name,width,height,color_transfer,color_primaries', '-of', 'json', path]
+           'stream=codec_name,pix_fmt,width,height,color_transfer,color_primaries', '-of', 'json', path]
     out = subprocess.run(cmd, capture_output=True, text=True, timeout=120)
     if out.returncode != 0:
         raise RuntimeError(out.stderr.strip()[:300] or f"ffprobe exited {out.returncode}")
@@ -136,7 +136,22 @@ def probe_video(path):
     s = streams[0]
     hdr = s.get('color_transfer') in HDR_TRANSFERS
     return {'height': int(s.get('height') or 0), 'width': int(s.get('width') or 0),
-            'hdr': hdr, 'codec': s.get('codec_name')}
+            'hdr': hdr, 'codec': s.get('codec_name'), 'pix_fmt': s.get('pix_fmt')}
+
+
+def is_copy(probe):
+    """The converter will copy this video as is (8-bit SDR H.264 at 1080p or
+    less: media_update keeps it and only redoes audio, subtitles and the
+    container), so the job is file moving and audio encoding, not a re-encode."""
+    if not probe or probe.get('audio') or probe.get('error'):
+        return False
+    return (probe.get('codec') == 'h264' and probe.get('pix_fmt') == 'yuv420p'
+            and not probe.get('hdr') and probe.get('height', 0) <= 1080 and probe.get('width', 0) <= 1920)
+
+
+def probe_current(probe):
+    """A probe from before pix_fmt was recorded can't tell copy from re-encode."""
+    return bool(probe) and (probe.get('audio') or probe.get('error') or 'pix_fmt' in probe)
 
 
 def is_heavy(probe):
@@ -154,8 +169,13 @@ class Worker:
         self.root = tq.media_root()
         self.qdir = tq.queue_dir(self.root)
         self.prefer = setting('TRANSCODE_WORKER_PREFER', 'hdr').lower()
+        # "copy": a small helper box that only takes jobs whose video is copied
+        # (no re-encode); it never asks for another host's job
+        self.only = setting('TRANSCODE_WORKER_ONLY', '').strip().lower()
         self.takeover_enabled = truthy(setting('TRANSCODE_TAKEOVER', 'true' if self.prefer == 'gpu' else 'false'))
         self.takeover_after = float(setting('TRANSCODE_TAKEOVER_AFTER', '15')) * 60
+        if self.only == 'copy':
+            self.takeover_enabled = False
         self.stale_after = float(setting('TRANSCODE_STALE_AFTER', '600'))
         self.poll = float(setting('TRANSCODE_POLL', '45'))
         self.plex_root = os.path.normpath(setting('TRANSCODE_PLEX_MEDIA_ROOT', '/Storage/media'))
@@ -304,7 +324,10 @@ class Worker:
     def probe_pending(self):
         done = 0
         for job in self.pending_jobs():
-            if job.get('kind', 'file') != 'file' or os.path.exists(self.probe_path(job['id'])):
+            if job.get('kind', 'file') != 'file':
+                continue
+            if os.path.exists(self.probe_path(job['id'])) and \
+                    probe_current(tq.read_json(self.probe_path(job['id']))):
                 continue
             if done >= PROBES_PER_PASS:
                 break
@@ -333,6 +356,8 @@ class Worker:
             probe = tq.read_json(self.probe_path(job['id']))
             if probe is None:
                 continue  # not probed yet: next pass
+            if self.only == 'copy' and not (probe_current(probe) and is_copy(probe)):
+                continue  # a re-encode (or not known yet): leave it to the big hosts
             job['_probe'] = probe
             # Library-scan jobs (priority "low") wait until no download is waiting
             if job.get('priority') == 'low':
@@ -455,7 +480,7 @@ class Worker:
         hb = Heartbeat(running_path, record, state)
         hb.write_now()
         hb.start()
-        kind = 'heavy' if is_heavy(job.get('_probe')) else 'light'
+        kind = 'heavy' if is_heavy(job.get('_probe')) else ('copy' if is_copy(job.get('_probe')) else 'light')
         logging.info(f"▶ {rel} ({kind}, attempt {int(job.get('attempts', 0)) + 1})")
 
         def on_poll(paused, paused_since):
@@ -682,7 +707,8 @@ def cmd_status(_args):
     print(f"\nPending: {len(pend)}")
     for job in sorted(pend, key=lambda j: j.get('created_at', 0))[:25]:
         probe = tq.read_json(os.path.join(qdir, 'probe', f"{job.get('id')}.json")) or {}
-        kind = 'dir' if job.get('kind') == 'dir' else ('heavy' if is_heavy(probe) else ('?' if not probe else 'light'))
+        kind = 'dir' if job.get('kind') == 'dir' else ('heavy' if is_heavy(probe) else (
+            '?' if not probe else ('copy' if is_copy(probe) else 'light')))
         wait = f", retry in {(job['not_before'] - now) / 60:.0f}m" if job.get('not_before', 0) > now else ''
         print(f"  {job.get('id')}  {kind:5}  {(now - job.get('created_at', now)) / 3600:5.1f}h  "
               f"try {int(job.get('attempts', 0)) + 1}{wait}  {job.get('rel_path')}")
