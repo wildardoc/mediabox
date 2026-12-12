@@ -571,6 +571,17 @@ class EndToEndTests(unittest.TestCase):
             del os.environ['TRANSCODE_TEMP_DIR']
             shutil.rmtree(local, ignore_errors=True)
 
+    def test_temp_dir_too_small_falls_back_to_var_tmp(self):
+        import media_update
+        from unittest import mock
+        small = types_ns(f_bavail=1, f_frsize=4096)
+        roomy = types_ns(f_bavail=10 ** 9, f_frsize=4096)
+        with mock.patch('os.makedirs'), \
+             mock.patch('os.statvfs', side_effect=lambda d: small if d == '/tmp/x' else roomy):
+            self.assertEqual(media_update.roomy_temp_dir('/tmp/x', self.src), '/var/tmp/mediabox-transcode')
+        with mock.patch('os.makedirs'), mock.patch('os.statvfs', return_value=roomy):
+            self.assertEqual(media_update.roomy_temp_dir('/tmp/x', self.src), '/tmp/x')
+
     def test_takeover_of_paused_job(self):
         rel = 'tv/Test Show/Season 01/Test Show - S01E01.mkv'
         tq.enqueue(rel, media_type='video', force_stereo=True, qdir=self.qdir)
@@ -611,5 +622,11 @@ class EndToEndTests(unittest.TestCase):
         self.assertEqual(tq.list_dir(self.qdir, 'takeover'), [])
 
 
+def types_ns(**kw):
+    import types
+    return types.SimpleNamespace(**kw)
+
+
 if __name__ == '__main__':
     unittest.main()
+

@@ -24,7 +24,7 @@ Environment=TRANSCODE_WORKER_ONLY=copy
 Environment=CONVERSION_BUSY_GUARD=false
 Environment=TRANSCODE_MEDIA_ROOT=/FileServer/media
 # Work on the local disk; only the finished file goes to the share
-Environment=TRANSCODE_TEMP_DIR=/tmp/mediabox-transcode
+Environment=TRANSCODE_TEMP_DIR=/var/tmp/mediabox-transcode
 Environment=FFMPEG_THREADS=4
 # Plex knows the media server's paths
 Environment=TRANSCODE_PLEX_MEDIA_ROOT=/Storage/media

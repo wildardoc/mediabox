@@ -319,6 +319,27 @@ def update_filename_resolution(filepath, target_resolution='1080p'):
     logging.info(f"Resolution filename update: {filename} -> {new_filename}")
     return new_filepath
 
+def roomy_temp_dir(preferred, input_file):
+    """TRANSCODE_TEMP_DIR, or /var/tmp when that's too small for this file
+    (on dnd and pluto /tmp is a 3.6 GB RAM disk; a movie doesn't fit)."""
+    try:
+        need = os.path.getsize(input_file) * 1.1 + (512 << 20)
+    except OSError:
+        need = 0
+    for d in (preferred, '/var/tmp/mediabox-transcode'):
+        try:
+            os.makedirs(d, exist_ok=True)
+            st = os.statvfs(d)
+            if st.f_bavail * st.f_frsize >= need:
+                if d != preferred:
+                    logging.info(f"{preferred} is too small for this file: using {d}")
+                return d
+        except OSError:
+            continue
+    os.makedirs(preferred, exist_ok=True)
+    return preferred
+
+
 def move_into_place(src, dst):
     """Move a finished temp file to its final name without a partial dst ever existing.
 
@@ -1092,7 +1113,7 @@ def transcode_file(input_file, force_stereo=False, downgrade_resolution=False,
         # the share only ever sees the finished file, copied in by move_into_place)
         forced_temp_dir = os.environ.get('TRANSCODE_TEMP_DIR')
         if forced_temp_dir:
-            os.makedirs(forced_temp_dir, exist_ok=True)
+            forced_temp_dir = roomy_temp_dir(forced_temp_dir, input_file)
             temp_filename = os.path.basename(base)
             output_file = os.path.join(forced_temp_dir, f"{temp_filename}.tmp{target_ext}")
             logging.info(f"Using local temp dir: {output_file}")
