@@ -38,6 +38,13 @@ CUE_MAX_SECONDS = 6.0
 CUE_MAX_CHARS = 84
 SUB_EXTS = ('.srt', '.sup', '.ass', '.ssa', '.vtt', '.sub', '.idx')
 ENGLISH = {'en', 'eng', 'english'}
+
+
+def is_english(tag):
+    """A stream language tag in any English spelling: en, eng, English, or a
+    regional form such as en-US / en_GB (some releases tag tracks that way)."""
+    tag = (tag or '').strip().lower().replace('_', '-')
+    return tag in ENGLISH or tag.startswith('en-')
 FORCED_TAGS = {'forced', 'foreign'}
 
 
@@ -88,8 +95,7 @@ def existing_subs(video, probe_streams=None):
     have = {'full': [], 'forced': [], 'mislabeled_forced': []}
     streams = _probe_subs(video) if probe_streams is None else probe_streams
     for s in streams:
-        lang = ((s.get('tags') or {}).get('language') or '').lower()
-        if lang not in ENGLISH:
+        if not is_english((s.get('tags') or {}).get('language')):
             continue
         forced = (s.get('disposition') or {}).get('forced') == 1 or \
             'forced' in ((s.get('tags') or {}).get('title') or '').lower()
@@ -143,7 +149,7 @@ def english_audio_index(video):
                               'stream_tags=language', '-of', 'json', video],
                              capture_output=True, text=True, timeout=120).stdout
         for i, s in enumerate(json.loads(out or '{}').get('streams', [])):
-            if ((s.get('tags') or {}).get('language') or '').lower() in ENGLISH:
+            if is_english((s.get('tags') or {}).get('language')):
                 return i
     except (subprocess.SubprocessError, ValueError):
         pass

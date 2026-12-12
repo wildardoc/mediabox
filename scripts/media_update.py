@@ -114,7 +114,7 @@ import busy_guard
 import transcode_queue
 from ffmpeg_probe import (detect_hdr_video, build_hdr_tonemap_filter, detect_hardware_acceleration, is_network_drive,
                           vaapi_device, unconvertible_reason,
-                          select_audio_source, track_rule_issues,
+                          select_audio_source, track_rule_issues, _language,
                           streams_to_hear, apply_heard)
 import detect_language  # noqa: E402
 from plex_notify import processed_files, batch_notify_plex
@@ -430,7 +430,7 @@ def extract_pgs_subtitles(input_file, probe):
 
             # Same rule as the text subtitles: English, or unlabeled forced tracks only
             unlabeled = lang.lower() in ('unknown', 'und', '')
-            if not (lang.lower() in ('eng', 'en') or (unlabeled and disposition.get('forced', 0) == 1)):
+            if not (_language(stream) == 'eng' or (unlabeled and disposition.get('forced', 0) == 1)):
                 logging.info(f"Not extracting PGS subtitle stream {idx} ({lang}): not English")
                 continue
 
@@ -503,7 +503,7 @@ def build_ffmpeg_command(input_file, probe=None, force_stereo=False, downgrade_r
             # Only include text-based subtitles for MP4
             # Only subtitles tagged English are kept
             if codec in ('subrip', 'srt', 'ass', 'ssa', 'mov_text'):
-                if lang == 'eng':
+                if _language(stream) == 'eng':
                     kept_subs.append(idx)
             elif codec == 'hdmv_pgs_subtitle':
                 logging.warning(f"Skipping PGS subtitle stream {idx} for MP4 output: will extract separately.")
@@ -1233,7 +1233,7 @@ def transcode_file(input_file, force_stereo=False, downgrade_resolution=False,
                     
                         # Check for non-English audio that should be removed
                         # Treat 'und' (undefined) as unlabeled, not non-English
-                        if lang and lang != 'eng' and lang != 'und':
+                        if _language(stream) not in ('eng', ''):
                             has_non_english_audio = True
                             logging.info(f"Found non-English audio stream (language: {lang}) that needs removal")
                     
