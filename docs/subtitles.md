@@ -44,17 +44,18 @@ full subtitles.
 
 ### Audio is extracted on media for mercury
 
-Mercury's network link runs at 100 Mb/s (a cabling problem that can't be fixed for a
-while), and while its converter is sending a file back the link is full: reading a 9 GB
-remux just for its sound took 21 minutes. So mercury never reads whole videos for this.
-media's worker extracts the English audio track of the next 4 queued files into
+Mercury's wired link was 100 Mb/s until a cable was replaced on 2026-12-12; at that speed
+reading a 9 GB remux just for its sound took 21 minutes. It's 1 Gb/s now. media's worker
+still extracts the English audio track of the next 4 queued files into
 `.subtitle-queue/audio/<job id>.ogg` (16 kHz mono Opus, about 10 MB per episode; about
 80 seconds of one core at nice 19 for a 4.7 GB remux; it waits while Plex or Tunarr has
 viewers, since reading whole files from the pool competes with playback), or writes `<job id>.none` when the file already has what it needs.
-Mercury only takes jobs whose audio is ready. Each host decides for itself from
+Mercury takes jobs whose audio is ready first; when none are, it reads the video itself
+over the network rather than waiting. Each host decides for itself from
 `/proc/mounts` whether the media folder is a network mount (`SUBTITLE_REMOTE_LIBRARY`
-overrides). If media hasn't prepared anything for 15 minutes (its worker is down), mercury
-falls back to reading the videos itself. The audio file is deleted when the job finishes.
+overrides). `SUBTITLE_WAIT_FOR_PREP=true` brings back the slow-link behaviour: mercury
+only takes jobs whose audio is ready, unless media hasn't prepared anything for 15 minutes
+(its worker is down). The audio file is deleted when the job finishes.
 
 ### Bazarr and Plex are told right away
 

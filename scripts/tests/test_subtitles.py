@@ -138,7 +138,7 @@ class Scan(unittest.TestCase):
 
 
 class AudioPrep(unittest.TestCase):
-    """Media extracts audio ahead; mercury (library over NFS) waits for it."""
+    """Media extracts audio ahead; mercury (library over NFS) uses it first."""
 
     def setUp(self):
         import transcode_queue as tq
@@ -149,6 +149,7 @@ class AudioPrep(unittest.TestCase):
         self.w = object.__new__(swk.Worker)
         self.w.qdir, self.w.adir, self.w.host, self.w.stop = self.qdir, os.path.join(self.qdir, 'audio'), 'mercury', False
         self.w.models = types.SimpleNamespace(names={'translate': 'small'})
+        self.w.wait_for_prep = False
         os.makedirs(self.w.adir)
         self.ids = []
         for i in range(3):
@@ -163,8 +164,18 @@ class AudioPrep(unittest.TestCase):
     def prep_heartbeat(self):
         open(os.path.join(self.w.adir, '.prep-media'), 'w').close()
 
-    def test_network_host_takes_only_jobs_with_audio_ready(self):
+    def test_network_host_takes_jobs_with_audio_ready_first(self):
         self.w.remote = True
+        self.prep_heartbeat()
+        open(self.w.audio_file('job2'), 'w').close()
+        running, job = self.w.next_job()
+        self.assertEqual(job['id'], 'job2')
+        running, job = self.w.next_job()          # nothing else ready: reads the video itself
+        self.assertEqual(job['id'], 'job0')
+
+    def test_slow_link_takes_only_jobs_with_audio_ready(self):
+        self.w.remote = True
+        self.w.wait_for_prep = True
         self.prep_heartbeat()
         self.assertEqual(self.w.next_job(), (None, None))
         open(self.w.audio_file('job1'), 'w').close()
@@ -173,6 +184,7 @@ class AudioPrep(unittest.TestCase):
 
     def test_network_host_reads_videos_itself_when_nobody_prepares_audio(self):
         self.w.remote = True
+        self.w.wait_for_prep = True
         running, job = self.w.next_job()
         self.assertEqual(job['id'], 'job0')
 

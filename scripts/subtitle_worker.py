@@ -25,8 +25,10 @@ not read whole videos for their audio. A host with the library on local disk
 .subtitle-queue/audio/<job id>.ogg (Opus, ~15 MB/hour; reading a file
 locally is cheap on CPU but not on the disks, so it waits while Plex or Tunarr
 has viewers) and the network
-host only takes jobs whose audio is ready. If no local host has done that for
-PREP_STALE seconds, the network host reads the video itself.
+host takes those jobs first. Otherwise it reads the video itself (mercury is on
+1 Gb/s now). SUBTITLE_WAIT_FOR_PREP=true makes it take only jobs whose audio
+is ready, as long as a local host has prepared some in the last PREP_STALE
+seconds (for a slow link).
 
 Bazarr: after writing a subtitle the worker asks Bazarr to rescan that show
 or movie from disk (one call per show, in the background), so it stops
@@ -301,6 +303,7 @@ class Worker:
         os.makedirs(self.adir, exist_ok=True)
         self.stop = False
         # New code is loaded between jobs when asked (systemctl reload). See reload.py.
+        self.wait_for_prep = truthy(setting('SUBTITLE_WAIT_FOR_PREP', 'false'))
         self.reloader = reload.Reloader(auto_pull=reload.wants_pull(setting('WORKER_AUTO_PULL', '')))
         self.threads = []
         self.current = None
@@ -474,7 +477,7 @@ class Worker:
 
     def next_job(self):
         jobs = []
-        wait_for_audio = self.remote and self.prep_alive()
+        wait_for_audio = self.remote and self.wait_for_prep and self.prep_alive()
         for job in self.pending():
             if job.get('not_before', 0) <= time.time():
                 if job.get('task') == 'retranslate' and not self.good_translator():
@@ -482,6 +485,9 @@ class Worker:
                 if wait_for_audio and job.get('task') != 'retranslate' and not self.audio_ready(job['id']):
                     continue
                 jobs.append(job)
+        if self.remote:
+            # prepared audio first: it saves reading the video over the network
+            jobs.sort(key=lambda j: not self.audio_ready(j['id']))
         for job in jobs:
             running = tq.claim(self.qdir, job['id'], self.host)
             if running:
