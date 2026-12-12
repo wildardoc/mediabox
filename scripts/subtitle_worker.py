@@ -246,7 +246,11 @@ def cmd_scan(args):
         for _, p, why in todo[:20]:
             print(f"  {tq.to_rel(p)} ({why})")
         return 0
-    waiting = len(tq.list_dir(qdir, 'pending')) + len(tq.list_dir(qdir, 'running'))
+    # Retranslations wait for a medium-model host (media, which pauses while it
+    # converts): they don't use up the room for new files, or they'd crowd out
+    # the network host's work
+    waiting = sum(1 for st in ('pending', 'running') for _, p in tq.list_dir(qdir, st)
+                  if (tq.read_json(p) or {}).get('task') != 'retranslate')
     room = max(0, args.enqueue - waiting)
     failed = {n[:-5] for n, _ in tq.list_dir(qdir, 'failed')}
     converting = tq.QueueIndex()      # files waiting for conversion get their turn after it

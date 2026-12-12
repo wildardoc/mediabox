@@ -68,7 +68,7 @@ media, at `/FileServer/docker/mediabox` on mercury (`MEDIABOX_CONFIG_DIR` or
 listens on the LAN address, not localhost). Plex is asked to scan the season folder the
 same way, with each host's own `PLEX_URL`/`PLEX_TOKEN`.
 
-`subtitle_worker.py scan --enqueue 30` (cron, every 30 minutes) keeps the queue topped up,
+`subtitle_worker.py scan --enqueue 30` (cron, every 30 minutes) keeps up to 30 files queued (retranslations waiting for media don't count),
 newest files first, so a new download gets its forced subtitles within the hour. Each
 folder's `.mediabox_subs.json` records what was done per file; a file is checked again only
 if it changes (e.g. the converter rewrote it) or its full subtitle comes due. Files waiting

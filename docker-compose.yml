@@ -131,7 +131,7 @@ services:
       - './scripts/install-python-packages.sh:/custom-cont-init.d/install-python-packages'
       - '.env:/.env'
     healthcheck:
-      test: ["CMD", "curl", "-f", "http://localhost:8686/api/v1/system/status"]
+      test: ["CMD", "curl", "-f", "http://localhost:8686/ping"]
       interval: 30s
       timeout: 10s
       retries: 3
@@ -303,7 +303,7 @@ services:
     volumes:
       - './prowlarr:/config'
     healthcheck:
-      test: ["CMD", "curl", "-f", "http://localhost:9696/api/v1/system/status"]
+      test: ["CMD", "curl", "-f", "http://localhost:9696/ping"]
       interval: 30s
       timeout: 10s
       retries: 3
@@ -376,7 +376,7 @@ services:
       - './scripts/install-python-packages.sh:/custom-cont-init.d/install-python-packages'
       - '.env:/.env'
     healthcheck:
-      test: ["CMD", "curl", "-f", "http://localhost:7878/api/v3/system/status"]
+      test: ["CMD", "curl", "-f", "http://localhost:7878/ping"]
       interval: 30s
       timeout: 10s
       retries: 3
@@ -418,7 +418,7 @@ services:
       - './scripts/install-python-packages.sh:/custom-cont-init.d/install-python-packages'
       - '.env:/.env'
     healthcheck:
-      test: ["CMD", "curl", "-f", "http://localhost:8989/api/v3/system/status"]
+      test: ["CMD", "curl", "-f", "http://localhost:8989/ping"]
       interval: 30s
       timeout: 10s
       retries: 3
