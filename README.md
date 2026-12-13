@@ -341,6 +341,9 @@ can have:
 - **Stay a season ahead of…** chosen people: the first season asked for is fetched first, then
   when anyone ticked starts a season (plays any episode of it), the next season is fetched. Gaps in
   the season they're in are fetched too. Plays through the Tunarr channels don't count.
+  With a Cleanup delete rule, what Cleanup deleted is never fetched again: those episodes are left
+  unmonitored, and seasons before the first one still on disk count as watched even when Plex has
+  lost their plays (Call the Midwife: a season ahead, deleted as Amanda watches).
 - **Holiday specials** come with their season: British shows file Christmas specials under Specials
   (season 0), so a season's fetch includes the specials shown after it started and before the next
   season that are named for a holiday or were shown Dec 15–Jan 6. Other specials are left alone.
