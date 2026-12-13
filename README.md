@@ -316,7 +316,9 @@ Files are deleted through Sonarr/Radarr, and the episode, season or movie is unm
 isn't downloaded again. A title Sonarr/Radarr doesn't have (added by hand) is deleted through
 Plex instead, by the same rules (a show episode by episode). Either way the folder's media
 cache entries go too, then the `.mediabox_cache.json` file once it's empty, then the folder
-if nothing is left in it. Nothing
+if nothing is left in it. When a title is gone for good its settings go too: a rule whose title
+Plex no longer has is removed, and a show Cleanup finished (its date) or that Sonarr no longer
+has loses its Seasons settings, so nothing fetches it again. Nothing
 being played (Tunarr included) is deleted. "What it did" lists every
 deletion. State: `kometa/cleanup.json`. This replaced Maintainerr, which was removed.
 

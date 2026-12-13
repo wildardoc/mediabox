@@ -1899,6 +1899,7 @@ def channel_use():
 # Shows fetched a season at a time, ahead of their people (seasons.py).
 SEASONS = seasons.Manager(CONFIG, CLEANUP, CLEANUP.arr["show"], os.environ.get("TRANSCODE_QUEUE_DIR", "/transcode-queue"),
                           os.environ.get("SEERR_URL", ""), os.environ.get("SEERR_CONFIG", "/import/seerr"), preview=PREVIEW)
+CLEANUP.on_show_gone = SEASONS.forget_shows    # a show Cleanup finished isn't fetched again
 SEASONS_EVERY = int(os.environ.get("SEASONS_EVERY", "600"))
 
 

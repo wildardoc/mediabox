@@ -137,6 +137,10 @@ def waiting_text(rule, episodes, watched, names):
 
 # ------------------------------------------------------------- the apps ---
 
+class Gone(ValueError):
+    """The title is gone from Plex: its rule has nothing left to do."""
+
+
 class Arr:
     def __init__(self, app, port, host, config_dir):
         self.app, self.base = app, f"http://{host}:{port}/api/v3/"
@@ -163,6 +167,7 @@ class Manager:
         self.plex_url, self.plex_token, self.preview = plex_url.rstrip("/"), plex_token, preview
         self.arr = {k: Arr(app, port, arr_host, arr_config_dir) for k, (app, port) in ARR.items()}
         self.queue_dir = os.environ.get("TRANSCODE_QUEUE_DIR", "/transcode-queue")
+        self.on_show_gone = None    # called with [tvdb ids] of shows Cleanup finished (Seasons forgets them)
         self.lock = threading.Lock()      # the state file
         self.running = threading.Lock()   # one pass at a time
 
@@ -276,7 +281,7 @@ class Manager:
     def plex_item(self, key):
         items = self.plex(f"/library/metadata/{key}?includeGuids=1").get("Metadata") or []
         if not items:
-            raise ValueError("Plex doesn't have that title any more")
+            raise Gone("Plex doesn't have that title any more")
         return items[0]
 
     def sections(self):
@@ -418,6 +423,13 @@ class Manager:
                                           playing_shows.get(key, set()), key in playing_movies)
                     deleted += n
                     rule["status"] = status
+                except Gone:
+                    # deleted from Plex some other way: the rule goes with it
+                    rule["status"] = "Gone from Plex"
+                    if act:
+                        data.setdefault("finished", []).append(key)
+                        data.setdefault("new_log", []).append({"at": now, "title": rule["title"], "done": True,
+                                                               "text": "Gone from Plex: rule removed"})
                 except Exception as e:  # noqa: BLE001 - one title's trouble doesn't stop the rest
                     rule["status"] = f"Couldn't check: {type(e).__name__}: {e}"
         except Exception as e:  # noqa: BLE001
@@ -434,6 +446,11 @@ class Manager:
             fresh["log"] += data.get("new_log", [])
             fresh["last_run"], fresh["last_error"] = now, error
             self.save(fresh)
+        if data.get("gone_shows") and self.on_show_gone:
+            try:
+                self.on_show_gone(data["gone_shows"])
+            except Exception as e:  # noqa: BLE001
+                error = error or f"Seasons couldn't forget the deleted shows: {e}"
         return {"deleted": deleted, "error": error, "acted": act}
 
     def _one(self, data, rule, hist, names, now, settings, act, arr_cache, playing_eps, playing_movie):
@@ -478,6 +495,7 @@ class Manager:
                 if act:
                     arr.call("PUT", "series/editor", {"seriesIds": [series["id"]], "monitored": False})
                     data.setdefault("finished", []).append(rule["key"])
+                    data.setdefault("gone_shows", []).append(str(series.get("tvdbId")))
                 say(("Deadline reached: " if act else "Deadline reached (would): ") + "show unmonitored, rule finished")
             left = sum(1 for e in episodes if e["file"]) - sum(len(v) for v in plan["files"].values())
             wait = waiting_text(rule, [e for e in episodes if e["file"] and e["id"] not in plan["episodes"]],

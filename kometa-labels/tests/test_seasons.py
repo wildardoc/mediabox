@@ -157,5 +157,23 @@ class UpgradeTest(unittest.TestCase):
         self.assertEqual(w[0]["season"], 1)
 
 
+class ForgetTest(unittest.TestCase):
+    def test_deleted_show_loses_its_settings(self):
+        import tempfile
+        d = tempfile.mkdtemp()
+        m = seasons.Manager(d, None, None, d, "", d)
+        with m.lock:
+            data = m.load()
+            data["shows"] = {"1": {"title": "Gone"}, "2": {"title": "Kept"}}
+            data["tried"] = {"1": {"3": 5}}
+            data["inflight"] = {"tvdb": "1", "season": 3}
+            m.save(data)
+        m.forget_shows(["1"])
+        data = m.load()
+        self.assertEqual(list(data["shows"]), ["2"])
+        self.assertEqual(data["tried"], {})
+        self.assertIsNone(data["inflight"])
+
+
 if __name__ == "__main__":
     unittest.main()

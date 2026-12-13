@@ -320,6 +320,25 @@ class Manager:
             self.save(data)
         return self.view()
 
+    def forget_shows(self, tvdbs):
+        """Shows deleted for good (Cleanup finished them, or Sonarr no longer has
+        them): drop their settings so nothing fetches them again."""
+        tvdbs = {str(t) for t in tvdbs if t}
+        if not tvdbs:
+            return
+        with self.lock:
+            data = self.load()
+            for t in tvdbs:
+                cfg = data["shows"].pop(t, None)
+                for k in ("tried", "misses", "upgraded"):
+                    data[k].pop(t, None)
+                if cfg:
+                    data["log"].append({"at": time.time(), "title": cfg.get("title") or t,
+                                        "text": "Deleted: its season settings were removed", "done": True})
+            if data["inflight"] and data["inflight"]["tvdb"] in tvdbs:
+                data["inflight"] = None
+            self.save(data)
+
     def shows_list(self):
         """Every show in Sonarr, for the Seasons page: what's on disk, who
         asked for it, and its settings here."""
@@ -505,6 +524,8 @@ class Manager:
             fresh["log"] += log
             fresh["last_run"], fresh["last_error"] = now, error
             self.save(fresh)
+        if act and data.get("gone"):
+            self.forget_shows(data["gone"])
         return {"started": started, "error": error}
 
     def _register(self, data, series, now, act, say):
@@ -582,7 +603,7 @@ class Manager:
 
     def _plan(self, data, series, now):
         """Every show's wish list (best first, across shows), and its status line."""
-        hist, skip = {}, None
+        hist, skip, gone = {}, None, []
         cleanup_rules = self.cleanup.load()["rules"]
         plex_shows = self._plex_shows()
         out = []
@@ -592,7 +613,10 @@ class Manager:
                 continue
             s = series.get(tvdb)
             if not s:
-                cfg["status"] = "Not in Sonarr"
+                if series:                  # Sonarr answered: the show was deleted there
+                    gone.append(tvdb)
+                else:
+                    cfg["status"] = "Not in Sonarr"
                 continue
             table = season_table(self.episodes(s["id"]), now)
             queued = {(r.get("episode") or {}).get("seasonNumber") for r in self.downloading() if r.get("seriesId") == s["id"]}
@@ -614,6 +638,7 @@ class Manager:
             for w in wish:
                 out.append({**w, "tvdb": tvdb, "title": cfg["title"], "series_id": s["id"],
                             "latest": max((n for n, t in table.items() if t["aired"]), default=0)})
+        data["gone"] = gone
         return sorted(out, key=lambda w: (PRIORITY[w["kind"]], w["title"].lower(), w["season"]))
 
     def _status(self, cfg, table, watched, wish, inflight, tvdb, downloading=()):
