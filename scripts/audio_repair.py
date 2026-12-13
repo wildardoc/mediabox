@@ -19,7 +19,10 @@ Each nightly batch:
      skipped (retried after --retry-days) and never touched
   3. Moves the damaged file into a hidden hold folder on the same dataset
      (an instant rename; Plex ignores it), rescans, and searches, so the
-     *arr downloads a replacement that import.sh converts with the fixed code
+     *arr downloads a replacement that import.sh converts with the fixed code.
+     The held file looks deleted to Sonarr/Radarr, which then unmonitor it;
+     it's monitored again before the search, and again once replaced or
+     restored: a repair never changes what's wanted.
 On later runs, held files are deleted once a replacement MP4 is in place,
 or moved back if nothing arrived within --hold-days.
 
@@ -303,7 +306,7 @@ def in_queue(arr, item):
 
 def check_held(state, arrs, args):
     now = time.time()
-    rescans = set()
+    rescans, restored = set(), []
     try:
         queue_index = transcode_queue.QueueIndex()
     except OSError:
@@ -335,6 +338,8 @@ def check_held(state, arrs, args):
             if not args.dry_run:
                 os.remove(item['held_path'])
             item.update(status='done', new_path=new, done_at=now, channels=channels)
+            if not args.dry_run:
+                keep_monitored(arr, item)
         elif new or in_queue(arr, item):
             # Downloading, or imported but media_update hasn't finished the MP4 yet
             if age_days > args.hold_days * 3:
@@ -353,9 +358,27 @@ def check_held(state, arrs, args):
             item.update(status='failed' if item['attempts'] >= MAX_ATTEMPTS else 'pending',
                         restored_at=now, note='no replacement arrived')
             rescans.add((item['kind'], item['arr_id']))
+            restored.append(item)
     for kind, arr_id in rescans:
         if not args.dry_run:
             rescan(arrs[kind], kind, arr_id)
+    if not args.dry_run:
+        for item in restored:
+            keep_monitored(arrs[item['kind']], item)
+
+
+def keep_monitored(arr, item):
+    """A held file looks deleted to Sonarr/Radarr, and with "unmonitor deleted"
+    on they unmonitor it, so the search skips it and it stays off after the
+    replacement (or the restored file) is in. A repair never changes what's
+    wanted: turn it back on."""
+    try:
+        if item['kind'] == 'tv':
+            arr.call('PUT', '/episode/monitor', {'episodeIds': item['episode_ids'], 'monitored': True})
+        else:
+            arr.call('PUT', '/movie/editor', {'movieIds': [item['arr_id']], 'monitored': True})
+    except (OSError, ValueError) as e:
+        log(f"⚠️  Couldn't re-monitor {item.get('title', '?')}: {e}")
 
 
 def rescan(arr, kind, arr_id):
@@ -428,6 +451,8 @@ def start_batch(state, arrs, plays, args):
             state['items'][p].update(status='held', held_path=held, held_at=time.time())
         save_state(state)
         rescan(arr, kind, arr_id)
+        for p in paths:
+            keep_monitored(arr, state['items'][p])
         if kind == 'tv':
             ids = [i for p in paths for i in state['items'][p]['episode_ids']]
             arr.command('EpisodeSearch', wait=False, episodeIds=ids)
