@@ -340,6 +340,11 @@ can have:
   season that are named for a holiday or were shown Dec 15–Jan 6. Other specials are left alone.
 - **Fill in missing seasons when the server is quiet:** the show's missing seasons, one at a time,
   earliest first. Not with a delete rule (it would bring back what Cleanup deletes).
+- **Upgrade low-quality episodes when the server is quiet:** Sonarr's own upgrade search
+  ("cutoff unmet": monitored episodes below the quality profile's cutoff), paced a season at a time,
+  earliest first, after everything else. Sonarr alone only upgrades from new releases in its feed,
+  and its "Search All" would queue every episode at once. The **Low quality** list shows which shows
+  have such episodes. A season with no better copy is tried again after a week, then less often.
 
 **Every show added to Sonarr from now on starts staggered**, a season ahead of whoever asked for it
 in Seerr. Only the first season asked for stays monitored; the rest wait their turn (seasons already

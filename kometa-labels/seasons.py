@@ -14,6 +14,11 @@ series a show gets one season more than its people need:
   fill    (a switch per show) when the server is quiet, fetch the show's
           missing seasons one at a time, earliest first. Not with a delete
           rule: it would bring back what Cleanup deletes.
+  upgrade (a switch per show) when the server is quiet, search for better
+          copies of the episodes below the show's quality profile's cutoff
+          (Sonarr's "cutoff unmet"), a season at a time, earliest first.
+          Sonarr only upgrades from its RSS feed by itself, so old SD
+          episodes otherwise stay as they are. Last in line.
 
 Every show Sonarr adds from now on starts like this: "ahead" on, its people
 the ones who asked for it in Seerr, only its first season monitored. (Seerr's
@@ -25,7 +30,7 @@ last has downloaded (or nothing more turned up) and the conversion queue has
 fewer than `max_waiting` normal jobs waiting (the library scan's low-priority
 ones don't count) and Sonarr has no more than `max_downloads` episodes
 downloading (0: nothing). A season already in Sonarr's queue isn't searched again. First seasons of new
-shows go first, then next seasons, then gaps, then fill-ins.
+shows go first, then next seasons, then gaps, then fill-ins, then upgrades.
 
 "Watched" is Plex's play history, as for Cleanup: plays through the Tunarr
 channels don't count. A season that couldn't be found is tried again a week
@@ -52,7 +57,12 @@ SETTLE = 1800           # after a search, nothing grabbed for 30 minutes: done
 GIVE_UP = DAY           # still downloading after a day: let the next one start
 ACTIVE = {"downloading", "queued", "delay"}
 LOG_KEEP = 300
-PRIORITY = {"first": 0, "next": 1, "gap": 2, "fill": 3}
+PRIORITY = {"first": 0, "next": 1, "gap": 2, "fill": 3, "upgrade": 4}
+
+
+def tried_key(kind, season):
+    """tried/misses key: upgrades of a season are tracked apart from fetching it."""
+    return f"u{season}" if kind == "upgrade" else str(season)
 
 
 # ------------------------------------------------------- the decisions ----
@@ -77,7 +87,9 @@ def is_holiday_special(e):
 
 def season_table(episodes, now):
     """{season: {aired, have, monitored, missing, missing_monitored, ids,
-    extra, extra_monitored}} from Sonarr's episode list, regular seasons only.
+    upgrade, extra, extra_monitored}} from Sonarr's episode list (with
+    includeEpisodeFile), regular seasons only. upgrade: monitored episodes
+    whose file is below the profile's cutoff.
     extra: the holiday specials (season 0) shown after the season started and
     before the next one, missing a file: British shows file Christmas
     specials there."""
@@ -87,11 +99,13 @@ def season_table(episodes, now):
         if s < 1:
             continue
         t = out.setdefault(s, {"aired": 0, "have": 0, "monitored": False, "missing": [],
-                               "missing_monitored": [], "ids": []})
+                               "missing_monitored": [], "ids": [], "upgrade": []})
         t["ids"].append(e["id"])
         t["monitored"] = t["monitored"] or bool(e.get("monitored"))
         if e.get("hasFile"):
             t["have"] += 1
+            if e.get("monitored") and (e.get("episodeFile") or {}).get("qualityCutoffNotMet"):
+                t["upgrade"].append(e["id"])
         if _aired(e, now):
             t["aired"] += 1
             if not e.get("hasFile"):
@@ -167,9 +181,17 @@ def plan_show(cfg, table, watched, tried, cleanup_type, now, misses=None):
         for s in aired:
             if table[s]["missing"] or table[s]["extra"]:
                 add(s, "fill", f"filling in season {s}", True)
+    wishes = list(want.values())
+    if cfg.get("upgrade"):
+        for s in aired:
+            ids = table[s].get("upgrade") or []
+            if ids:
+                wishes.append({"season": s, "kind": "upgrade", "why": f"better copies of season {s}", "monitor": False,
+                               "missing": len(ids), "specials": [], "episodes": False, "upgrade": list(ids)})
     misses = misses or {}
-    out = [w for w in want.values()
-           if now - tried.get(str(w["season"]), 0) >= retry_after(misses.get(str(w["season"]), 1))]
+    out = [w for w in wishes
+           if now - tried.get(tried_key(w["kind"], w["season"]), 0)
+           >= retry_after(misses.get(tried_key(w["kind"], w["season"]), 1))]
     return sorted(out, key=lambda w: (PRIORITY[w["kind"]], w["season"]))
 
 
@@ -219,8 +241,8 @@ class Manager:
             data = {}
         data["settings"] = {**DEFAULTS, **data.get("settings", {})}
         data.setdefault("since", time.time())   # shows Sonarr adds after this start staggered
-        data.setdefault("shows", {})            # tvdb id -> {title, ahead, fill, people, set_at, status}
-        data.setdefault("tried", {})            # tvdb id -> {season: when}
+        data.setdefault("shows", {})            # tvdb id -> {title, ahead, fill, upgrade, people, set_at, status}
+        data.setdefault("tried", {})            # tvdb id -> {season (or "u<season>" for upgrades): when}
         data.setdefault("misses", {})           # tvdb id -> {season: fruitless tries in a row}
         data.setdefault("inflight", None)
         data.setdefault("log", [])
@@ -262,7 +284,7 @@ class Manager:
             self.save(data)
         return self.view()
 
-    def set_show(self, tvdb, title, ahead, fill, people):
+    def set_show(self, tvdb, title, ahead, fill, people, upgrade=None):
         tvdb = str(tvdb or "")
         if not tvdb.isdigit():
             raise ValueError("That show has no TVDB id, so Sonarr can't be matched")
@@ -272,7 +294,8 @@ class Manager:
             data = self.load()
             old = data["shows"].get(tvdb, {})
             data["shows"][tvdb] = {**old, "title": title or old.get("title") or tvdb, "ahead": bool(ahead),
-                                   "fill": bool(fill), "people": chosen, "set_at": time.time()}
+                                   "fill": bool(fill), "people": chosen, "set_at": time.time(),
+                                   "upgrade": bool(old.get("upgrade") if upgrade is None else upgrade)}
             self.save(data)
         return self.view()
 
@@ -286,6 +309,12 @@ class Manager:
             asked = {}
         plex = self._plex_shows()
         rules = self.cleanup.load()["rules"]
+        low = {}
+        try:
+            for r in (self.sonarr.call("GET", "wanted/cutoff?pageSize=100000&monitored=true") or {}).get("records") or []:
+                low[r.get("seriesId")] = low.get(r.get("seriesId"), 0) + 1
+        except Exception:  # noqa: BLE001 - only a count on the page
+            pass
         out = []
         for s in self.sonarr.call("GET", "series") or []:
             tvdb = str(s.get("tvdbId") or "")
@@ -310,6 +339,7 @@ class Manager:
                         "incomplete": sorted(n for n, t in table.items() if t["missing"]),
                         "requested_by": asked.get(tvdb, []), "people": cfg.get("people"),
                         "ahead": bool(cfg.get("ahead")), "fill": bool(cfg.get("fill")), "status": cfg.get("status"),
+                        "upgrade": bool(cfg.get("upgrade")), "low_quality": low.get(s["id"], 0),
                         "rule": rule.get("type"), "added": _ts(s.get("added"))})
         return {"shows": sorted(out, key=lambda x: x["title"].lower())}
 
@@ -374,7 +404,7 @@ class Manager:
         return self._queue
 
     def episodes(self, series_id):
-        return self.sonarr.call("GET", f"episode?seriesId={series_id}") or []
+        return self.sonarr.call("GET", f"episode?seriesId={series_id}&includeEpisodeFile=true") or []
 
     def monitor(self, series_id, seasons, on, new_items=None):
         s = self.sonarr.call("GET", f"series/{series_id}")
@@ -471,22 +501,29 @@ class Manager:
             data["inflight"] = None
             return
         t = season_table(self.episodes(s["id"]), now).get(cur["season"], {})
-        missing = (t.get("missing_monitored") or []) + [i for i in t.get("extra_monitored") or [] if i in cur.get("specials", [])]
+        upgrade = cur.get("kind") == "upgrade"
+        if upgrade:
+            missing = [i for i in t.get("upgrade") or [] if i in cur.get("upgrade", [])]
+        else:
+            missing = (t.get("missing_monitored") or []) + [i for i in t.get("extra_monitored") or [] if i in cur.get("specials", [])]
         busy = any(r.get("seriesId") == s["id"] for r in self.downloading())
         searched = self._searches_done(cur.get("commands") or [])
+        none_found = (f"Season {cur['season']}: no better copies found" if upgrade else f"Season {cur['season']}: nothing found")
+        some_left = (f"Season {cur['season']}: {cur.get('missing', 0) - len(missing)} upgraded, "
+                     f"{len(missing)} without a better copy" if upgrade
+                     else f"Season {cur['season']}: {len(missing)} episode(s) not found")
         done = None
         if not missing:
-            done = f"Season {cur['season']}: downloaded"
+            done = f"Season {cur['season']}: " + ("all upgraded" if upgrade else "downloaded")
         elif not busy and searched and now - cur["started"] > 120:
-            done = (f"Season {cur['season']}: nothing found" if len(missing) >= cur.get("missing", 0)
-                    else f"Season {cur['season']}: {len(missing)} episode(s) not found")
+            done = none_found if len(missing) >= cur.get("missing", 0) else some_left
         elif now - cur["started"] > GIVE_UP:
-            done = f"Season {cur['season']}: still not all here after a day ({len(missing)} missing); moving on"
+            done = (f"Season {cur['season']}: still not all here after a day ({len(missing)} "
+                    f"{'not upgraded' if upgrade else 'missing'}); moving on")
         elif not busy and now - cur["started"] > SETTLE:
-            done = (f"Season {cur['season']}: nothing found" if len(missing) >= cur.get("missing", 0)
-                    else f"Season {cur['season']}: {len(missing)} episode(s) not found")
+            done = none_found if len(missing) >= cur.get("missing", 0) else some_left
         if done:
-            key = str(cur["season"])
+            key = tried_key(cur.get("kind"), cur["season"])
             miss = data["misses"].setdefault(cur["tvdb"], {})
             if missing:
                 data["tried"].setdefault(cur["tvdb"], {})[key] = now
@@ -505,7 +542,7 @@ class Manager:
         plex_shows = self._plex_shows()
         out = []
         for tvdb, cfg in data["shows"].items():
-            if not (cfg.get("ahead") or cfg.get("fill")):
+            if not (cfg.get("ahead") or cfg.get("fill") or cfg.get("upgrade")):
                 cfg["status"] = None
                 continue
             s = series.get(tvdb)
@@ -544,10 +581,12 @@ class Manager:
         if downloading:
             bits.append(f"Season {', '.join(map(str, downloading))} downloading in Sonarr")
         if inflight and inflight["tvdb"] == tvdb:
-            bits.append(f"Fetching season {inflight['season']} now")
+            bits.append(f"{'Upgrading' if inflight.get('kind') == 'upgrade' else 'Fetching'} season {inflight['season']} now")
         elif wish:
             w = wish[0]
-            what = (f"season {w['season']}" if w["episodes"] else
+            what = (f"better copies of season {w['season']} ({w['missing']} episode{'s' if w['missing'] > 1 else ''})"
+                    if w["kind"] == "upgrade" else
+                    f"season {w['season']}" if w["episodes"] else
                     f"season {w['season']}'s holiday special{'s' if len(w['specials']) > 1 else ''}")
             if w["episodes"] and w["specials"]:
                 what += " and its holiday special" + ("s" if len(w["specials"]) > 1 else "")
@@ -568,6 +607,16 @@ class Manager:
         return None
 
     def _start(self, data, series, w, now, act, say):
+        if w["kind"] == "upgrade":
+            verb = "Searching" if act else "Would search"
+            say(w["title"], f"{verb} for better copies of season {w['season']} ({w['missing']} episode(s) below the cutoff)")
+            if not act:
+                return None
+            c = self.sonarr.call("POST", "command", {"name": "EpisodeSearch", "episodeIds": w["upgrade"]})
+            data["inflight"] = {"tvdb": w["tvdb"], "title": w["title"], "season": w["season"], "started": now,
+                                "missing": w["missing"], "why": w["why"], "specials": [], "kind": "upgrade",
+                                "upgrade": w["upgrade"], "commands": [c["id"]] if c and c.get("id") else []}
+            return data["inflight"]
         verb = "Fetching" if act else "Would fetch"
         sp = f", with {len(w['specials'])} holiday special(s)" if w["specials"] else ""
         say(w["title"], f"{verb} season {w['season']} ({w['missing']} episode(s){sp}): {w['why']}")

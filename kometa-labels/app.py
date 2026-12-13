@@ -2183,7 +2183,7 @@ class Handler(BaseHTTPRequestHandler):
             "/api/cleanup/run": cleanup_run,
             "/api/seasons/settings": lambda: SEASONS.save_settings(body.get("settings") or {}),
             "/api/seasons/show": lambda: SEASONS.set_show(body.get("tvdb"), body.get("title"), body.get("ahead"),
-                                                          body.get("fill"), body.get("people")),
+                                                          body.get("fill"), body.get("people"), body.get("upgrade")),
             "/api/seasons/run": seasons_run,
         }
         path = urlparse(self.path).path

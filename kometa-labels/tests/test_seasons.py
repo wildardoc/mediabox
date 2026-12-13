@@ -124,5 +124,40 @@ class FillTest(unittest.TestCase):
         self.assertEqual(seasons.seasons_text(t), "1-2, 4")
 
 
+class UpgradeTest(unittest.TestCase):
+    def eps(self, low_mon=True):
+        """Season 1 all on disk, episodes 1-3 below the cutoff; season 2 fine."""
+        out = []
+        for i in range(1, 6):
+            out.append({"id": i, "seasonNumber": 1, "episodeNumber": i, "hasFile": True, "monitored": low_mon or i > 3,
+                        "airDateUtc": PAST, "episodeFile": {"qualityCutoffNotMet": i <= 3}})
+        for i in range(1, 4):
+            out.append({"id": 10 + i, "seasonNumber": 2, "episodeNumber": i, "hasFile": True, "monitored": True,
+                        "airDateUtc": PAST, "episodeFile": {"qualityCutoffNotMet": False}})
+        return out
+
+    def plan(self, table, **kw):
+        return seasons.plan_show({"upgrade": True, **kw}, table, {}, kw.pop("tried", {}), None, NOW)
+
+    def test_upgrade_searches_the_low_quality_episodes(self):
+        w = self.plan(seasons.season_table(self.eps(), NOW))
+        self.assertEqual([(x["season"], x["kind"], x["upgrade"]) for x in w], [(1, "upgrade", [1, 2, 3])])
+
+    def test_only_monitored_episodes(self):
+        self.assertEqual(self.plan(seasons.season_table(self.eps(low_mon=False), NOW)), [])
+
+    def test_upgrades_come_after_fetching(self):
+        eps = self.eps() + [{"id": 30, "seasonNumber": 3, "episodeNumber": 1, "hasFile": False,
+                             "monitored": False, "airDateUtc": PAST}]
+        w = self.plan(seasons.season_table(eps, NOW), fill=True)
+        self.assertEqual([(x["season"], x["kind"]) for x in w], [(3, "fill"), (1, "upgrade")])
+
+    def test_upgrade_retries_are_kept_apart_from_fetching(self):
+        t = seasons.season_table(self.eps(), NOW)
+        w = seasons.plan_show({"upgrade": True}, t, {}, {"1": NOW - 60}, None, NOW)
+        self.assertEqual([x["kind"] for x in w], ["upgrade"])
+        self.assertEqual(seasons.plan_show({"upgrade": True}, t, {}, {"u1": NOW - 60}, None, NOW), [])
+
+
 if __name__ == "__main__":
     unittest.main()
