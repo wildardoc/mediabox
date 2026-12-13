@@ -185,6 +185,21 @@ class PartlyMonitoredTest(unittest.TestCase):
         w = seasons.plan_show({"ahead": True}, seasons.season_table(eps, NOW), {}, {}, None, NOW)
         self.assertEqual((w[0]["season"], w[0]["monitor"], w[0]["missing"]), (15, True, 7))
 
+    def test_cleanup_deleted_episodes_are_never_refetched(self):
+        """Call the Midwife with a delete-when-watched rule: S1-14 and S15E1-7
+        were watched and deleted (unmonitored), Plex lost the plays. Nothing
+        may be fetched; the next season is wanted once it airs."""
+        eps = [{"id": s * 100 + i, "seasonNumber": s, "episodeNumber": i, "airDateUtc": PAST,
+                "hasFile": s == 15 and i == 8, "monitored": s == 15 and i == 8}
+               for s in range(1, 16) for i in range(1, 9)]
+        table = seasons.season_table(eps, NOW)
+        self.assertEqual(seasons.plan_show({"ahead": True}, table, {}, {}, "watched", NOW), [])
+        self.assertEqual(seasons.plan_show({"ahead": True}, table, {"Amanda": {(15, 3): 1}}, {}, "watched", NOW), [])
+        eps += [{"id": 1601, "seasonNumber": 16, "episodeNumber": 1, "airDateUtc": PAST,
+                 "hasFile": False, "monitored": False}]
+        w = seasons.plan_show({"ahead": True}, seasons.season_table(eps, NOW), {}, {}, "watched", NOW)
+        self.assertEqual([(x["season"], x["kind"], x["monitor"]) for x in w], [(16, "next", True)])
+
 
 if __name__ == "__main__":
     unittest.main()

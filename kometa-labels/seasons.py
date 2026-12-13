@@ -146,12 +146,16 @@ def plan_show(cfg, table, watched, tried, cleanup_type, now, misses=None):
     if not aired:
         return []
     want = {}
+    deleting = cleanup_type not in (None, "keep")
 
     def add(season, kind, why, monitor):
         if season not in table or not table[season]["aired"]:
             return
         t = table[season]
         missing = t["missing"] if monitor or not t["monitored"] else t["missing_monitored"]
+        if deleting and t["monitored"]:
+            # Cleanup unmonitors what it deletes: never turn those back on
+            missing = t["missing_monitored"]
         extra = t["extra"]
         if kind == "gap":
             # what Cleanup deleted is unmonitored; a special nobody has watched is still wanted
@@ -171,7 +175,16 @@ def plan_show(cfg, table, watched, tried, cleanup_type, now, misses=None):
     if cfg.get("ahead"):
         started = {name: furthest(w) for name, w in watched.items()}
         started = {n: s for n, s in started.items() if s}
-        if not started:
+        live = [s for s in aired if table[s]["monitored"] or table[s]["have"]]
+        # Plex can lose the play history of what Cleanup deleted: seasons before
+        # the first one still on disk/monitored, or deleted episodes in it, mean
+        # people are watching that season
+        cleared = deleting and live and (live[0] > aired[0] or
+                                         len(table[live[0]]["missing"]) > len(table[live[0]]["missing_monitored"]))
+        if not started and cleared:
+            add(live[0], "gap", f"season {live[0]} is being watched", False)
+            add(live[0] + 1, "next", f"season {live[0]} is being watched", True)
+        elif not started:
             mon = [s for s in aired if table[s]["monitored"]]
             first = mon[0] if mon else aired[0]
             add(first, "first", f"season {first}: nobody has started yet", True)
