@@ -186,6 +186,7 @@ class Worker:
         self.was_busy = False
         self.mu = None
         self.arr_enabled = truthy(setting('TRANSCODE_ARR_ACTIONS', 'true')) and arr_client.can_act()
+        self.arr_lock = threading.Lock()
         self.reject_delete = truthy(setting('TRANSCODE_REJECT_DELETE', 'true'))
         self.last_prune = 0
         # New code is loaded between jobs when asked (systemctl reload; on
@@ -224,9 +225,22 @@ class Worker:
                 if result:
                     logging.info(f"Recovered {jid} from before restart -> {result[0]}")
 
+    def arr_loop(self):
+        """*arr requests on their own thread: a job paused for viewers can sit
+        for hours, and Sonarr/Radarr should still hear about the other hosts'
+        conversions (rescans) and rejections meanwhile."""
+        while not self.stop.wait(max(self.poll, 5)):
+            try:
+                with self.arr_lock:
+                    self.process_arr_requests()
+            except Exception:
+                logging.exception("*arr request error")
+
     def run_forever(self):
         self.install_signals()
         self.startup()
+        if self.arr_enabled:
+            threading.Thread(target=self.arr_loop, daemon=True, name='arr').start()
         while not self.stop.is_set():
             try:
                 self.tick()
@@ -244,7 +258,8 @@ class Worker:
     def tick(self, once=False):
         """One pass. Returns True if a job ran."""
         if self.arr_enabled:
-            self.process_arr_requests()
+            with self.arr_lock:
+                self.process_arr_requests()
         self.expand_dirs()
         self.probe_pending()
         handed = self.handed_over_job()
