@@ -31,7 +31,7 @@ if [[ "${1:-}" == "--fresh" ]]; then
 fi
 if [[ ! -f "$DEV_CONFIG/labeler.json" ]]; then
     mkdir -p "$DEV_CONFIG/logs"
-    for f in labeler.json config.yml outside_lists_movies.yml tunarr_counts.json; do
+    for f in labeler.json config.yml outside_lists_movies.yml tunarr_counts.json seasons.json cleanup.json; do
         [[ -f "$LIVE/kometa/$f" ]] && cp -p "$LIVE/kometa/$f" "$DEV_CONFIG/"
     done
     echo "Copied the live state into $DEV_CONFIG"

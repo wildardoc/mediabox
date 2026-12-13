@@ -141,61 +141,62 @@ def retry_after(misses):
 
 def plan_show(cfg, table, watched, tried, cleanup_type, now, misses=None):
     """What this show would like fetched, best first:
-    [{season, kind, why, monitor, missing}]. watched: {person name: {(s, e): ts}}."""
+    [{season, kind, why, monitor, missing}]. watched: {person name: {(s, e): ts}}.
+
+    Downloading only looks for what's monitored and missing. Unmonitored
+    means someone decided it isn't wanted (Cleanup unmonitors what it deletes),
+    so it's left alone. The one exception is a season nothing was ever kept of
+    (no file, nothing monitored) that a rule here asks for: "a season ahead"
+    past the last season kept, or "fill in" on a show without a delete rule.
+    That whole season is turned on (monitor) and then searched."""
     aired = sorted(s for s, t in table.items() if t["aired"])
     if not aired:
         return []
-    want = {}
     deleting = cleanup_type not in (None, "keep")
+    last_kept = max((s for s in aired if table[s]["monitored"] or table[s]["have"]), default=0)
+    seen = {e for w in watched.values() for (s0, e) in w if s0 == 0}
+    want = {}
 
-    def add(season, kind, why, monitor):
+    def untouched(season):
+        return not table[season]["monitored"] and not table[season]["have"]
+
+    def add(season, kind, why, turn_on=False):
         if season not in table or not table[season]["aired"]:
             return
         t = table[season]
-        missing = t["missing"] if monitor or not t["monitored"] else t["missing_monitored"]
-        if deleting and t["monitored"]:
-            # Cleanup unmonitors what it deletes: never turn those back on
-            missing = t["missing_monitored"]
-        extra = t["extra"]
-        if kind == "gap":
-            # what Cleanup deleted is unmonitored; a special nobody has watched is still wanted
-            seen = {e for w in watched.values() for (s0, e) in w if s0 == 0}
-            missing = t["missing_monitored"]
+        turn_on = turn_on and untouched(season)
+        missing = t["missing"] if turn_on else t["missing_monitored"]
+        if turn_on:
+            extra = t["extra"]
+        elif deleting:
+            extra = t["extra_monitored"]
+        else:   # a holiday special of a season being watched that nobody has seen yet
             extra = [i for i in t["extra"] if i in t["extra_monitored"] or t["extra_numbers"][i] not in seen]
         if not missing and not extra:
             return
         if season in want and PRIORITY[want[season]["kind"]] <= PRIORITY[kind]:
             return
-        # monitor when any wanted episode isn't: a season with one monitored
-        # episode still needs the others turned on, or Sonarr's search skips them
-        unmonitored = set(missing) - set(t["missing_monitored"])
-        want[season] = {"season": season, "kind": kind, "why": why, "monitor": bool(unmonitored),
+        want[season] = {"season": season, "kind": kind, "why": why, "monitor": turn_on,
                         "missing": len(missing) + len(extra), "specials": list(extra), "episodes": bool(missing)}
 
     if cfg.get("ahead"):
         started = {name: furthest(w) for name, w in watched.items()}
         started = {n: s for n, s in started.items() if s}
-        live = [s for s in aired if table[s]["monitored"] or table[s]["have"]]
-        # Plex can lose the play history of what Cleanup deleted: seasons before
-        # the first one still on disk/monitored, or deleted episodes in it, mean
-        # people are watching that season
-        cleared = deleting and live and (live[0] > aired[0] or
-                                         len(table[live[0]]["missing"]) > len(table[live[0]]["missing_monitored"]))
-        if not started and cleared:
-            add(live[0], "gap", f"season {live[0]} is being watched", False)
-            add(live[0] + 1, "next", f"season {live[0]} is being watched", True)
-        elif not started:
+        if not started and not any(table[s]["have"] for s in aired):
+            # a new show: the season Sonarr was told to start with, else the first
             mon = [s for s in aired if table[s]["monitored"]]
-            first = mon[0] if mon else aired[0]
-            add(first, "first", f"season {first}: nobody has started yet", True)
+            if mon or not deleting:
+                first = mon[0] if mon else aired[0]
+                add(first, "first", f"season {first}: nobody has started yet", True)
         for name, s in sorted(started.items(), key=lambda x: -x[1]):
-            add(s + 1, "next", f"{name} started season {s}", True)
-            add(s, "gap", f"{name} is in season {s}", False)
-    if cfg.get("fill") and cleanup_type in (None, "keep"):
-        # every missing season: the earliest that isn't waiting (tried, or downloading) goes first
+            add(s + 1, "next", f"{name} started season {s}", s + 1 > last_kept)
+            add(s, "gap", f"{name} is in season {s}")
+    if cfg.get("fill") and not deleting:
         for s in aired:
-            if table[s]["missing"] or table[s]["extra"]:
-                add(s, "fill", f"filling in season {s}", True)
+            add(s, "fill", f"filling in season {s}", True)
+    for s in aired:     # anything else monitored and missing
+        if table[s]["missing_monitored"] or table[s]["extra_monitored"]:
+            add(s, "fill", f"season {s} is monitored but missing episodes")
     misses = misses or {}
     out = [w for w in want.values()
            if now - tried.get(str(w["season"]), 0) >= retry_after(misses.get(str(w["season"]), 1))]

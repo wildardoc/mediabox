@@ -341,9 +341,13 @@ can have:
 - **Stay a season ahead of…** chosen people: the first season asked for is fetched first, then
   when anyone ticked starts a season (plays any episode of it), the next season is fetched. Gaps in
   the season they're in are fetched too. Plays through the Tunarr channels don't count.
-  With a Cleanup delete rule, what Cleanup deleted is never fetched again: those episodes are left
-  unmonitored, and seasons before the first one still on disk count as watched even when Plex has
-  lost their plays (Call the Midwife: a season ahead, deleted as Amanda watches).
+- **What Seasons fetches:** only episodes that are monitored and missing. Unmonitored means
+  someone decided against it (Cleanup unmonitors what it deletes), so Seasons never turns those back
+  on. The one exception is a whole season nothing was ever kept of (no file, nothing monitored) that
+  a rule here asks for: the season after someone's furthest, past the last season kept, or "fill in"
+  on a show without a delete rule. That season is monitored, then searched. Removal (Cleanup), repair
+  (rejected files: deleted, kept monitored, searched again), downloading (Seasons) and upgrades
+  (Sonarr's cutoff list) are separate jobs that don't undo each other.
 - **Holiday specials** come with their season: British shows file Christmas specials under Specials
   (season 0), so a season's fetch includes the specials shown after it started and before the next
   season that are named for a holiday or were shown Dec 15–Jan 6. Other specials are left alone.

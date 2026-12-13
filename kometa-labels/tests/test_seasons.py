@@ -176,29 +176,35 @@ class ForgetTest(unittest.TestCase):
 
 
 class PartlyMonitoredTest(unittest.TestCase):
-    def test_unmonitored_episodes_of_a_monitored_season_get_monitored(self):
-        """Call the Midwife S15: only the last episode monitored (and on disk).
-        Fetching it must turn the other episodes on, or Sonarr's season search
-        skips them and the season looks "downloaded" over and over."""
-        eps = [{"id": i, "seasonNumber": 15, "episodeNumber": i, "hasFile": i == 8, "monitored": i == 8,
-                "airDateUtc": PAST} for i in range(1, 9)]
-        w = seasons.plan_show({"ahead": True}, seasons.season_table(eps, NOW), {}, {}, None, NOW)
-        self.assertEqual((w[0]["season"], w[0]["monitor"], w[0]["missing"]), (15, True, 7))
+    """Downloading only fetches what's monitored: unmonitored episodes were
+    decided against (Cleanup unmonitors what it deletes) and stay that way."""
 
-    def test_cleanup_deleted_episodes_are_never_refetched(self):
-        """Call the Midwife with a delete-when-watched rule: S1-14 and S15E1-7
-        were watched and deleted (unmonitored), Plex lost the plays. Nothing
-        may be fetched; the next season is wanted once it airs."""
+    def ctm(self, s16=None):
+        # Call the Midwife: S1-14 and S15E1-7 watched and deleted, S15E8 on disk
         eps = [{"id": s * 100 + i, "seasonNumber": s, "episodeNumber": i, "airDateUtc": PAST,
                 "hasFile": s == 15 and i == 8, "monitored": s == 15 and i == 8}
                for s in range(1, 16) for i in range(1, 9)]
-        table = seasons.season_table(eps, NOW)
-        self.assertEqual(seasons.plan_show({"ahead": True}, table, {}, {}, "watched", NOW), [])
-        self.assertEqual(seasons.plan_show({"ahead": True}, table, {"Amanda": {(15, 3): 1}}, {}, "watched", NOW), [])
-        eps += [{"id": 1601, "seasonNumber": 16, "episodeNumber": 1, "airDateUtc": PAST,
-                 "hasFile": False, "monitored": False}]
-        w = seasons.plan_show({"ahead": True}, seasons.season_table(eps, NOW), {}, {}, "watched", NOW)
+        if s16 is not None:
+            eps.append({"id": 1601, "seasonNumber": 16, "episodeNumber": 1, "airDateUtc": PAST,
+                        "hasFile": False, "monitored": s16})
+        return seasons.season_table(eps, NOW)
+
+    def test_unmonitored_episodes_are_left_alone(self):
+        for rule in (None, "watched"):
+            self.assertEqual(seasons.plan_show({"ahead": True}, self.ctm(), {}, {}, rule, NOW), [])
+            self.assertEqual(seasons.plan_show({"ahead": True}, self.ctm(), {"Amanda": {(15, 8): 1}}, {}, rule, NOW), [])
+
+    def test_fill_never_brings_back_deletions(self):
+        self.assertEqual(seasons.plan_show({"fill": True}, self.ctm(), {}, {}, "watched", NOW), [])
+
+    def test_next_season_ahead_of_the_last_one_kept(self):
+        w = seasons.plan_show({"ahead": True}, self.ctm(False), {"Amanda": {(15, 8): 1}}, {}, "watched", NOW)
         self.assertEqual([(x["season"], x["kind"], x["monitor"]) for x in w], [(16, "next", True)])
+
+    def test_a_monitored_season_is_fetched_without_play_history(self):
+        w = seasons.plan_show({"ahead": True}, self.ctm(True), {}, {}, "watched", NOW)
+        self.assertEqual([(x["season"], x["monitor"]) for x in w], [(16, False)])
+        self.assertEqual(seasons.plan_show({"ahead": True}, self.ctm(False), {}, {}, "watched", NOW), [])
 
 
 if __name__ == "__main__":
