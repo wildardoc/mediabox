@@ -125,38 +125,36 @@ class FillTest(unittest.TestCase):
 
 
 class UpgradeTest(unittest.TestCase):
-    def eps(self, low_mon=True):
-        """Season 1 all on disk, episodes 1-3 below the cutoff; season 2 fine."""
-        out = []
-        for i in range(1, 6):
-            out.append({"id": i, "seasonNumber": 1, "episodeNumber": i, "hasFile": True, "monitored": low_mon or i > 3,
-                        "airDateUtc": PAST, "episodeFile": {"qualityCutoffNotMet": i <= 3}})
-        for i in range(1, 4):
-            out.append({"id": 10 + i, "seasonNumber": 2, "episodeNumber": i, "hasFile": True, "monitored": True,
-                        "airDateUtc": PAST, "episodeFile": {"qualityCutoffNotMet": False}})
-        return out
+    SERIES = {1: {"id": 1, "tvdbId": 100, "title": "Good Eats", "monitored": True, "qualityProfileId": 1},
+              2: {"id": 2, "tvdbId": 200, "title": "Nova", "monitored": True, "qualityProfileId": 1},
+              3: {"id": 3, "tvdbId": 300, "title": "Kept", "monitored": True, "qualityProfileId": 4},
+              4: {"id": 4, "tvdbId": 400, "title": "Off", "monitored": False, "qualityProfileId": 1}}
 
-    def plan(self, table, **kw):
-        return seasons.plan_show({"upgrade": True, **kw}, table, {}, kw.pop("tried", {}), None, NOW)
+    def recs(self):
+        r = lambda i, sid, s: {"id": i, "seriesId": sid, "seasonNumber": s, "monitored": True}
+        return [r(1, 1, 0), r(2, 1, 2), r(3, 1, 2), r(4, 1, 1), r(5, 2, 3), r(6, 3, 1), r(7, 4, 1)]
 
-    def test_upgrade_searches_the_low_quality_episodes(self):
-        w = self.plan(seasons.season_table(self.eps(), NOW))
-        self.assertEqual([(x["season"], x["kind"], x["upgrade"]) for x in w], [(1, "upgrade", [1, 2, 3])])
+    def plan(self, tried=None, misses=None, turns=None):
+        return seasons.plan_upgrades(self.recs(), self.SERIES, {1}, tried or {}, misses or {}, turns or {}, NOW)
 
-    def test_only_monitored_episodes(self):
-        self.assertEqual(self.plan(seasons.season_table(self.eps(low_mon=False), NOW)), [])
+    def test_earliest_season_per_show_specials_last(self):
+        self.assertEqual([(w["title"], w["season"], w["upgrade"]) for w in self.plan()],
+                         [("Good Eats", 1, [4]), ("Nova", 3, [5])])
 
-    def test_upgrades_come_after_fetching(self):
-        eps = self.eps() + [{"id": 30, "seasonNumber": 3, "episodeNumber": 1, "hasFile": False,
-                             "monitored": False, "airDateUtc": PAST}]
-        w = self.plan(seasons.season_table(eps, NOW), fill=True)
-        self.assertEqual([(x["season"], x["kind"]) for x in w], [(3, "fill"), (1, "upgrade")])
+    def test_sonarr_decides_profile_and_monitoring(self):
+        titles = {w["title"] for w in self.plan()}
+        self.assertNotIn("Kept", titles)     # profile without upgrades
+        self.assertNotIn("Off", titles)      # unmonitored show
 
-    def test_upgrade_retries_are_kept_apart_from_fetching(self):
-        t = seasons.season_table(self.eps(), NOW)
-        w = seasons.plan_show({"upgrade": True}, t, {}, {"1": NOW - 60}, None, NOW)
-        self.assertEqual([x["kind"] for x in w], ["upgrade"])
-        self.assertEqual(seasons.plan_show({"upgrade": True}, t, {}, {"u1": NOW - 60}, None, NOW), [])
+    def test_shows_take_turns(self):
+        self.assertEqual(self.plan(turns={"100": NOW - 60})[0]["title"], "Nova")
+
+    def test_a_season_with_nothing_better_waits(self):
+        w = self.plan(tried={"100": {"u1": NOW - 60}})
+        self.assertEqual([(x["title"], x["season"]) for x in w], [("Good Eats", 2), ("Nova", 3)])
+        # kept apart from fetching the season itself
+        w = self.plan(tried={"100": {"1": NOW - 60}})
+        self.assertEqual(w[0]["season"], 1)
 
 
 if __name__ == "__main__":

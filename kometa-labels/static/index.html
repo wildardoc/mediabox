@@ -519,8 +519,10 @@ tr.dl-err td { background: #2c2020; }
   <p class="muted">Fetches shows a season at a time so big downloads don't back up the server. A show set to stay a
     season ahead gets the first season asked for, then the next season as soon as someone on its list starts one.
     Every show added from now on starts this way, for whoever asked for it in Seerr. One season at a time for the
-    whole server, only while the conversion queue and Sonarr aren't busy. A show can also have its low-quality
-    episodes upgraded the same way, a season at a time, after everything else.</p>
+    whole server, only while the conversion queue and Sonarr aren't busy. When there's nothing else to fetch,
+    episodes Sonarr says are below their quality profile get Sonarr's upgrade search the same way, a season at a
+    time, taking turns between shows (to keep a show as it is, unmonitor it in Sonarr or give it a profile
+    without upgrades).</p>
   <div id="ssState"></div>
   <h2>Your shows</h2>
   <div class="cl-filters">
@@ -2239,9 +2241,9 @@ function drawLibrary() {
 
 function seasonLine(t) {
   const c = t.tvdb && ss?.shows[t.tvdb];
-  if (!c || !(c.ahead || c.fill || c.upgrade)) return "";
+  if (!c || !(c.ahead || c.fill)) return "";
   const what = [c.ahead ? `A season ahead of ${c.people.length ? c.people.map(p => p.name).join(" and ") : "nobody yet"}` : "",
-                c.fill ? "fills in when quiet" : "", c.upgrade ? "upgrades when quiet" : ""].filter(Boolean).join("; ");
+                c.fill ? "fills in when quiet" : ""].filter(Boolean).join("; ");
   return `<div class="cl-tag">${esc(what)}${c.status ? ` · ${esc(c.status)}` : ""}</div>`;
 }
 
@@ -2314,23 +2316,23 @@ async function showSeasons() {
 function drawSeasonList() {
   if (!ssShows) return;
   const q = $("ssQ").value.trim().toLowerCase();
-  let items = ssShows.map(t => ({...t, ...(ss.shows[t.tvdb] ? {ahead: !!ss.shows[t.tvdb].ahead, fill: !!ss.shows[t.tvdb].fill, upgrade: !!ss.shows[t.tvdb].upgrade,
+  let items = ssShows.map(t => ({...t, ...(ss.shows[t.tvdb] ? {ahead: !!ss.shows[t.tvdb].ahead, fill: !!ss.shows[t.tvdb].fill,
                                    people: ss.shows[t.tvdb].people, status: ss.shows[t.tvdb].status} : {})}))
     .filter(t => !q || t.title.toLowerCase().includes(q));
-  if (ssFilter === "set") items = items.filter(t => t.ahead || t.fill || t.upgrade);
+  if (ssFilter === "set") items = items.filter(t => t.ahead || t.fill);
   if (ssFilter === "missing") items = items.filter(t => t.incomplete.length);
   if (ssFilter === "low") items = items.filter(t => t.low_quality).sort((a, b) => b.low_quality - a.low_quality);
   const none = {set: "No show is set up yet. Shows added from now on are set up for whoever asked for them; for the others, pick one under Missing seasons or All shows.",
-                missing: "Every show has all its seasons.", low: "Every episode meets its show's quality profile.",
+                missing: "Every show has all its seasons.", low: "Sonarr has nothing to upgrade.",
                 all: "Nothing matches."}[ssFilter];
   $("ssList").innerHTML = !items.length ? `<p class="muted">${none}</p>` : `<ul class="cl-list">${items.map((t, i) => {
     const disk = t.complete ? `Seasons ${t.complete} of ${t.seasons} on disk` : `No full season on disk (${t.seasons} aired)`;
     const miss = t.incomplete.length ? `; missing or incomplete: ${t.incomplete.join(", ")}` +
       (t.rule && t.rule !== "keep" ? " (it has a Cleanup rule that deletes)" : "") : "";
-    const low = t.low_quality ? ` · ${t.low_quality} episode${t.low_quality > 1 ? "s" : ""} below its quality profile` : "";
+    const low = t.low_quality ? ` · ${t.low_quality} episode${t.low_quality > 1 ? "s" : ""} to upgrade` : "";
     const asked = t.requested_by.length ? ` · Asked for by ${t.requested_by.map(p => p.name).join(" and ")}` : "";
     const what = [t.ahead ? `A season ahead of ${t.people?.length ? t.people.map(p => p.name).join(" and ") : "nobody yet"}` : "",
-                  t.fill ? "Fills in when quiet" : "", t.upgrade ? "Upgrades when quiet" : ""].filter(Boolean).join("; ");
+                  t.fill ? "Fills in when quiet" : ""].filter(Boolean).join("; ");
     return `<li><div><div class="t">${esc(t.title)}${t.year ? ` <span class="muted">(${esc(t.year)})</span>` : ""}</div>
         <div class="cl-tag">${esc(disk + miss + low + asked)}</div>
         <div class="cl-tag${what ? "" : " none"}">${what ? `<b>${esc(what)}</b>${t.status ? ` · ${esc(t.status)}` : ""}` : "Not set up: Sonarr fetches it as it is"}</div></div>
@@ -2354,10 +2356,6 @@ function editSeasons(t, row) {
       <label style="margin-top:10px;display:block"><input type="checkbox" name="fill" value="1" ${t.fill && !deletes ? "checked" : ""} ${deletes ? "disabled" : ""}>
         Fill in missing seasons when the server is quiet</label>
       ${deletes ? `<p class="muted" style="margin:4px 0 0">Not with its Cleanup rule: it would bring back what Cleanup deletes.</p>` : ""}
-      <label style="margin-top:10px;display:block"><input type="checkbox" name="upgrade" value="1" ${t.upgrade ? "checked" : ""}>
-        Upgrade low-quality episodes when the server is quiet</label>
-      <p class="muted" style="margin:4px 0 0">${t.low_quality ? `${t.low_quality} episode${t.low_quality > 1 ? "s are" : " is"} below its quality profile. ` : ""}Sonarr
-        searches for better copies a season at a time, after everything else.</p>
     </fieldset>
     <div class="bar"><button class="primary" type="submit">Save</button><button type="button" class="quiet ssCancel">Cancel</button></div>`;
   row.append(box);
@@ -2369,10 +2367,9 @@ function editSeasons(t, row) {
     const fd = new FormData(box);
     guarded(async () => {
       ss = await api("/api/seasons/show", {tvdb: t.tvdb, title: t.title, ahead: fd.get("ahead") === "1",
-                                           fill: fd.get("fill") === "1", upgrade: fd.get("upgrade") === "1",
-                                           people: fd.getAll("who")});
+                                           fill: fd.get("fill") === "1", people: fd.getAll("who")});
       drawSeasons(); drawSeasonList();
-      msg(fd.get("ahead") || fd.get("fill") || fd.get("upgrade") ? "Saved. It's checked within 10 minutes." : "Saved: Sonarr fetches it as it is.");
+      msg(fd.get("ahead") || fd.get("fill") ? "Saved. It's checked within 10 minutes." : "Saved: Sonarr fetches it as it is.");
     });
   };
   box.querySelector("input[name=ahead]").focus({preventScroll: true});
@@ -2383,7 +2380,7 @@ function drawSeasons() {
   const d = ss, s = d.settings;
   const mode = d.preview ? `<span class="pill wait">Test copy: only notes what it would fetch</span>`
     : s.on ? `<span class="pill on">On: checks every 10 minutes</span>` : `<span class="pill wait">Off: only notes what it would fetch</span>`;
-  const now = d.inflight ? `Fetching <b>${esc(d.inflight.title)}</b> season ${esc(d.inflight.season)} (${esc(d.inflight.why)}), since ${when(d.inflight.started)}.`
+  const now = d.inflight ? `${d.inflight.kind === "upgrade" ? "Upgrading" : "Fetching"} <b>${esc(d.inflight.title)}</b> ${d.inflight.season ? `season ${esc(d.inflight.season)}` : "specials"} (${esc(d.inflight.why)}), since ${when(d.inflight.started)}.`
     : d.gate ? esc(d.gate) + "." : "Ready for the next season.";
   $("ssState").innerHTML = `<div class="bar">${mode}<span class="muted">${now}</span><button id="ssNow">Check now</button></div>` +
     (d.last_error ? `<div class="err"><b>The last check failed:</b> ${esc(d.last_error)}</div>` : "");
@@ -2391,7 +2388,7 @@ function drawSeasons() {
     $("ssNow").disabled = true; $("ssNow").textContent = "Checking…";
     ss = await api("/api/seasons/run", {}); drawSeasons(); drawSeasonList();
     const r = ss.result;
-    msg(r.error ? "The check failed: see above." : r.started ? `Fetching ${r.started.title} season ${r.started.season}.` : "Checked: nothing to start now.",
+    msg(r.error ? "The check failed: see above." : r.started ? `${r.started.kind === "upgrade" ? "Upgrading" : "Fetching"} ${r.started.title} ${r.started.season ? "season " + r.started.season : "specials"}.` : "Checked: nothing to start now.",
         r.error ? "err" : "ok");
   });
   $("ssForm").innerHTML = `
@@ -2399,6 +2396,8 @@ function drawSeasons() {
       <label><input type="radio" name="ssOn" value="1" ${s.on ? "checked" : ""}> Fetch seasons</label>
       <label><input type="radio" name="ssOn" value="0" ${s.on ? "" : "checked"}> Don't: only note what it would fetch</label>
     </div>
+    <label style="display:block;margin:8px 0"><input type="checkbox" name="upgrade" value="1" ${s.upgrade ? "checked" : ""}>
+      When there's nothing else to fetch, search for upgrades Sonarr wants</label>
     <div class="dl-rows">
       <label class="dl-row"><span>Start the next season below</span>
         <input type="number" name="max_waiting" value="${esc(s.max_waiting)}" min="${d.limits.max_waiting[0]}" max="${d.limits.max_waiting[1]}" step="1" required>
@@ -2411,7 +2410,7 @@ function drawSeasons() {
   $("ssForm").onsubmit = e => {
     e.preventDefault();
     const f = new FormData($("ssForm"));
-    guarded(async () => { ss = await api("/api/seasons/settings", {settings: {on: f.get("ssOn") === "1", max_waiting: f.get("max_waiting"), max_downloads: f.get("max_downloads")}});
+    guarded(async () => { ss = await api("/api/seasons/settings", {settings: {on: f.get("ssOn") === "1", upgrade: f.get("upgrade") === "1", max_waiting: f.get("max_waiting"), max_downloads: f.get("max_downloads")}});
                           drawSeasons(); msg("Settings saved."); });
   };
   $("ssLog").innerHTML = d.log.length ? `<ul class="plainlist">${d.log.map(x => `<li><b>${esc(x.title)}</b>
