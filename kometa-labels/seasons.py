@@ -162,7 +162,10 @@ def plan_show(cfg, table, watched, tried, cleanup_type, now, misses=None):
             return
         if season in want and PRIORITY[want[season]["kind"]] <= PRIORITY[kind]:
             return
-        want[season] = {"season": season, "kind": kind, "why": why, "monitor": not t["monitored"] and bool(missing),
+        # monitor when any wanted episode isn't: a season with one monitored
+        # episode still needs the others turned on, or Sonarr's search skips them
+        unmonitored = set(missing) - set(t["missing_monitored"])
+        want[season] = {"season": season, "kind": kind, "why": why, "monitor": bool(unmonitored),
                         "missing": len(missing) + len(extra), "specials": list(extra), "episodes": bool(missing)}
 
     if cfg.get("ahead"):
@@ -598,6 +601,9 @@ class Manager:
                 done += f"; trying again in {days} days"
             else:
                 miss.pop(key, None)
+                # finished: not again right away, even if something still looks
+                # missing (a guard against fetching the same season in a loop)
+                data["tried"].setdefault(cur["tvdb"], {})[key] = now
             say(cur["title"], done)
             data["inflight"] = None
 

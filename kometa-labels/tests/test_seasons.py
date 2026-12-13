@@ -175,5 +175,16 @@ class ForgetTest(unittest.TestCase):
         self.assertIsNone(data["inflight"])
 
 
+class PartlyMonitoredTest(unittest.TestCase):
+    def test_unmonitored_episodes_of_a_monitored_season_get_monitored(self):
+        """Call the Midwife S15: only the last episode monitored (and on disk).
+        Fetching it must turn the other episodes on, or Sonarr's season search
+        skips them and the season looks "downloaded" over and over."""
+        eps = [{"id": i, "seasonNumber": 15, "episodeNumber": i, "hasFile": i == 8, "monitored": i == 8,
+                "airDateUtc": PAST} for i in range(1, 9)]
+        w = seasons.plan_show({"ahead": True}, seasons.season_table(eps, NOW), {}, {}, None, NOW)
+        self.assertEqual((w[0]["season"], w[0]["monitor"], w[0]["missing"]), (15, True, 7))
+
+
 if __name__ == "__main__":
     unittest.main()
