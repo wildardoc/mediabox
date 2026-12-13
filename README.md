@@ -313,7 +313,9 @@ The page lists every show and movie: **Recently added** first (a show counts as 
 episode arrives), or **No rule yet**, **All** and **With a rule**, filtered by title or shows/movies.
 
 Files are deleted through Sonarr/Radarr, and the episode, season or movie is unmonitored there so it
-isn't downloaded again. Nothing being played (Tunarr included) is deleted. "What it did" lists every
+isn't downloaded again. A title Sonarr/Radarr doesn't have (added by hand) is deleted through
+Plex instead: a movie by its rule, a show only on its date (Plex deletes the whole show). Nothing
+being played (Tunarr included) is deleted. "What it did" lists every
 deletion. State: `kometa/cleanup.json`. This replaced Maintainerr, which was removed.
 
 Cleanup runs once a night at 4:00 (`CLEANUP_TIME`), so the automatic changes all land together while

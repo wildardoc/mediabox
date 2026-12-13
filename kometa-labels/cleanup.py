@@ -421,7 +421,16 @@ class Manager:
             series = next((s for s in self._all(arr, "series", arr_cache)
                            if str(s.get("tvdbId")) == ids.get("tvdb")), None)
             if not series:
-                return 0, "Not in Sonarr"
+                # not Sonarr's to delete: on its date Plex deletes the whole show
+                if deadline_passed(rule, datetime.date.fromtimestamp(now)) and not playing_eps:
+                    if act:
+                        self.plex(f"/library/metadata/{rule['key']}", method="DELETE")
+                        self.rescan(item)
+                        data.setdefault("finished", []).append(rule["key"])
+                    say(("Deleted" if act else "Would delete") + " the show through Plex (not in Sonarr), rule finished")
+                    return (1 if act else 0), "Deleted" if act else "Would be deleted now (through Plex)"
+                return 0, ("Not in Sonarr: deleted through Plex on its date" if rule.get("deadline")
+                           else "Not in Sonarr: only a date can delete it")
             episodes = [{"id": e["id"], "season": e["seasonNumber"], "number": e["episodeNumber"],
                          "file": e.get("episodeFileId") or None}
                         for e in arr.call("GET", f"episode?seriesId={series['id']}")]
@@ -460,7 +469,18 @@ class Manager:
             return (len(plan["files"]) if act else 0), status
         movie = next((m for m in self._all(arr, "movie", arr_cache) if str(m.get("tmdbId")) == ids.get("tmdb")), None)
         if not movie:
-            return 0, "Not in Radarr"
+            # not Radarr's to delete (added by hand): Plex deletes its files
+            has = bool(item.get("Media"))
+            views = {u["id"]: hist.get(u["id"], ({}, {}))[1].get(rule["key"]) for u in rule.get("users") or []}
+            views = {u: v for u, v in views.items() if v}
+            if plan_movie(rule, has, views, now, settings, playing_movie):
+                if act:
+                    self.plex(f"/library/metadata/{rule['key']}", method="DELETE")
+                    self.rescan(item)
+                    data.setdefault("finished", []).append(rule["key"])
+                say(("Deleted" if act else "Would delete") + " the movie through Plex (not in Radarr), rule finished")
+                return (1 if act else 0), "Deleted" if act else "Would be deleted now (through Plex)"
+            return 0, "Not in Radarr: deleted through Plex when due" if has else "No file on disk"
         mf = movie.get("movieFile")
         views = {u["id"]: hist.get(u["id"], ({}, {}))[1].get(rule["key"]) for u in rule.get("users") or []}
         views = {u: v for u, v in views.items() if v}
