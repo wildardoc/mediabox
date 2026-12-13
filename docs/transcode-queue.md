@@ -131,7 +131,10 @@ the app first, so the replacement isn't refused as "not an upgrade", keeps the
 episode/movie monitored (the apps' "unmonitor deleted" setting would otherwise stop the
 search) and searches for a replacement. A file with no grab (imported by hand) is still
 deleted and searched for, just not blocklisted. Results show under "*arr requests" in
-`status`; failed calls are retried every 30 min.
+`status`; failed calls are retried every 30 min. A rejected file always goes: when the app
+doesn't track it (a stray copy in another folder) or the request keeps failing, the worker
+deletes it itself, with its sidecars (subtitles, .nfo), its cache entry, then the cache file,
+leftover artwork and folder once no video is left, and asks Plex to rescan.
 
 After converting a video (usually `.mkv` → `.mp4`), the worker also writes
 `arr/<id>.rescan.json`, and asks Sonarr or Radarr to rescan that show or

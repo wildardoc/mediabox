@@ -388,6 +388,33 @@ class RejectionTests(unittest.TestCase):
         req = tq.read_json(os.path.join(self.qdir, 'arr', f"{jid}.json"))
         self.assertEqual((req['kind'], req['delete'], req['source']), ('unconvertible', True, 'sonarr'))
 
+    def test_rejected_file_the_app_cannot_take_is_deleted_anyway(self):
+        """Not in Sonarr/Radarr (or asking keeps failing): the file, its
+        sidecars, leftover artwork, cache and empty folder all go."""
+        rel = 'movies/Stray (1999)/Stray (1999) Bluray-720p.mkv'
+        folder = os.path.join(self.root, 'movies', 'Stray (1999)')
+        for n in ('Stray (1999) Bluray-720p.nfo', 'poster.jpg'):
+            touch(os.path.join(folder, n))
+        keep = os.path.join(self.root, 'movies', 'Other (2000)', 'Other (2000).mp4')
+        touch(keep)
+        jid = self.run_one(rel, self.fake_mu('rejected', 'no English audio (only: pol)'), source='radarr')
+        saved = self.arr.reject
+
+        def reject(*a, **k):
+            raise self.arr.ArrError('no movie in radarr contains /movies/Stray', permanent=True)
+        self.arr.reject = reject
+        os.environ.pop('PLEX_TOKEN', None)
+        try:
+            self.worker(self.fake_mu('converted')).process_arr_requests()
+        finally:
+            self.arr.reject = saved
+        self.assertFalse(os.path.exists(folder))
+        self.assertTrue(os.path.exists(keep))
+        self.assertFalse(os.path.exists(os.path.join(self.qdir, 'failed', f"{jid}.json")))
+        req = tq.read_json(os.path.join(self.qdir, 'arr', f"{jid}.json"))
+        self.assertTrue(req['ok'])
+        self.assertIn('deleted', req['result'])
+
     def test_third_conversion_of_same_file_files_a_loop_request(self):
         rel = 'music/T/rep/07 - day.flac'
         for _ in range(2):

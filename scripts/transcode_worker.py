@@ -627,7 +627,12 @@ class Worker:
                 req['last_error'] = str(e)[:300]
                 if getattr(e, 'permanent', False) or req['attempts'] >= ARR_MAX_ATTEMPTS:
                     req.update(done_at=now, result=f"gave up: {e}", ok=False)
-                    logging.warning(f"⊘ {rel}: could not {'rescan' if req.get('kind') == 'rescan' else 'blocklist'} ({e}); needs a look")
+                    if req.get('kind') == 'unconvertible' and req.get('delete'):
+                        # A rejected file goes even when the app can't take it
+                        req['result'] = self._discard(rel, req, e)
+                        req['ok'] = True
+                    else:
+                        logging.warning(f"⊘ {rel}: could not {'rescan' if req.get('kind') == 'rescan' else 'blocklist'} ({e}); needs a look")
                 else:
                     req['not_before'] = now + ARR_RETRY_DELAY
                     logging.warning(f"⊘ {rel}: *arr request failed ({e}); retrying in "
@@ -636,6 +641,28 @@ class Worker:
         if now - self.last_prune > 86400:
             self.last_prune = now
             tq.prune_history(self.qdir)
+
+    def _discard(self, rel, req, err):
+        """Delete a rejected file Sonarr/Radarr couldn't take (not theirs, or
+        the request kept failing), with its cache entry, cache file and folder
+        if left empty, then have Plex rescan."""
+        import cache_forget
+        from media_database import MediaDatabase
+        path = tq.to_abs(rel, root=self.root)
+        try:
+            gone = cache_forget.discard(MediaDatabase(), path)
+        except OSError as e:
+            logging.warning(f"⊘ {rel}: could not delete ({e}); needs a look")
+            return f"gave up: {err}; delete failed: {e}"
+        self._remove(os.path.join(self.qdir, 'failed', f"{req['id']}.json"))
+        try:
+            import plex_notify
+            plex_notify.notify_plex_library_update(path)
+        except Exception as e:      # Plex finds it on its next scan anyway
+            logging.info(f"Plex not told about {rel}: {e}")
+        result = f"deleted ({len(gone)} file(s)); {err}"
+        logging.info(f"🗑️ {rel}: {result} [{req.get('reason', '')}]")
+        return result
 
     def finish_aborted(self, running_path, record, req, lock):
         jid, rel = record['id'], record['rel_path']

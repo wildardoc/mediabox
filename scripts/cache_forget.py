@@ -46,6 +46,36 @@ def forget(db, path):
     return 0
 
 
+VIDEO_EXTS = {'.mp4', '.mkv', '.avi', '.m4v', '.mov', '.ts', '.wmv', '.mpg', '.mpeg', '.webm'}
+
+
+def discard(db, path):
+    """Delete a rejected file that nothing else would remove (Sonarr/Radarr
+    don't track it, or asking them failed): the file and its sidecars (same
+    name: subtitles, .nfo, .xml), then its cache entry, the cache file and
+    the folder if they're left empty. A folder with no video left loses its
+    leftover artwork and metadata too. Returns the paths deleted."""
+    folder, name = os.path.split(path)
+    stem = os.path.splitext(name)[0]
+    gone = []
+    if not os.path.isdir(folder):
+        return gone
+    for f in sorted(os.listdir(folder)):
+        full = os.path.join(folder, f)
+        if os.path.isfile(full) and (f == name or f.startswith(stem + '.')):
+            os.remove(full)
+            gone.append(full)
+    entries = os.listdir(folder)
+    if not any(os.path.splitext(f)[1].lower() in VIDEO_EXTS for f in entries) and \
+            not any(os.path.isdir(os.path.join(folder, f)) for f in entries):
+        for f in entries:           # artwork, .nfo/.xml, subtitles of nothing
+            if f != '.mediabox_cache.json':
+                os.remove(os.path.join(folder, f))
+                gone.append(os.path.join(folder, f))
+    forget(db, path)
+    return gone
+
+
 def main(paths):
     if not paths:
         print(__doc__.strip().splitlines()[-1])

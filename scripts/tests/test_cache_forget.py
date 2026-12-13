@@ -38,5 +38,36 @@ class ForgetTest(unittest.TestCase):
         self.assertTrue(os.path.isdir(self.dir))
 
 
+
+class DiscardTest(unittest.TestCase):
+    def setUp(self):
+        self.dir = tempfile.mkdtemp()
+
+    def tearDown(self):
+        shutil.rmtree(self.dir, ignore_errors=True)
+
+    def make(self, folder, names):
+        os.makedirs(folder, exist_ok=True)
+        for n in names:
+            open(os.path.join(folder, n), 'w').close()
+
+    def test_other_episodes_keep_the_folder(self):
+        season = os.path.join(self.dir, 'Show', 'Season 01')
+        self.make(season, ['e1.mp4', 'e1.en.srt', 'e1.nfo', 'e2.mp4', 'e2.en.srt'])
+        gone = cache_forget.discard(MediaDatabase(), os.path.join(season, 'e1.mp4'))
+        self.assertEqual(sorted(os.path.basename(g) for g in gone), ['e1.en.srt', 'e1.mp4', 'e1.nfo'])
+        self.assertEqual(sorted(os.listdir(season)), ['e2.en.srt', 'e2.mp4'])
+
+    def test_last_video_takes_the_artwork_and_folder(self):
+        movie = os.path.join(self.dir, 'Movie (1999)')
+        self.make(movie, ['Movie (1999).mp4', 'poster.jpg', 'movie.xml'])
+        h = MediaDatabase().get_file_fingerprint(os.path.join(movie, 'Movie (1999).mp4'))['hash']
+        with open(os.path.join(movie, CACHE_FILENAME), 'w') as f:
+            json.dump({h: {'file_name': 'Movie (1999).mp4'}}, f)
+        cache_forget.discard(MediaDatabase(), os.path.join(movie, 'Movie (1999).mp4'))
+        self.assertFalse(os.path.exists(movie))
+        self.assertTrue(os.path.isdir(self.dir))
+
+
 if __name__ == '__main__':
     unittest.main()
