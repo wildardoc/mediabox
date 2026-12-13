@@ -76,6 +76,7 @@ import arr_client  # noqa: E402
 HEARTBEAT = 30
 PROBES_PER_PASS = 25
 LOCK_RETRY_DELAY = 600   # a source someone else has locked: look again in 10 min
+ARR_ORPHAN_AFTER = 600     # another host's *arr request still waiting after this: send it here
 ARR_RETRY_DELAY = 1800   # an *arr request that failed (app down?): try again in 30 min
 ARR_MAX_ATTEMPTS = 6
 ARR_KEEP_DONE = 7 * 86400
@@ -580,13 +581,19 @@ class Worker:
             tq.request_arr(self.qdir, job, reason, 'loop')
             logging.warning(f"↻ {job['rel_path']}: {reason}; asked the *arr app to blocklist it")
 
-    # ---- *arr requests (only where the apps' config is readable: media)
+    # ---- *arr requests: each host sends its own (the apps' keys are readable
+    # on every host, media's folder through the share); one left for
+    # ARR_ORPHAN_AFTER (its host is down or can't read the keys) is sent by any
 
     def process_arr_requests(self):
         now = time.time()
+        me = tq.hostname()
         for name, path in tq.list_dir(self.qdir, 'arr'):
             req = tq.read_json(path)
             if not req:
+                continue
+            if (req.get('requested_by') not in (None, me)
+                    and now - req.get('requested_at', 0) < ARR_ORPHAN_AFTER):
                 continue
             if req.get('done_at'):
                 if now - req['done_at'] > ARR_KEEP_DONE:

@@ -13,8 +13,10 @@ and marks that grab as failed. The app then blocklists the release and, with
 unconvertible source the file is also deleted through the app first, so the
 replacement isn't refused as "not an upgrade".
 
-Only hosts with the apps' config.xml (media) can do this; mercury's worker
-leaves the requests in the queue for media's (see transcode_worker.py).
+The apps' keys come from their config.xml: in this checkout on media, and
+through the share (/FileServer/docker/mediabox) on mercury, dnd and pluto,
+so every worker sends its own. A host that can't read them leaves the
+requests in the queue for one that can (see transcode_worker.py).
 
 Paths: the apps see the library as /tv, /movies, /music, i.e. "/" + the path
 relative to the media root (the same mapping import.sh uses). Override with
@@ -35,6 +37,16 @@ import xml.etree.ElementTree as ET
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 MEDIABOX_DIR = os.path.dirname(HERE)
+SHARED_DIR = '/FileServer/docker/mediabox'     # media's mediabox folder on the other hosts
+
+
+def config_dir():
+    """Where the apps' config folders are: MEDIABOX_CONFIG_DIR, this checkout
+    (media), or media's folder through the share."""
+    for d in (os.environ.get('MEDIABOX_CONFIG_DIR'), MEDIABOX_DIR, SHARED_DIR):
+        if d and any(os.path.isfile(os.path.join(d, a, 'config.xml')) for a in APPS):
+            return d
+    return MEDIABOX_DIR
 
 # app -> (api version, parent collection, parent id param, file collection, import event)
 APPS = {
@@ -58,20 +70,21 @@ def _env(key, default=None):
     value = os.environ.get(key)
     if value:
         return value
-    try:
-        with open(os.path.join(MEDIABOX_DIR, '.env')) as f:
-            for line in f:
-                line = line.strip()
-                if line.startswith(f'{key}='):
-                    return line.split('=', 1)[1].strip().strip('"').strip("'")
-    except OSError:
-        pass
+    for d in dict.fromkeys((MEDIABOX_DIR, config_dir())):    # this host's .env, then media's
+        try:
+            with open(os.path.join(d, '.env')) as f:
+                for line in f:
+                    line = line.strip()
+                    if line.startswith(f'{key}='):
+                        return line.split('=', 1)[1].strip().strip('"').strip("'")
+        except OSError:
+            pass
     return default
 
 
 class Arr:
     def __init__(self, app, host=None):
-        cfg = os.path.join(MEDIABOX_DIR, app, 'config.xml')
+        cfg = os.path.join(config_dir(), app, 'config.xml')
         root = ET.parse(cfg).getroot()
         self.app = app
         self.key = root.findtext('ApiKey')
@@ -108,8 +121,9 @@ class Arr:
 
 
 def available_apps():
-    """Apps whose config.xml this host can read (none on mercury)."""
-    return [a for a in APPS if os.path.isfile(os.path.join(MEDIABOX_DIR, a, 'config.xml'))]
+    """Apps whose config.xml this host can read."""
+    d = config_dir()
+    return [a for a in APPS if os.path.isfile(os.path.join(d, a, 'config.xml'))]
 
 
 def can_act():
@@ -184,6 +198,19 @@ def rescan(rel):
     return f"{arr.app} {name} {parent.get('title') or parent.get('artistName')}"
 
 
+def _monitor(arr, search_cmd):
+    """Keep what's being searched for monitored: deleting its file through the
+    app unmonitors it when "unmonitor deleted" is on, and an unmonitored item
+    isn't searched for."""
+    name, args = search_cmd
+    if name == 'EpisodeSearch':
+        arr.call('PUT', 'episode/monitor', {'episodeIds': args['episodeIds'], 'monitored': True})
+    elif name == 'MoviesSearch':
+        arr.call('PUT', 'movie/editor', {'movieIds': args['movieIds'], 'monitored': True})
+    elif name == 'AlbumSearch':
+        arr.call('PUT', 'album/monitor', {'albumIds': args['albumIds'], 'monitored': True})
+
+
 def _search(arr, info):
     f = info['file'] or {}
     if arr.app == 'sonarr':
@@ -200,7 +227,10 @@ def reject(rel, reason, delete=False, search=False, prefer=None, dry_run=False):
     """Blocklist the release that imported media-root-relative `rel`.
 
     delete: also delete the file through the app (so a replacement isn't
-            refused as "not an upgrade"). Only done once the grab is found.
+            refused as "not an upgrade"), keep the item monitored (the apps'
+            "unmonitor deleted" setting would otherwise stop the search) and
+            search for a replacement. Without a grab to blocklist (imported by
+            hand) the file is still deleted and searched for.
     search: also start a search (the app usually does this itself when a grab
             is marked failed; this covers "Redownload failed" being off).
     Returns a one-line summary. Raises ArrError when nothing could be done.
@@ -211,10 +241,21 @@ def reject(rel, reason, delete=False, search=False, prefer=None, dry_run=False):
         raise ArrError(f"no app on this host manages {arr_path}", permanent=True)
     info = locate(arr, arr_path)
     grab = info['grab']
-    if not grab:
-        raise ArrError(f"{arr.app}: no grab found for {arr_path} (imported by hand?); not blocklisting or deleting",
+    if not grab and not (delete and info['file']):
+        raise ArrError(f"{arr.app}: no grab found for {arr_path} (imported by hand?); not blocklisting",
                        permanent=True)
-    release = grab.get('sourceTitle', '?')
+    release = (grab or {}).get('sourceTitle', '?')
+    if not grab:
+        search_cmd = _search(arr, info)
+        if dry_run:
+            return f"{arr.app}: would delete file {info['file']['id']} and search (no grab to blocklist)"
+        arr.call('DELETE', f"{arr.files}/{info['file']['id']}")
+        done = ['deleted file', 'no grab to blocklist (imported by hand?)']
+        if search_cmd:
+            _monitor(arr, search_cmd)
+            arr.call('POST', 'command', {'name': search_cmd[0], **search_cmd[1]})
+            done.append(f"searching ({search_cmd[0]})")
+        return f"{arr.app} {info['parent_title']}: " + '; '.join(done) + f" [{reason}]"
     if dry_run:
         return (f"{arr.app}: would mark failed: {release} (history {grab['id']})"
                 f"{'; delete file ' + str((info['file'] or {}).get('id')) if delete and info['file'] else ''}")
@@ -232,7 +273,9 @@ def reject(rel, reason, delete=False, search=False, prefer=None, dry_run=False):
         done.append(f"blocklisted: {release}")
     if search_cmd and (search or delete):
         cfg = arr.call('GET', 'config/downloadclient') or {}
-        if search or not cfg.get('autoRedownloadFailed', False) or info['failed_already']:
+        if delete:
+            _monitor(arr, search_cmd)
+        if search or delete or not cfg.get('autoRedownloadFailed', False) or info['failed_already']:
             arr.call('POST', 'command', {'name': search_cmd[0], **search_cmd[1]})
             done.append(f"searching ({search_cmd[0]})")
         else:

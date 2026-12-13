@@ -120,15 +120,21 @@ Some releases can't be fixed by converting them, so the worker hands them back t
   keeps re-importing it, e.g. Lidarr matching a karaoke release to the real album and
   grabbing it again from RSS every few minutes.
 
-Either way the worker writes `arr/<id>.json`. The worker on media (the only host with
-the apps' `config.xml`) follows the file's import in the app's history to its grab,
-marks the grab failed (blocklisting the release; the app then searches again) and, for
-unconvertible files, deletes the file through the app first so the replacement isn't
-refused as "not an upgrade". Results show under "*arr requests" in `status`; failed
-lookups are retried every 30 min, and a file with no grab (imported by hand) is left alone.
+Either way the worker writes `arr/<id>.json` and sends it itself: every host reads the
+apps' `config.xml` (media from its checkout, the others through
+`/FileServer/docker/mediabox`). One still waiting after 10 minutes (its host is down or
+can't read the keys) is sent by whichever worker gets to it. Requests go out on their own
+thread, so a job paused for viewers doesn't hold them. The worker follows the file's import
+in the app's history to its grab and marks the grab failed (blocklisting the release). For
+unconvertible files (no English audio, Dolby Vision 5, ...) it also deletes the file through
+the app first, so the replacement isn't refused as "not an upgrade", keeps the
+episode/movie monitored (the apps' "unmonitor deleted" setting would otherwise stop the
+search) and searches for a replacement. A file with no grab (imported by hand) is still
+deleted and searched for, just not blocklisted. Results show under "*arr requests" in
+`status`; failed calls are retried every 30 min.
 
 After converting a video (usually `.mkv` → `.mp4`), the worker also writes
-`arr/<id>.rescan.json`, and media's worker asks Sonarr or Radarr to rescan that show or
+`arr/<id>.rescan.json`, and asks Sonarr or Radarr to rescan that show or
 movie folder (`RescanSeries`/`RescanMovie`). Otherwise the app kept the old file name until
 its next full refresh, and so did Bazarr (which follows the apps live), so Bazarr couldn't
 see subtitles next to the new file. Finished rescans are deleted; waiting ones are counted

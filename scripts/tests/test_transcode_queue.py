@@ -425,6 +425,24 @@ class RejectionTests(unittest.TestCase):
         self.assertFalse(tq.read_json(perm)['ok'])
         self.assertGreater(tq.read_json(temp)['not_before'], time.time())
 
+    def test_each_host_sends_its_own_requests(self):
+        mine = tq.request_arr_rescan(self.qdir, {'id': 'e1', 'rel_path': 'tv/a.mkv'})
+        theirs = tq.request_arr_rescan(self.qdir, {'id': 'e2', 'rel_path': 'tv/b.mkv'})
+        stale = tq.request_arr_rescan(self.qdir, {'id': 'e3', 'rel_path': 'tv/c.mkv'})
+        for path, host, age in ((theirs, 'pluto', 60), (stale, 'pluto', 3600)):
+            req = tq.read_json(path)
+            req.update(requested_by=host, requested_at=time.time() - age)
+            tq.write_json_atomic(path, req)
+        calls = []
+        saved = self.arr.rescan
+        self.arr.rescan = lambda rel: calls.append(rel) or 'ok'
+        try:
+            self.worker(self.fake_mu('converted')).process_arr_requests()
+        finally:
+            self.arr.rescan = saved
+        self.assertEqual(sorted(calls), ['tv/a.mkv', 'tv/c.mkv'])   # pluto's fresh one is left to pluto
+        self.assertTrue(os.path.exists(theirs))
+
     def test_conversion_asks_the_app_to_rescan(self):
         req = tq.request_arr_rescan(self.qdir, {'id': 'dddd', 'rel_path': 'tv/Show/Season 01/x.mkv'})
         loop = tq.request_arr(self.qdir, {'id': 'dddd', 'rel_path': 'tv/Show/Season 01/x.mkv'}, 'r', 'loop')
@@ -442,7 +460,7 @@ class RejectionTests(unittest.TestCase):
         self.assertTrue(tq.read_json(loop)['ok'])
 
     def test_arr_reject_follows_import_to_grab(self):
-        """Delete happens before the grab is marked failed; nothing is done without a grab."""
+        """Delete happens before the grab is marked failed; without a grab only a delete is done."""
         calls = []
         hist = [
             {'id': 9, 'eventType': 'grabbed', 'downloadId': 'D1', 'sourceTitle': 'Bad.DV.Release', 'date': '2'},
@@ -473,10 +491,12 @@ class RejectionTests(unittest.TestCase):
             msg = self.arr.reject('tv/Show/S01/e1.mkv', 'test', delete=True)
             self.assertIn('Bad.DV.Release', msg)
             writes = [c for c in calls if c[0] != 'GET']
-            self.assertEqual(writes, [('DELETE', 'episodefile/77'), ('POST', 'history/failed/9')])
+            # deleted, blocklisted, kept monitored ("unmonitor deleted") and searched
+            self.assertEqual(writes, [('DELETE', 'episodefile/77'), ('POST', 'history/failed/9'),
+                                      ('PUT', 'episode/monitor'), ('POST', 'command')])
             calls.clear()
             with self.assertRaises(self.arr.ArrError) as cm:
-                self.arr.reject('tv/Show/S01/e2.mkv', 'test', delete=True)  # import has no grab
+                self.arr.reject('tv/Show/S01/e2.mkv', 'test')  # import has no grab, and no delete asked
             self.assertTrue(cm.exception.permanent)
             self.assertEqual([c for c in calls if c[0] != 'GET'], [])
         finally:
