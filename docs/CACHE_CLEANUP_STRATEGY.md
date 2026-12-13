@@ -282,3 +282,11 @@ Cleanup Summary:
 **Last Updated**: 2024-01-15  
 **Version**: 1.0.0  
 **Status**: Core cleanup methods implemented, integration with scanner pending
+
+## Deletions outside Sonarr/Radarr
+
+Cleanup (Plex Channel Creator) deletes titles Sonarr/Radarr don't have through Plex. It
+then leaves `arr/<id>.forget.json` in the transcode queue, and a transcode worker runs
+`cache_forget.py` on that folder: stale entries are removed, then the cache file once it's
+empty, then the folder (and empty folders inside it) if nothing else is left.
+`cache_forget.py` does the same folder tidy-up after Sonarr/Radarr delete events.

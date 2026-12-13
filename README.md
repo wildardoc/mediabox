@@ -314,7 +314,9 @@ episode arrives), or **No rule yet**, **All** and **With a rule**, filtered by t
 
 Files are deleted through Sonarr/Radarr, and the episode, season or movie is unmonitored there so it
 isn't downloaded again. A title Sonarr/Radarr doesn't have (added by hand) is deleted through
-Plex instead: a movie by its rule, a show only on its date (Plex deletes the whole show). Nothing
+Plex instead, by the same rules (a show episode by episode). Either way the folder's media
+cache entries go too, then the `.mediabox_cache.json` file once it's empty, then the folder
+if nothing is left in it. Nothing
 being played (Tunarr included) is deleted. "What it did" lists every
 deletion. State: `kometa/cleanup.json`. This replaced Maintainerr, which was removed.
 

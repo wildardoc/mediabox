@@ -99,5 +99,37 @@ class Deadline(unittest.TestCase):
         self.assertFalse(cleanup.plan_movie(r, False, {}, NOW, SETTINGS))
 
 
+class PlexOnlyShow(unittest.TestCase):
+    """A show Sonarr doesn't have: watched episodes deleted through Plex, one by one,
+    with a note for the workers to drop the folder's cache."""
+
+    def test_watched_episodes_go_through_plex(self):
+        import json as _json
+        import tempfile
+        qdir = tempfile.mkdtemp()
+        os.makedirs(os.path.join(qdir, "arr"))
+        m = object.__new__(cleanup.Manager)
+        m.queue_dir, calls = qdir, []
+        leaves = [{"ratingKey": str(k), "parentIndex": 1, "index": k,
+                   "Media": [{"Part": [{"file": f"/data/tv/Hand Show/Season 01/e{k}.mp4"}]}]} for k in (1, 2)]
+
+        def plex(path, method="GET"):
+            calls.append((method, path))
+            return {"Metadata": leaves} if path.endswith("/allLeaves") else {}
+        m.plex = plex
+        m.rescan = lambda item: None
+        rule = {"key": "900", "title": "Hand Show", "type": "watched", "users": [{"id": "1", "name": "A"}]}
+        old = NOW - 3 * DAY
+        hist = {"1": ({"900": {(1, 1): old}}, {})}
+        data, said = {}, []
+        n, status = m._plex_show(data, rule, {}, hist, {"1": "A"}, NOW, {"wait_days": 1}, True, set(), said.append)
+        self.assertEqual(n, 1)
+        self.assertIn(("DELETE", "/library/metadata/1"), calls)
+        self.assertNotIn(("DELETE", "/library/metadata/2"), calls)
+        notes = [_json.load(open(os.path.join(qdir, "arr", f))) for f in os.listdir(os.path.join(qdir, "arr"))]
+        self.assertEqual([(x["kind"], x["rel_path"]) for x in notes], [("forget", "tv/Hand Show/Season 01")])
+        self.assertIn("1 episode on disk", status)
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -347,6 +347,19 @@ def request_arr_rescan(qdir, job):
     return path
 
 
+def request_forget(qdir, rel):
+    """Ask a worker to drop the media cache for a path deleted outside
+    Sonarr/Radarr (Cleanup deleting through Plex), and remove the folder if
+    that leaves it empty. rel: relative to the media root (file or folder)."""
+    ensure_dirs(qdir)
+    jid = job_id(rel)
+    req = {'id': jid, 'rel_path': rel, 'kind': 'forget',
+           'requested_by': hostname(), 'requested_at': time.time(), 'attempts': 0}
+    path = os.path.join(qdir, 'arr', f"{jid}.forget.json")
+    write_json_atomic(path, req)
+    return path
+
+
 def record_conversion(qdir, rel, now=None, limit=LOOP_LIMIT, window=LOOP_WINDOW):
     """Note that `rel` was just converted. Returns the number of conversions in
     the window when that reaches `limit` (and starts counting again), else 0.

@@ -25,6 +25,7 @@ decision is only recorded as "would". State: cleanup.json in the config folder.
 """
 
 import datetime
+import hashlib
 import json
 import os
 import re
@@ -33,6 +34,7 @@ import time
 import urllib.parse
 import urllib.request
 
+PLEX_MEDIA_ROOT = os.environ.get("PLEX_MEDIA_ROOT", "/data")   # Plex's path for the media root
 DAY = 86400
 DEFAULTS = {"on": True, "wait_days": 1, "next_season_eps": 2}
 LIMITS = {"wait_days": (0, 60), "next_season_eps": (1, 10)}
@@ -160,6 +162,7 @@ class Manager:
         self.file = os.path.join(config_dir, "cleanup.json")
         self.plex_url, self.plex_token, self.preview = plex_url.rstrip("/"), plex_token, preview
         self.arr = {k: Arr(app, port, arr_host, arr_config_dir) for k, (app, port) in ARR.items()}
+        self.queue_dir = os.environ.get("TRANSCODE_QUEUE_DIR", "/transcode-queue")
         self.lock = threading.Lock()      # the state file
         self.running = threading.Lock()   # one pass at a time
 
@@ -355,6 +358,35 @@ class Manager:
         if sid and loc:
             self.plex(f"/library/sections/{sid}/refresh?path={urllib.parse.quote(loc)}")
 
+    def forget(self, plex_path):
+        """After Plex deleted files: ask a transcode worker to drop the media
+        cache (.mediabox_cache.json) for that folder and remove it if it's left
+        empty. (Sonarr/Radarr deletions do this through import.sh.)"""
+        if not plex_path or not plex_path.startswith(PLEX_MEDIA_ROOT + "/"):
+            return
+        rel = plex_path[len(PLEX_MEDIA_ROOT) + 1:]
+        jid = hashlib.sha1(rel.encode()).hexdigest()[:16]
+        req = {"id": jid, "rel_path": rel, "kind": "forget", "requested_by": None,
+               "requested_at": time.time(), "attempts": 0}
+        path = os.path.join(self.queue_dir, "arr", f"{jid}.forget.json")
+        try:
+            with open(path + ".tmp", "w") as f:
+                json.dump(req, f)
+            os.replace(path + ".tmp", path)
+        except OSError:
+            pass                    # the folder's cache stays until the library scan tidies it
+
+    def plex_delete(self, key, folder):
+        self.plex(f"/library/metadata/{key}", method="DELETE")
+        self.forget(folder)
+
+    @staticmethod
+    def folder_of(item):
+        loc = (item.get("Location") or [{}])[0].get("path")
+        if not loc and item.get("Media"):
+            loc = os.path.dirname(item["Media"][0]["Part"][0]["file"])
+        return loc
+
     # -- one pass
     def run(self, now=None):
         if not self.running.acquire(blocking=False):
@@ -421,16 +453,7 @@ class Manager:
             series = next((s for s in self._all(arr, "series", arr_cache)
                            if str(s.get("tvdbId")) == ids.get("tvdb")), None)
             if not series:
-                # not Sonarr's to delete: on its date Plex deletes the whole show
-                if deadline_passed(rule, datetime.date.fromtimestamp(now)) and not playing_eps:
-                    if act:
-                        self.plex(f"/library/metadata/{rule['key']}", method="DELETE")
-                        self.rescan(item)
-                        data.setdefault("finished", []).append(rule["key"])
-                    say(("Deleted" if act else "Would delete") + " the show through Plex (not in Sonarr), rule finished")
-                    return (1 if act else 0), "Deleted" if act else "Would be deleted now (through Plex)"
-                return 0, ("Not in Sonarr: deleted through Plex on its date" if rule.get("deadline")
-                           else "Not in Sonarr: only a date can delete it")
+                return self._plex_show(data, rule, item, hist, names, now, settings, act, playing_eps, say)
             episodes = [{"id": e["id"], "season": e["seasonNumber"], "number": e["episodeNumber"],
                          "file": e.get("episodeFileId") or None}
                         for e in arr.call("GET", f"episode?seriesId={series['id']}")]
@@ -475,7 +498,7 @@ class Manager:
             views = {u: v for u, v in views.items() if v}
             if plan_movie(rule, has, views, now, settings, playing_movie):
                 if act:
-                    self.plex(f"/library/metadata/{rule['key']}", method="DELETE")
+                    self.plex_delete(rule["key"], self.folder_of(item))
                     self.rescan(item)
                     data.setdefault("finished", []).append(rule["key"])
                 say(("Deleted" if act else "Would delete") + " the movie through Plex (not in Radarr), rule finished")
@@ -496,6 +519,39 @@ class Manager:
             return 0, "No file on disk"
         missing = [u["name"] for u in rule.get("users") or [] if u["id"] not in views]
         return 0, ("Waiting for " + ", ".join(missing)) if missing else "Watched; deleted after the wait"
+
+    def _plex_show(self, data, rule, item, hist, names, now, settings, act, playing_eps, say):
+        """A show Sonarr doesn't have (added by hand): the same rules, with
+        Plex's episodes, deleted through Plex one by one."""
+        leaves = self.plex(f"/library/metadata/{rule['key']}/allLeaves").get("Metadata") or []
+        episodes = [{"id": e["ratingKey"], "season": e.get("parentIndex") or 0, "number": e.get("index") or 0,
+                     "file": e["ratingKey"] if e.get("Media") else None,
+                     "folder": os.path.dirname(e["Media"][0]["Part"][0]["file"]) if e.get("Media") else None}
+                    for e in leaves]
+        watched = {u["id"]: hist.get(u["id"], ({}, {}))[0].get(rule["key"], {}) for u in rule.get("users") or []}
+        plan = plan_show(rule, episodes, watched, now, settings, playing_eps)
+        if plan["files"]:
+            labels = [x for v in plan["files"].values() for x in v]
+            if act:
+                folders = set()
+                for fid in plan["files"]:
+                    self.plex(f"/library/metadata/{fid}", method="DELETE")
+                    folders |= {e["folder"] for e in episodes if e["file"] == fid}
+                for f in folders:
+                    self.forget(f)
+                self.rescan(item)
+            say(("Deleted " if act else "Would delete ") + short_list(labels) + " through Plex (not in Sonarr)")
+        if plan["finished"]:
+            if act:
+                data.setdefault("finished", []).append(rule["key"])
+            say("Deadline reached" + ("" if act else " (would)") + ": rule finished")
+        left = sum(1 for e in episodes if e["file"]) - len(plan["files"])
+        wait = waiting_text(rule, [e for e in episodes if e["file"] and e["file"] not in plan["files"]], watched, names)
+        status = f"{left} episode{'s' if left != 1 else ''} on disk (not in Sonarr: deleted through Plex)" \
+            + (f"; {wait}" if wait else "")
+        if not act and plan["files"]:
+            status += f"; would delete {len(plan['files'])} now"
+        return (len(plan["files"]) if act else 0), status
 
     @staticmethod
     def _all(arr, what, cache):

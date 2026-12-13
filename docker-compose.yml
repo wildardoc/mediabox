@@ -611,9 +611,10 @@ services:
       - './radarr:/import/arr/radarr:ro'
       - './lidarr:/import/arr/lidarr:ro'
       - '${DLDIR}/completed:/downloads/completed'
-      # Seasons: Seerr's API key, and how many conversions are waiting
+      # Seasons: Seerr's API key, and how many conversions are waiting; Cleanup
+      # leaves "forget" notes in arr/ after deleting through Plex
       - './overseerr:/import/seerr:ro'
-      - '${TRANSCODE_QUEUE_HOST_DIR:-/Storage/media/.transcode-queue}:/transcode-queue:ro'
+      - '${TRANSCODE_QUEUE_HOST_DIR:-/Storage/media/.transcode-queue}:/transcode-queue'
     depends_on:
       - plex
     healthcheck:

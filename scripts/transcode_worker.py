@@ -603,6 +603,13 @@ class Worker:
                 continue
             rel = req['rel_path']
             try:
+                if req.get('kind') == 'forget':
+                    import cache_forget
+                    from media_database import MediaDatabase
+                    n = cache_forget.forget(MediaDatabase(), tq.to_abs(rel, root=self.root))
+                    logging.info(f"🧹 {rel}: {n} cache entries removed")
+                    self._remove(path)
+                    continue
                 if req.get('kind') == 'rescan':
                     result = arr_client.rescan(rel)
                     logging.info(f"🔄 {rel}: {result}")
