@@ -566,7 +566,8 @@ class Manager:
             mem = seen.setdefault(h, {})
             settled = self._settle_race(apps, h, t, view, mem, now) if mem.get('race') and view else None
             if settled:
-                decisions.append((h, *settled, t, view))
+                s_action, s_reason, s_extra = settled
+                decisions.append((h, s_action, s_reason, t, view, s_extra))
             action, reason, extra = decide(t, now, mem, view, s)
             decisions.append((h, action, reason, t, view, extra))
             current.append({'name': t['name'], 'app': APPS.get(label, ('',))[0], 'progress': round(t['progress'], 1),

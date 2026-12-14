@@ -371,5 +371,44 @@ class Parked(unittest.TestCase):
         self.assertEqual((a, r), ('keep', 'downloading'))
 
 
+class RaceOverPassTest(unittest.TestCase):
+    """A whole pass where a race has just ended (the other release failed)."""
+
+    def test_race_over_pass_runs(self):
+        import tempfile
+        from unittest import mock
+
+        class FakeDeluge:
+            def call(self, method, *a):
+                return {'h1': torrent(files(('a.mkv', 10)), name='Show S01E01')}
+
+        class FakeApps:
+            def __init__(self, *a):
+                pass
+
+            def view(self, label, h):
+                return dict(APP)
+
+            def queue(self, label):
+                return []
+
+            def history_since(self, *a):
+                return []
+
+            def waiting_titles(self):
+                return set()
+
+        m = dm.Manager(tempfile.mkdtemp(), preview=True)
+        m.completed = '/nonexistent'
+        data = m.load()
+        data['seen']['h1'] = {'race': {'protocol': 'usenet', 'title': 'Other'}}
+        with mock.patch.object(m, 'set_up', return_value=None), \
+                mock.patch.object(m, '_deluge', return_value=FakeDeluge()), \
+                mock.patch.object(dm, 'Apps', FakeApps), \
+                mock.patch.object(m, '_settle_race', return_value=('race_over', 'the usenet release Other went', None)):
+            m._pass(data)
+        self.assertIn('race_over', [e['action'] for e in data['events']])
+
+
 if __name__ == '__main__':
     unittest.main()
