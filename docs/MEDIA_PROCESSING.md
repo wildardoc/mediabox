@@ -63,8 +63,13 @@ The output tracks, all AAC, all tagged English, in this order:
 | 5.1 | **5.1 Surround** · **English Stereo** |
 | Stereo or mono | the one track |
 
-- The surround tracks keep their layout and are encoded at **192 kb/s** (`AAC_BITRATE_CBR`).
-  Note: for 7.1/5.1 that bitrate is the whole track, which is low for 6–8 channels; see §10.
+- The surround tracks keep their layout: **7.1 at 512 kb/s, 5.1 at 384 kb/s** (about 64 kb/s
+  per full channel, close to what the streaming sources carry). A stereo or mono source track
+  kept as is gets 192 kb/s.
+  - Until 2026-12-14 surround tracks were 192 kb/s for the whole track (about 32 kb/s a
+    channel: smeared effects and a swishy top end on a surround system). Files converted before
+    then keep that; the library scan doesn't redo them. This made new 5.1 files about 7% bigger
+    (+86 MB an hour); stereo-only files (about 80% of the library) didn't change.
 - The **English Stereo** track is a dialogue mix, not a plain downmix: centre channel at 0.5,
   fronts at 0.35, surrounds at 0.25, then a compressor (ratio 6, threshold 0.1, attack 20 ms,
   release 250 ms) so speech stays clear at low volume. AAC VBR quality 2. Its title records
@@ -310,7 +315,8 @@ yet:
 | Video quality | CRF 23 (QP 23 on VAAPI) | `build_ffmpeg_command` |
 | x264 preset | `medium` (HDR/4K), `fast` (other software) | same |
 | Max height | 1080 | same; `RESOLUTION_PATTERNS` for file names |
-| Surround AAC bitrate | 192 kb/s | `AAC_BITRATE_CBR` |
+| Surround AAC bitrate | 7.1: 512 kb/s, 5.1: 384 kb/s | `AAC_BITRATE_71`, `AAC_BITRATE_51` |
+| Kept stereo/mono AAC bitrate | 192 kb/s | `AAC_BITRATE_CBR` |
 | Stereo AAC quality | VBR 2 | `AAC_QUALITY_VBR` |
 | Dialogue mix | centre 0.5, front 0.35, surround 0.25 | `CENTER_BOOST`, `FRONT_MIX`, `SURROUND_MIX` |
 | Compressor | ratio 6, threshold 0.1, 20/250 ms | `COMPRESSOR_*` |
@@ -362,7 +368,7 @@ yet:
 | A machine to stop converting | `sudo systemctl stop mediabox-transcode-worker` (its job goes back after 10 min) |
 | A one-off conversion now | `python3 scripts/media_update.py --file <path> --type video` (or let the queue do it: `transcode_worker.py retry <id>`) |
 | The library scan to work faster/slower | change `--enqueue 20` in the crontab |
-| Better surround sound | raise `AAC_BITRATE_CBR` in `media_update.py` (e.g. `384k` for 5.1/7.1); only new conversions change |
+| Surround closer to the source / smaller | `AAC_BITRATE_51` / `AAC_BITRATE_71` in `media_update.py` (e.g. `640k` / `768k`, or back to `256k`); only new conversions change |
 | Smaller files | raise CRF in `media_update.py` (e.g. 24–25) |
 | Forced subtitles only, no full | `SUBTITLE_FULL_AFTER_DAYS=100000` |
 | Subtitles off on media | `sudo systemctl stop mediabox-subtitle-worker` on media; mercury keeps going |

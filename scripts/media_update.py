@@ -194,7 +194,21 @@ AUDIO_EXTS = ('.flac', '.wav', '.aiff', '.ape', '.wv', '.m4a', '.ogg', '.opus', 
 
 # AAC Quality Settings
 AAC_QUALITY_VBR = '2'  # Variable bitrate quality (1=highest, 5=lowest)
-AAC_BITRATE_CBR = '192k'  # Constant bitrate fallback
+AAC_BITRATE_CBR = '192k'  # Stereo/mono tracks kept from the source (constant bitrate)
+# Surround tracks: the bitrate covers the whole track, so it scales with the
+# channels (~64 kb/s per full channel; 192k across 5.1 smeared effects and music)
+AAC_BITRATE_51 = '384k'
+AAC_BITRATE_71 = '512k'
+
+
+def aac_bitrate(channels):
+    """AAC bitrate for an output track with this many channels."""
+    channels = int(channels or 0)
+    if channels >= 8:
+        return AAC_BITRATE_71
+    if channels >= 6:
+        return AAC_BITRATE_51
+    return AAC_BITRATE_CBR
 
 # Encoder threads (FFMPEG_THREADS in .env or the worker unit; 0 = all cores).
 # On media busy_guard limits a running conversion to the cores viewers don't
@@ -909,7 +923,7 @@ def build_ffmpeg_command(input_file, probe=None, force_stereo=False, downgrade_r
                     if original_layout == 'unknown' or original_layout == '':
                         # For 6-channel audio with unknown layout, use channelmap filter to fix to 5.1
                         if stream.get('channels', 0) == 6:
-                            audio_codec_args.extend([f'-c:a:{this_output_idx}', 'aac', f'-b:a:{this_output_idx}', AAC_BITRATE_CBR])
+                            audio_codec_args.extend([f'-c:a:{this_output_idx}', 'aac', f'-b:a:{this_output_idx}', AAC_BITRATE_51])
                             logging.info(f"Fixing unknown 6-channel layout using channelmap filter to 5.1 for output audio stream {this_output_idx}")
                         else:
                             # For other channel counts with unknown layout, use stream copy
@@ -917,7 +931,8 @@ def build_ffmpeg_command(input_file, probe=None, force_stereo=False, downgrade_r
                             logging.info(f"Using stream copy for output audio stream {this_output_idx} (unknown layout, not 6-channel)")
                     else:
                         # Re-encode with AAC and preserve channel layout
-                        audio_codec_args.extend([f'-c:a:{this_output_idx}', 'aac', f'-b:a:{this_output_idx}', AAC_BITRATE_CBR])
+                        audio_codec_args.extend([f'-c:a:{this_output_idx}', 'aac', f'-b:a:{this_output_idx}',
+                                                 aac_bitrate(stream.get('channels'))])
                         if original_layout:
                             # Normalize common layout names for FFmpeg compatibility
                             if original_layout == '5.1(side)':
@@ -932,8 +947,8 @@ def build_ffmpeg_command(input_file, probe=None, force_stereo=False, downgrade_r
                 # Filter-generated tracks always use AAC with quality settings
                 if map_spec == '[aout]':  # Enhanced stereo track
                     audio_codec_args.extend([f'-c:a:{output_audio_idx}', 'aac', f'-q:a:{output_audio_idx}', AAC_QUALITY_VBR])
-                else:  # Other generated tracks (5.1 from 7.1)
-                    audio_codec_args.extend([f'-c:a:{output_audio_idx}', 'aac', f'-b:a:{output_audio_idx}', AAC_BITRATE_CBR])
+                else:  # Other generated tracks (5.1 from 7.1, fixed 5.1 layouts)
+                    audio_codec_args.extend([f'-c:a:{output_audio_idx}', 'aac', f'-b:a:{output_audio_idx}', AAC_BITRATE_51])
                 
                 # Set appropriate channel layout for filter outputs
                 if map_spec in ('[surround_51]', '[fixed_surround]'):
