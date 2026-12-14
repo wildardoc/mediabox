@@ -217,7 +217,9 @@ class Watcher:
             upd = {}
             if not r.get("ids") and inv[k]["ids"]:
                 upd["ids"] = inv[k]["ids"]
-            if not r.get("folder"):
+            if inv[k]["folder"] and r.get("folder") != inv[k]["folder"]:
+                upd["folder"] = inv[k]["folder"]     # moved or renamed (Radarr/Sonarr): follow Plex
+            elif not r.get("folder"):
                 folder = inv[k]["folder"]
                 if not folder and lookups < FOLDERS_PER_SWEEP:
                     lookups += 1
@@ -272,6 +274,8 @@ class Watcher:
                 for old, new in rekey.items():
                     if old in fresh["rules"] and new not in fresh["rules"]:
                         fresh["rules"][new] = {**fresh["rules"].pop(old), "key": new}
+                        if inv[new].get("folder"):
+                            fresh["rules"][new]["folder"] = inv[new]["folder"]
                 self.cleanup.save(fresh)
         gone = {t: e for t, e in tracked.items() if e["key"] not in inv and not e.get("moved_to")}
         if len(gone) > max(5, MAX_GONE_SHARE * len(tracked)):

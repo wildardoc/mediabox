@@ -131,6 +131,20 @@ class WatcherTest(unittest.TestCase):
         self.assertIn("55", self.cu.data["rules"])
         self.assertNotIn("5", self.cu.data["rules"])
 
+    def test_moved_title_rule_follows_the_new_folder(self):
+        others = [movie(f"o{k}", 900 + k) for k in range(10)] + [show("s", 1)]
+        old = {**self.rule("5", title="Mickey"), "ids": {"tmdb": "50"}, "folder": "/data/movies/Mickey Old (2001)"}
+        w = self.make({"5": old}, others + [movie("55", 50, "Mickey")])     # Radarr moved it; Plex re-keyed
+        w.sweep(T0)
+        self.assertEqual(self.cu.data["rules"]["55"]["folder"], "/data/movies/Mickey")
+
+    def test_renamed_folder_is_followed_without_rekey(self):
+        others = [movie(f"o{k}", 900 + k) for k in range(10)] + [show("s", 1)]
+        old = {**self.rule("5", title="Mickey"), "ids": {"tmdb": "50"}, "folder": "/data/movies/Mickey Old (2001)"}
+        w = self.make({"5": old}, others + [movie("5", 50, "Mickey")])
+        w.sweep(T0)
+        self.assertEqual(self.cu.data["rules"]["5"]["folder"], "/data/movies/Mickey")
+
     def test_rule_without_ids_follows_its_title(self):
         others = [movie(f"o{k}", 900 + k) for k in range(10)] + [show("s", 1)]
         w = self.make({"5": self.rule("5", title="Ella Enchanted")}, others + [movie("77", 70, "Ella Enchanted")])
