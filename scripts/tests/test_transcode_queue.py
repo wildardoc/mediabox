@@ -240,9 +240,29 @@ class WorkerDecisionTests(unittest.TestCase):
         os.remove(os.path.join(self.qdir, 'pending', f"{new}.json"))
         self.assertEqual(self.worker('mercury', 'gpu').pick()['id'], old_light)
 
-    def test_gpu_worker_takes_hdr_when_nothing_else(self):
-        hdr = self.add('movies/c.mkv', {'height': 2160, 'hdr': True}, 50)
-        self.assertEqual(self.worker('mercury', 'gpu').pick()['id'], hdr)
+    def test_gpu_worker_leaves_4k_and_hdr_to_media(self):
+        uhd = self.add('movies/c.mkv', {'height': 2160, 'hdr': False}, 50)
+        self.add('movies/h.mkv', {'height': 1080, 'hdr': True}, 50)
+        merc = self.worker('mercury', 'gpu')
+        self.assertIsNone(merc.pick())                                  # media will get to them
+        low = self.add('tv/low.mkv', {'height': 1080, 'hdr': False}, 10, low=True)
+        self.assertEqual(merc.pick()['id'], low)                        # any other work comes first
+        self.assertEqual(self.worker('media', 'hdr').pick()['id'], uhd)
+
+    def test_gpu_worker_takes_a_4k_job_that_waited_too_long(self):
+        self.add('movies/new.mkv', {'height': 2160, 'hdr': False}, 3600)
+        old = self.add('movies/old.mkv', {'height': 2160, 'hdr': False}, 7 * 3600, low=True)
+        merc = self.worker('mercury', 'gpu')
+        self.assertEqual(merc.pick()['id'], old)
+        light = self.add('tv/light.mkv', {'height': 720, 'hdr': False}, 10, low=True)
+        self.assertEqual(merc.pick()['id'], light)                      # still: anything else first
+        os.environ['TRANSCODE_WORKER_AVOID'] = ''
+        try:
+            self.assertEqual(self.worker('mercury', 'gpu').pick()['id'], light)
+            os.remove(os.path.join(self.qdir, 'pending', f"{light}.json"))
+            self.assertIsNotNone(self.worker('mercury', 'gpu').pick())  # avoid list off: takes 4K
+        finally:
+            os.environ.pop('TRANSCODE_WORKER_AVOID', None)
 
     def test_unprobed_and_delayed_jobs_wait(self):
         tq.enqueue('tv/unprobed.mkv', qdir=self.qdir)

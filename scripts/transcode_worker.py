@@ -11,9 +11,11 @@ and keeps a heartbeat in the job file while it runs.
     software x264), never claims while busy_guard says viewers are busy, and
     pauses its running job during playback.
   - mercury (TRANSCODE_WORKER_PREFER=gpu, CONVERSION_BUSY_GUARD=false):
-    prefers <=1080p SDR jobs, takes HDR/4K when nothing else is waiting, and
-    when idle asks media to hand over a job that has been paused for
-    TRANSCODE_TAKEOVER_AFTER minutes.
+    prefers <=1080p SDR jobs and avoids 4K and HDR ones (its CPU decodes them
+    slowly): it takes one only when it has nothing else to do and the job has
+    waited TRANSCODE_AVOID_WAIT hours without media getting to it. When idle
+    it asks media to hand over a job paused for TRANSCODE_TAKEOVER_AFTER
+    minutes (an avoided one only after the same wait).
 
 Unusable releases: when media_update rejects a source it can't convert
 (Dolby Vision profile 5), or the same file is converted LOOP_LIMIT times in a
@@ -40,6 +42,10 @@ Commands:
 
 Settings (.env or environment):
   TRANSCODE_WORKER_PREFER   hdr (media) | gpu (mercury)          default hdr
+  TRANSCODE_WORKER_AVOID    jobs this machine shouldn't take while  default: 4k,hdr when
+                            it has others: 4k, hdr (comma list)    PREFER=gpu, else none
+  TRANSCODE_AVOID_WAIT      hours an avoided job waits before it    default 6
+                            is taken anyway
   TRANSCODE_TAKEOVER        request takeovers of paused jobs      default: on when PREFER=gpu
   TRANSCODE_TAKEOVER_AFTER  minutes a job must sit paused first   default 15
   TRANSCODE_STALE_AFTER     seconds of unchanged heartbeat        default 600
@@ -162,6 +168,19 @@ def is_heavy(probe):
     return bool(probe.get('hdr')) or probe.get('height', 0) > 1080 or probe.get('width', 0) > 1920
 
 
+def job_classes(probe):
+    """What kind of work a job is, for TRANSCODE_WORKER_AVOID: '4k' (above
+    1080p) and/or 'hdr'."""
+    if not probe or probe.get('audio') or probe.get('error'):
+        return set()
+    out = set()
+    if probe.get('height', 0) > 1080 or probe.get('width', 0) > 1920:
+        out.add('4k')
+    if probe.get('hdr'):
+        out.add('hdr')
+    return out
+
+
 # ------------------------------------------------------------------- worker
 
 class Worker:
@@ -177,6 +196,9 @@ class Worker:
         self.takeover_after = float(setting('TRANSCODE_TAKEOVER_AFTER', '15')) * 60
         if self.only == 'copy':
             self.takeover_enabled = False
+        avoid = setting('TRANSCODE_WORKER_AVOID', '4k,hdr' if self.prefer == 'gpu' else '')
+        self.avoid = {a.strip().lower() for a in avoid.split(',') if a.strip()}
+        self.avoid_wait = float(setting('TRANSCODE_AVOID_WAIT', '6')) * 3600
         self.stale_after = float(setting('TRANSCODE_STALE_AFTER', '600'))
         self.poll = float(setting('TRANSCODE_POLL', '45'))
         self.plex_root = os.path.normpath(setting('TRANSCODE_PLEX_MEDIA_ROOT', '/Storage/media'))
@@ -367,7 +389,7 @@ class Worker:
     def pick(self):
         """The pending job this worker should take next, or None."""
         now = time.time()
-        light, heavy, low_light, low_heavy = [], [], [], []
+        light, heavy, low_light, low_heavy, avoided = [], [], [], [], []
         for job in self.pending_jobs():
             if job.get('kind', 'file') != 'file' or job.get('not_before', 0) > now:
                 continue
@@ -377,6 +399,9 @@ class Worker:
             if self.only == 'copy' and not (probe_current(probe) and is_copy(probe)):
                 continue  # a re-encode (or not known yet): leave it to the big hosts
             job['_probe'] = probe
+            if self.avoid & job_classes(probe):
+                avoided.append(job)     # only when nothing else and it has waited long enough
+                continue
             # Library-scan jobs (priority "low") wait until no download is waiting
             if job.get('priority') == 'low':
                 (low_heavy if is_heavy(probe) else low_light).append(job)
@@ -389,7 +414,18 @@ class Worker:
         for group in order:
             if group:
                 return group[0]
+        # Nothing else to do: an avoided job nobody suited has taken for a long while
+        waited = [j for j in avoided if now - float(j.get('created_at') or now) >= self.avoid_wait]
+        waited.sort(key=lambda j: (j.get('priority') == 'low', float(j.get('created_at') or now)))
+        if waited:
+            j = waited[0]
+            logging.info(f"Taking {j.get('rel_path')} ({'/'.join(sorted(job_classes(j['_probe'])))}, usually "
+                         f"left to others): waited {(now - float(j['created_at'])) / 3600:.1f} h")
+            return j
         return None
+
+    def avoids(self, jid):
+        return bool(self.avoid & job_classes(tq.read_json(self.probe_path(jid))))
 
     def handed_over_job(self):
         """A job another worker handed to this host (running/<me>__<id>, state handed_over)."""
@@ -461,7 +497,8 @@ class Worker:
             return  # one outstanding request at a time
         for jid, (name, job) in sorted(paused.items(), key=lambda kv: kv[1][1].get('paused_since') or 0):
             first_seen = self.seen_paused.get(name, (None, now))[1]
-            if now - first_seen >= self.takeover_after:
+            wait = max(self.takeover_after, self.avoid_wait) if self.avoids(jid) else self.takeover_after
+            if now - first_seen >= wait:
                 req = {'action': 'handover', 'requester': self.host, 'requested_at': now, 'job': jid}
                 tq.write_json_atomic(os.path.join(self.qdir, 'takeover', f"{jid}.json"), req)
                 logging.info(f"Requested takeover of {job.get('rel_path')} (paused on {job.get('host')} "

@@ -21,7 +21,7 @@ library only), `scripts/transcode_worker.py` (the service), tests in
 
 | | media | mercury |
 |---|---|---|
-| Prefers | HDR / above 1080p (software x264 on 16 threads) | ≤1080p SDR; takes HDR/4K when nothing else waits |
+| Prefers | HDR / above 1080p (software x264 on 16 threads) | ≤1080p SDR. Avoids 4K and HDR (`TRANSCODE_WORKER_AVOID=4k,hdr`): takes one only when it has nothing else and the job has waited `TRANSCODE_AVOID_WAIT` hours (default 6) without media getting to it; same wait before asking for one of media's paused ones |
 | Playback | Limits its job to the cores viewers don't need (busy_guard: 6 logical CPUs kept free per Tunarr viewer or Plex transcode, whole cores first); pauses it and claims nothing new only when fewer than 4 would be left. Uses all 16 threads when nobody watches. `CONVERSION_BUSY_MODE=pause` restores pausing on any viewer | Ignores busy_guard |
 | Takeover | Hands over a job that has been paused for a while when mercury asks | When idle, asks for a job media has had paused `TRANSCODE_TAKEOVER_AFTER` minutes (default 15) |
 
