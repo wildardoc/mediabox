@@ -20,7 +20,7 @@ Sonarr or Radarr, which delete the file; the episode, season or movie is
 unmonitored there so it isn't downloaded again. Plex then rescans the folder
 (and empties its trash, as set in Plex), and app.py has the channels re-copied.
 
-Runs hourly from app.py. In the test copy, or with cleanup switched off, every
+Runs nightly at CLEANUP_TIME (04:00) from app.py. In the test copy, or with cleanup switched off, every
 decision is only recorded as "would". State: cleanup.json in the config folder.
 """
 

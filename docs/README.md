@@ -4,6 +4,15 @@ This directory contains user-facing documentation for Mediabox administration an
 
 ## Available Documentation
 
+### [`USER_MANUAL.md`](USER_MANUAL.md)
+How the whole system works and is used: machines, web pages, how a title moves through it,
+the four jobs (download, repair, upgrade, removal), what runs when, checking on things.
+
+### [`INSTALL_MANUAL.md`](INSTALL_MANUAL.md)
+Building it: requirements, storage, the installer, the settings each app needs (and why),
+host services, extra machines, what the system changes on its own in each app, and every
+setting with its default.
+
 ### `LOG_MANAGEMENT.md`
 Comprehensive guide to Mediabox's automated log management system:
 - **Log rotation policies** - Retention schedules and compression settings

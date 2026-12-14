@@ -2,6 +2,11 @@
 
 Mediabox is an all Docker Container based media aggregator stack with **automated media processing capabilities**.
 
+> **Manuals:** start with the **[User manual](docs/USER_MANUAL.md)** (how it all works, what runs
+> when, everyday tasks) and the **[Install manual](docs/INSTALL_MANUAL.md)** (setup, the settings
+> each app needs, what the system changes on its own, every setting). This README keeps the
+> feature-by-feature detail.
+
 ## 🎯 **Active Components**
 
 Your current Mediabox deployment includes:
@@ -425,7 +430,7 @@ exists. Set these in each app's Settings > Profiles (cutoff WEB 1080p in Sonarr,
 
 ## Prerequisites
 
-* [Ubuntu 18.04 LTS](https://www.ubuntu.com/) Or [Ubuntu 20.04 LTS](https://www.ubuntu.com/)
+* [Ubuntu 24.04 LTS](https://www.ubuntu.com/) (see the [Install manual](docs/INSTALL_MANUAL.md) for the full list)
 * [VPN account from Private internet Access](https://www.privateinternetaccess.com/) (Please see [binhex's Github Repo](https://github.com/binhex/arch-delugevpn) if you want to use a different VPN)
 * [Git](https://git-scm.com/)
 * [Docker](https://www.docker.com/)
@@ -606,7 +611,7 @@ Portainer has been switched to the **CE** branch
 * **A Password** will now be required - the password can be set at initial login to Portiner.  
 * **Initial Username** The initial username for Portainer is **admin**  
 
-### **Mediabox has been tested to work on Ubuntu 18.04 LTS / 20.04 LTS - Server and Desktop**
+### **Mediabox runs on Ubuntu 24.04 LTS (older releases worked but aren't tested any more)**
 
 ## 🛠️ **Advanced Usage & Maintenance**
 
