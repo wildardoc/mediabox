@@ -581,6 +581,8 @@ services:
     user: '${PUID}:${PGID}'
     ports:
       - '${IP_ADDRESS}:8383:8383'
+      # Also on localhost, for scripts and checks run on media itself
+      - '127.0.0.1:8383:8383'
     environment:
       - TZ=${TZ}
       - HOME=/config
