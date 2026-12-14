@@ -91,6 +91,16 @@ Lossless and other formats (FLAC, WAV, AIFF, APE, WavPack, M4A, OGG, Opus, WMA) 
 **MP3, 320 kb/s CBR** with the tags copied and the cover art left out of the stream (Plex
 uses the album's art). MP3s are left alone.
 
+### Telling Sonarr and Radarr
+
+After a video is converted, media's worker asks the app to rescan the folder, so it (and
+Bazarr) see the new name. The rescan finds the old file (`.mkv`, `2160p`) gone, and with
+"unmonitor deleted" on the app unmonitors the movie or episode even though the new `.mp4` is
+there. So the worker notes what was monitored before the rescan and turns it back on
+afterwards, for whatever still has a file. Something Cleanup deleted in the meantime has no
+file and stays unmonitored. (Before 2026-12-14 Radarr was left unmonitoring converted movies;
+the 30 affected were monitored again.)
+
 ### Where the result is recorded
 
 Each folder has a `.mediabox_cache.json` with the probe of every file in it (fingerprint by
@@ -235,7 +245,7 @@ An upgrade is a better copy of something you already have. Sonarr/Radarr decide 
 - The replacement arrives as a normal download and is converted like one; the app deletes the
   old file.
 - "Unmonitor deleted" is **on** in Sonarr/Radarr: that's for removals (§ user manual 5).
-  Repairs and upgrades keep items monitored.
+  Repairs, upgrades and conversions keep items monitored.
 
 ## 7. Subtitles
 

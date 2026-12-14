@@ -295,7 +295,7 @@ apps weren't made by a person.
 | **Sonarr** | Seasons | New shows: every season except the one to start with is unmonitored, and "monitor new seasons" set to none. Fetching: monitors the season it fetches (and later seasons plus "monitor new seasons: all" once caught up), turns on holiday specials of that season, runs Season/Episode searches and paced upgrade searches |
 | | Cleanup | Deletes episode files; unmonitors the deleted episodes/seasons; unmonitors the show when its deadline finishes it |
 | | Deletion watcher | Unmonitors a show deleted in Plex; asks for a rescan before deciding |
-| | Conversion worker | Rescans a show after converting; marks bad grabs failed (blocklist); deletes rejected files; **re-monitors** and searches for replacements |
+| | Conversion worker | Rescans a show after converting (and keeps monitored what the rescan would unmonitor); marks bad grabs failed (blocklist); deletes rejected files; **re-monitors** and searches for replacements |
 | | Audio repair | Rescans, **re-monitors** and searches episodes whose damaged file it set aside |
 | | Downloads manager | Removes queue items (with or without blocklisting); grabs a faster release alongside a slow one |
 | **Radarr** | Cleanup, deletion watcher, conversion worker, audio repair, Downloads manager | Same as Sonarr for movies |

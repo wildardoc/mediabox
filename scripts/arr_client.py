@@ -31,6 +31,7 @@ import json
 import os
 import sys
 import urllib.error
+import time
 import urllib.parse
 import urllib.request
 import xml.etree.ElementTree as ET
@@ -181,10 +182,52 @@ def locate(arr, arr_path):
 RESCAN_COMMAND = {'sonarr': 'RescanSeries', 'radarr': 'RescanMovie', 'lidarr': 'RefreshArtist'}
 
 
-def rescan(rel):
+def _monitored_before(arr, parent):
+    """What's monitored in this show/movie before a rescan: the movie's own
+    flag (Radarr), or the ids of its monitored episodes (Sonarr)."""
+    if arr.app == 'radarr':
+        return bool(parent.get('monitored'))
+    if arr.app == 'sonarr':
+        return {e['id'] for e in arr.call('GET', 'episode', seriesId=parent['id']) if e.get('monitored')}
+    return None
+
+
+def _keep_monitored(arr, parent, before):
+    """Undo "unmonitor deleted" for a converted file. The rescan sees the old
+    name (.mkv, 2160p) gone before it finds the new .mp4, and the app then
+    unmonitors the movie/episode although it still has a file. Only what was
+    monitored before and has a file now is turned back on, so a real
+    deletion (Cleanup) in the meantime stays unmonitored. Returns a note."""
+    if arr.app == 'radarr' and before:
+        movie = arr.call('GET', f"movie/{parent['id']}")
+        if not movie.get('monitored') and movie.get('hasFile'):
+            arr.call('PUT', 'movie/editor', {'movieIds': [parent['id']], 'monitored': True})
+            return '; kept monitored'
+    if arr.app == 'sonarr' and before:
+        ids = [e['id'] for e in arr.call('GET', 'episode', seriesId=parent['id'])
+               if e['id'] in before and not e.get('monitored') and e.get('hasFile')]
+        if ids:
+            arr.call('PUT', 'episode/monitor', {'episodeIds': ids, 'monitored': True})
+            return f"; kept {len(ids)} episode{'s' if len(ids) != 1 else ''} monitored"
+    return ''
+
+
+def _wait_command(arr, cmd, timeout=180, sleep=time.sleep):
+    """Wait for an app command to finish (completed, failed or aborted)."""
+    deadline = time.time() + timeout
+    while cmd and cmd.get('id') and cmd.get('status') not in ('completed', 'failed', 'aborted', 'cancelled'):
+        if time.time() > deadline:
+            break
+        sleep(3)
+        cmd = arr.call('GET', f"command/{cmd['id']}")
+    return cmd
+
+
+def rescan(rel, sleep=time.sleep):
     """Ask the app that owns rel to rescan its show/movie/artist folder from
     disk (after the converter replaced a file, e.g. .mkv -> .mp4, the app and
-    Bazarr would otherwise keep the old name until their next full refresh)."""
+    Bazarr would otherwise keep the old name until their next full refresh),
+    and keep monitored what was monitored before (see _keep_monitored)."""
     arr_path = arr_path_for(rel)
     arr = app_for(arr_path)
     if not arr:
@@ -193,9 +236,14 @@ def rescan(rel):
     if not parents:
         raise ArrError(f"no {arr.parent} in {arr.app} contains {arr_path}", permanent=True)
     parent = max(parents, key=lambda p: len(p['path']))
+    before = _monitored_before(arr, parent)
     name = RESCAN_COMMAND[arr.app]
-    arr.call('POST', 'command', {'name': name, arr.parent_param: parent['id']})
-    return f"{arr.app} {name} {parent.get('title') or parent.get('artistName')}"
+    cmd = arr.call('POST', 'command', {'name': name, arr.parent_param: parent['id']})
+    note = ''
+    if before:
+        _wait_command(arr, cmd, sleep=sleep)
+        note = _keep_monitored(arr, parent, before)
+    return f"{arr.app} {name} {parent.get('title') or parent.get('artistName')}{note}"
 
 
 def _monitor(arr, search_cmd):
