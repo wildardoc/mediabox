@@ -51,6 +51,7 @@ from plexapi.server import PlexServer
 
 import channels
 import cleanup
+import deleted
 import seasons
 import downloads
 import music
@@ -1918,6 +1919,28 @@ def _seasons_forever():
         time.sleep(120 if SEASONS.load().get("inflight") else SEASONS_EVERY)
 
 
+DELETED = deleted.Watcher(CONFIG, CLEANUP, SEASONS, preview=PREVIEW)
+DELETED_EVERY = int(os.environ.get("DELETED_EVERY", "300"))
+
+
+def _deleted_forever():
+    """Titles deleted in Plex lose their rules too (Sonarr/Radarr deletions
+    arrive through /api/deleted from import.sh)."""
+    time.sleep(180)
+    while True:
+        try:
+            r = DELETED.sweep()
+            if r.get("error"):
+                print(f"Deleted-title check failed: {r['error']}", flush=True)
+            elif r.get("skipped"):
+                print(f"Deleted-title check skipped: {r['skipped']}", flush=True)
+            elif r.get("deleted"):
+                print(f"Deleted in Plex, tidied up: {', '.join(r['deleted'])}", flush=True)
+        except Exception as e:  # noqa: BLE001
+            print(f"Deleted-title check failed: {type(e).__name__}: {e}", flush=True)
+        time.sleep(DELETED_EVERY)
+
+
 def seasons_run():
     result = SEASONS.run()
     return {**SEASONS.view(), "result": result}
@@ -2066,7 +2089,8 @@ PREVIEW_ALLOWED = {"/api/channels/import", "/api/channels/playlists/build", "/ap
                    "/api/channels/contents", "/api/downloads/settings", "/api/downloads/run",
                    "/api/music/settings", "/api/music/preview", "/api/music/run", "/api/music/album",
                    "/api/music/mix", "/api/cleanup/settings", "/api/cleanup/rule", "/api/cleanup/run",
-                   "/api/seasons/settings", "/api/seasons/show", "/api/seasons/run"}
+                   "/api/seasons/settings", "/api/seasons/show", "/api/seasons/run",
+                   "/api/deleted", "/api/deleted/sweep"}
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -2136,6 +2160,7 @@ class Handler(BaseHTTPRequestHandler):
             "/api/cleanup/users": lambda: {"users": CLEANUP.users()},
             "/api/cleanup/library": cleanup_library,
             "/api/seasons": SEASONS.view,
+            "/api/deleted": DELETED.view,
             "/api/seasons/shows": SEASONS.shows_list,
         }
         if path in routes:
@@ -2186,6 +2211,10 @@ class Handler(BaseHTTPRequestHandler):
             "/api/seasons/show": lambda: SEASONS.set_show(body.get("tvdb"), body.get("title"), body.get("ahead"),
                                                           body.get("fill"), body.get("people")),
             "/api/seasons/run": seasons_run,
+            "/api/deleted": lambda: DELETED.title_deleted(body.get("app"), body.get("tvdb"), body.get("tmdb"),
+                                                          body.get("imdb"), body.get("title"), body.get("year"),
+                                                          body.get("deleted_files", True)),
+            "/api/deleted/sweep": DELETED.sweep,
         }
         path = urlparse(self.path).path
         if PREVIEW and path in routes and path not in PREVIEW_ALLOWED:
@@ -2213,6 +2242,7 @@ def main():
     threading.Thread(target=_music_forever, daemon=True).start()
     threading.Thread(target=_cleanup_forever, daemon=True).start()
     threading.Thread(target=_seasons_forever, daemon=True).start()
+    threading.Thread(target=_deleted_forever, daemon=True).start()
     threading.Thread(target=_lists_forever, daemon=True).start()
     print(f"Plex Channel Creator on port {PORT}{' (PREVIEW: changes nothing)' if PREVIEW else ''}", flush=True)
     ThreadingHTTPServer(("0.0.0.0", PORT), Handler).serve_forever()

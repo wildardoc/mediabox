@@ -318,7 +318,18 @@ Plex instead, by the same rules (a show episode by episode). Either way the fold
 cache entries go too, then the `.mediabox_cache.json` file once it's empty, then the folder
 if nothing is left in it. When a title is gone for good its settings go too: a rule whose title
 Plex no longer has is removed, and a show Cleanup finished (its date) or that Sonarr no longer
-has loses its Seasons settings, so nothing fetches it again. Nothing
+has loses its Seasons settings, so nothing fetches it again.
+
+**Deleting somewhere else does the same tidy-up** (`kometa-labels/deleted.py`). A show or movie
+deleted in Sonarr or Radarr (with its files) loses its Cleanup rule and Seasons settings at once:
+`import.sh` tells the app through `scripts/title_deleted.py`. Plex has no deletion event, so every
+5 minutes the app looks for titles with a rule or Seasons settings that Plex had and no longer has.
+On a second look it confirms Sonarr/Radarr has no files for it (they're asked to rescan first).
+Then it does what a finished delete rule does: it removes the rule and the settings, unmonitors
+the title, and clears its media cache. A title Plex merely re-matched (a new Plex id, same show or
+movie) keeps its rule. One Plex lost track of while the files are still there is left alone. Nothing
+happens while Plex seems to be missing much of its library. "What it did" for these is under
+`GET /api/deleted` (state: `kometa/deleted.json`). Nothing
 being played (Tunarr included) is deleted. "What it did" lists every
 deletion. State: `kometa/cleanup.json`. This replaced Maintainerr, which was removed.
 

@@ -613,6 +613,15 @@ main() {
         else
             log_message "WARNING" "Media cache cleanup failed for $gone_path: $forget_out"
         fi
+        # A whole title deleted: its Cleanup rule and Seasons settings go too
+        if [[ "$detected_event" == "SeriesDelete" || "$detected_event" == "MovieDelete" ]]; then
+            local rules_out
+            if rules_out=$(python3 "$SCRIPT_DIR/title_deleted.py" 2>&1); then
+                log_message "INFO" "Plex Channel Creator: $rules_out"
+            else
+                log_message "WARNING" "Plex Channel Creator not told: $rules_out"
+            fi
+        fi
         exit 0
     fi
 
