@@ -919,6 +919,29 @@ if [ "$plex_enabled" == "true" ]; then
     printf "\\n"
 fi
 
+# App settings: Connect scripts, download clients, Prowlarr sync, Plex and Seerr
+# settings and the rest of docs/INSTALL_MANUAL.md section 4, through each app's
+# API. Changes only what differs; run again any time (--check only reports).
+printf "\\n⚙️  Setting up the apps (scripts/configure_apps.py)...\\n"
+if ! python3 scripts/configure_apps.py; then
+    printf "⚠️  Some app settings couldn't be made yet (see above). Once that app is ready:\\n"
+    printf "   python3 scripts/configure_apps.py\\n"
+fi
+
+# Host tuning for a media server (each asks sudo once; skipped if already set)
+# - swappiness 10: keep Plex and the converters in RAM rather than swapping
+# - ZFS ARC capped at ~30% of RAM, so ZFS's cache doesn't squeeze the containers
+if [[ ! -f /etc/sysctl.d/99-swappiness.conf ]]; then
+    echo "vm.swappiness=10" | sudo tee /etc/sysctl.d/99-swappiness.conf >/dev/null \
+        && sudo sysctl -q vm.swappiness=10 && echo "✓ vm.swappiness set to 10"
+fi
+if [[ -d /sys/module/zfs ]] && ! grep -qs zfs_arc_max /etc/modprobe.d/*.conf; then
+    arc=$(( $(awk '/MemTotal/ {print $2}' /proc/meminfo) * 1024 * 3 / 10 ))
+    echo "options zfs zfs_arc_max=$arc" | sudo tee /etc/modprobe.d/zfs-arc.conf >/dev/null \
+        && echo "$arc" | sudo tee /sys/module/zfs/parameters/zfs_arc_max >/dev/null \
+        && echo "✓ ZFS ARC capped at $(( arc / 1073741824 )) GB"
+fi
+
 # Completion Message
 printf "Setup Complete - Open a browser and go to: \\n\\n"
 printf "http://%s \\nOR http://%s If you have appropriate DNS configured.\\n\\n" "$locip" "$thishost"
@@ -1060,42 +1083,22 @@ else
     echo "✓ Library scan cron job already exists"
 fi
 
-# Webhook Configuration Instructions
+# App settings made by scripts/configure_apps.py
 show_webhook_configuration() {
-    echo "🔗 *ARR WEBHOOK CONFIGURATION"
-    echo "Configure these webhooks after setup completes:"
-    echo ""
-    echo "📺 SONARR (TV Shows) - http://localhost:8989"
-    echo "   1. Settings → Connect → Add → Custom Script"
-    echo "   2. Name: 'Mediabox Processing'"
-    echo "   3. Path: /scripts/import.sh"
-    echo "   4. Triggers: ☑ On Import, ☑ On Upgrade, ☑ On Rename,"
-    echo "      ☑ On Series Delete, ☑ On Episode File Delete (+ For Upgrade)"
-    echo "      (the delete/rename triggers keep the media cache tidy)"
-    echo "   5. Arguments: (leave blank)"
-    echo ""
-    echo "🎬 RADARR (Movies) - http://localhost:7878"
-    echo "   1. Settings → Connect → Add → Custom Script"
-    echo "   2. Name: 'Mediabox Processing'"
-    echo "   3. Path: /scripts/import.sh"
-    echo "   4. Triggers: ☑ On Import, ☑ On Upgrade, ☑ On Rename,"
-    echo "      ☑ On Movie Delete, ☑ On Movie File Delete (+ For Upgrade)"
-    echo "      (the delete/rename triggers keep the media cache tidy)"
-    echo "   5. Arguments: (leave blank)"
-    echo ""
-    echo "🎵 LIDARR (Music) - http://localhost:8686"
-    echo "   1. Settings → Connect → Add → Custom Script"
-    echo "   2. Name: 'Mediabox Processing'"
-    echo "   3. Path: /scripts/import.sh"
-    echo "   4. Triggers: ☑ On Import, ☑ On Upgrade"
-    echo "   5. Arguments: (leave blank)"
+    echo "🔗 APP SETTINGS (made by scripts/configure_apps.py during this install)"
+    echo "   Sonarr/Radarr/Lidarr: Connect → MediaBox Converter (/scripts/import.sh) and Plex,"
+    echo "   Deluge + NZBGet clients with labels, unmonitor deleted, redownload failed;"
+    echo "   Prowlarr → apps; Seerr prevent search (Sonarr); Plex scheduled tasks 2-6 AM;"
+    echo "   Deluge Label plugin; Lidarr 'Albums' profile; Tunarr's Plex source."
+    echo "   Check any time:  python3 scripts/configure_apps.py --check"
+    echo "   Put back:        python3 scripts/configure_apps.py"
     echo ""
 }
 
 # Tunarr Setup Instructions
 show_tunarr_configuration() {
     echo "📡 TUNARR (Live TV channels) - http://localhost:8001"
-    echo "   1. Settings → Sources → Add Plex server (http://$locip:32400)"
+    echo "   1. The Plex source is added by configure_apps.py (if not: Settings → Sources)"
     echo "   2. Only if the GPU can encode video: Settings → FFmpeg → Hardware acceleration"
     echo "      (VAAPI, /dev/dri/renderD128). Older or display-only GPUs can't; leave it off"
     echo "   3. Make and change channels in Plex Channel Creator (http://$locip:8383), not in"
@@ -1108,14 +1111,13 @@ show_tunarr_configuration() {
     echo ""
 }
 
-# Seerr setup: requests are searched a season at a time by Plex Channel Creator
+# Seerr setup: sign in first; configure_apps.py then adds Sonarr/Radarr
 show_seerr_configuration() {
     echo "🎟️  SEERR (requests) - http://$locip:5055"
-    echo "   1. Settings → Services → add Sonarr and Radarr (http://$locip:8989 / :7878, API keys"
-    echo "      from their Settings → General)"
-    echo "   2. In the Sonarr server: turn ON \"Prevent search\". Plex Channel Creator's Seasons page"
-    echo "      then fetches each requested show a season at a time (first season asked for first,"
-    echo "      the next when the person who asked starts one), instead of every season at once"
+    echo "   1. Open it and sign in with Plex (its first-run setup)"
+    echo "   2. Then run: python3 scripts/configure_apps.py --only seerr"
+    echo "      It adds Sonarr and Radarr, with \"Prevent search\" ON for Sonarr: Plex Channel"
+    echo "      Creator's Seasons page fetches requested shows a season at a time"
     echo ""
 }
 

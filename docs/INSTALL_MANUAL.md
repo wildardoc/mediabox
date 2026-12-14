@@ -9,7 +9,7 @@ it reads. For day-to-day use, see the [user manual](USER_MANUAL.md).
 1. [Requirements](#1-requirements)
 2. [Storage and the host](#2-storage-and-the-host)
 3. [Running the installer](#3-running-the-installer)
-4. [Settings to make in each app](#4-settings-to-make-in-each-app)
+4. [Settings in each app](#4-settings-in-each-app)
 5. [Host services on media](#5-host-services-on-media)
 6. [Extra machines](#6-extra-machines)
 7. [What the system changes on its own](#7-what-the-system-changes-on-its-own)
@@ -49,8 +49,8 @@ it reads. For day-to-day use, see the [user manual](USER_MANUAL.md).
 | ZFS datasets | `Storage/docker` (app config, this repo), `Storage/media` (library, queues), `Storage/users` | Snapshots per dataset; `make_zfs.sh` helps create them |
 | NFS shares | `zfs set sharenfs=on` on each dataset | The extra machines mount them at `/FileServer/<name>` |
 | Snapshots | sanoid, hourly timer: `Storage/docker` and the rest keep 12 hourly, 7 daily, 4 weekly, 1 monthly; `Storage/media` keeps about 3 days | Undo for config mistakes; the library changes too much to keep long. No hand-made `.bak` copies are needed |
-| ZFS cache cap | `/etc/modprobe.d/zfs-arc.conf`: `options zfs zfs_arc_max=12884901888` (12 GB) | Keeps Plex and Tunarr out of swap |
-| Swappiness | `vm.swappiness=10` | Same |
+| ZFS cache cap | `/etc/modprobe.d/zfs-arc.conf`: `options zfs zfs_arc_max=12884901888` (12 GB). The installer sets ~30% of RAM if no cap is set (ZFS default: half of RAM) | Keeps Plex and Tunarr out of swap |
+| Swappiness | `vm.swappiness=10` in `/etc/sysctl.d/99-swappiness.conf`, set by the installer (default 60) | Same |
 | User/group | Files owned by PUID/PGID (5000 here), set in `.env` | All containers and workers write as that user |
 | Static address | DHCP reservation for media and each extra machine | The apps and workers are addressed by IP/`.lan` names |
 
@@ -74,63 +74,106 @@ The installer:
    [COMPOSE_PROFILES.md](COMPOSE_PROFILES.md)).
 5. Installs the Python packages the containers' `import.sh` needs, and connects Prowlarr to
    FlareSolverr (proxy and tag).
-6. Prints the settings you still have to make by hand (below) and checks the install.
+6. **Sets up the apps** with `scripts/configure_apps.py` (section 4: everything marked
+   "installer").
+7. Sets the host's swappiness and ZFS cache cap (section 2) if they aren't set yet, and adds
+   the cron jobs (section 5).
+8. Prints what's left to do by hand and checks the install.
 
-**The installer does not set up the apps themselves.** Section 4 is the checklist.
+### configure_apps.py
 
-## 4. Settings to make in each app
+`scripts/configure_apps.py` makes the app settings in section 4 through each app's own API.
+It reads every setting first and changes only what differs; it never removes anything. Run it
+again whenever you like:
 
-Everything marked **required** is relied on by some part of the system. The "why" column says
-what breaks without it.
+```
+python3 scripts/configure_apps.py --check          # show what's different, change nothing
+python3 scripts/configure_apps.py                  # put the settings back
+python3 scripts/configure_apps.py --only seerr     # one app (sonarr, radarr, lidarr,
+                                                   #   prowlarr, deluge, seerr, plex, tunarr)
+```
+
+It reads `IP_ADDRESS` and `PLEX_TOKEN` from `.env` and the API keys from the apps' own config
+files. A new Deluge download client gets the password in `DELUGE_WEB_PASSWORD` (default
+`deluge`, the image's default); a new NZBGet client uses the login in `nzbget/nzbget.conf`.
+An app that isn't ready yet (Seerr before its first sign-in, Deluge while the VPN connects) is
+reported as a problem: run it again later. It ends with a list of what's still by hand.
+
+## 4. Settings in each app
+
+Everything marked **required** is relied on by some part of the system; the "why" column says
+what breaks without it. "Set by" says who makes the setting: **installer**
+(`configure_apps.py`, which also puts it back if it's changed) or **by hand**. "Default" is
+the app's own setting before Mediabox changes it.
 
 ### Sonarr (8989) and Radarr (7878)
 
-| Setting | Value | Why |
-|---|---|---|
-| Settings → Connect → Custom Script | Name "MediaBox Converter", path `/scripts/import.sh`. Triggers: On Import, On Upgrade, On Rename, On Series/Movie Delete, On Episode/Movie File Delete (+ For Upgrade). **Required** | Queues conversions; keeps the media cache tidy; tells Plex Channel Creator a title was deleted so its rules go |
-| Settings → Connect → Plex Media Server | On Upgrade, On Series/Movie Delete, On File Delete | Plex rescans after the app changes files |
-| Download clients | **Deluge** (host IP, port 8112) with category/label `tv-sonarr` / `radarr` (Lidarr: `lidarr`); **NZBGet** (port 6790) with category `Series` / `Movies` | The Downloads manager tells which app owns a torrent by its label |
-| Download Clients → Completed Download Handling | On. Redownload failed: On | Repairs rely on "mark failed → search again" |
-| Media Management → Unmonitor deleted episodes/movies | On | Removal relies on it. Repairs turn monitoring back on themselves |
-| Media Management → Delete empty folders | On | |
-| Profiles | Nothing above 1080p. Upgrades stop at 1080p; 4K and remuxes rank below 1080p | The converter scales 4K down anyway; grabbing 4K wastes time and space |
-| Indexers | From Prowlarr (sync) | |
+| Setting | Mediabox | Default | Set by | Why |
+|---|---|---|---|---|
+| Connect → Custom Script | "MediaBox Converter", `/scripts/import.sh`. On Import, On Upgrade, On Rename, On Series/Movie Delete, On Episode/Movie File Delete (+ For Upgrade). **Required** | none | installer | Queues conversions; keeps the media cache tidy; tells Plex Channel Creator a title was deleted so its rules go |
+| Connect → Plex Media Server | Update library; On Upgrade, On Series/Movie Delete, On File Delete (+ For Upgrade) | none | installer (needs `PLEX_TOKEN`) | Plex rescans after the app changes files |
+| Download client Deluge | `IP:8112`, category/label `tv-sonarr` / `radarr` | none | installer | The Downloads manager tells which app owns a torrent by its label |
+| Download client NZBGet | `IP:6790`, category `Series` / `Movies` | none | installer (an existing client's category; a new one if `nzbget.conf` has a login) | |
+| Completed Download Handling; Redownload failed | On; On | On; On | installer (checked) | Repairs rely on "mark failed → search again" |
+| Media Management → Unmonitor deleted episodes/movies | On | **Off** | installer | Removal relies on it. Repairs turn monitoring back on themselves |
+| Media Management → Delete empty folders | On | **Off** | installer | |
+| Root folder | `/tv` / `/movies` | none | installer | |
+| Quality profiles | Nothing above 1080p. Upgrades stop at 1080p; 4K and remuxes rank below 1080p | allow 4K | **by hand** | The converter scales 4K down anyway; grabbing 4K wastes time and space |
+| Indexers | From Prowlarr | none | installer (Prowlarr sync) | |
 
 ### Lidarr (8686)
-- Connect → Custom Script `/scripts/import.sh` (On Import, On Upgrade). **Required.**
-- Download client Deluge with label `lidarr`.
-- Metadata profile **"Albums"** (studio albums and soundtracks), the default for new artists.
-  Music relies on it to add albums only.
+
+| Setting | Mediabox | Default | Set by |
+|---|---|---|---|
+| Connect → Custom Script `/scripts/import.sh` (On Import, On Upgrade). **Required** | as listed | none | installer |
+| Connect → Plex Media Server | update library | none | installer |
+| Download clients | Deluge label `lidarr`; NZBGet category `Music` | none | installer |
+| Metadata profile **"Albums"**: studio albums and soundtracks, official releases only. The default for new artists; Music relies on it to add albums only | as listed | "Standard" (EPs, singles, compilations…) | installer |
+| Root folder `/music` with the Albums profile | as listed | none | installer |
+| Media Management → Delete empty folders | On | Off | installer |
 
 ### Prowlarr (9696)
-Add indexers and sync them to Sonarr/Radarr/Lidarr. FlareSolverr (8191) is already set up by
-the installer.
+
+| Setting | Mediabox | Set by |
+|---|---|---|
+| Apps → Sonarr, Radarr, Lidarr (full sync) | as listed | installer |
+| FlareSolverr proxy (8191) and its tag | as listed | installer |
+| Indexers | yours | **by hand**; they sync to the apps |
 
 ### Deluge (8112, behind the VPN)
-- Enable the **Label** plugin. The labels above are created by the apps.
-- The daemon listens on 58846. Plex Channel Creator logs in with `delugevpn/config/auth`.
+
+| Setting | Mediabox | Default | Set by |
+|---|---|---|---|
+| **Label** plugin. The labels themselves are created by the apps | On | Off | installer |
+| Daemon port 58846; Plex Channel Creator logs in with `delugevpn/config/auth` | as listed | same | image |
 
 ### NZBGet (6790)
-Categories `Series`, `Movies` (matching the apps' client settings). Usenet server details.
+Categories `Series`, `Movies`, `Music` match the apps' client settings (the first two are the
+image's defaults). The Usenet server is **by hand**.
 
 ### Seerr (5055)
-- Settings → Services: add Sonarr and Radarr (API keys from their Settings → General).
-- On the **Sonarr** server: **Prevent search = ON. Required.** Seasons then fetches each
-  requested show a season at a time. Leave Radarr's off.
+
+| Setting | Mediabox | Default | Set by |
+|---|---|---|---|
+| First-run setup: sign in with Plex | | | **by hand**, then run `configure_apps.py --only seerr` |
+| Services → Sonarr and Radarr (if none yet: `/tv`, `/movies`, an upgrading profile) | as listed | none | installer |
+| Sonarr server → **Prevent search. Required** (Seasons fetches each requested show a season at a time) | **On** | Off | installer |
+| Radarr server → Prevent search | Off | Off | installer (checked) |
 
 ### Plex (32400)
 
-| Setting | Value | Why |
-|---|---|---|
-| Libraries | "TV Shows", "Movies" (names used by the app: `TV_LIBRARY`, `MOVIES_LIBRARY`), Music | |
-| Settings → Library → Allow media deletion | **On. Required** | Cleanup deletes titles Sonarr/Radarr don't have through Plex |
-| Empty trash automatically after every scan | **On. Required** | Deleted titles leave Plex after the rescan |
-| Scan automatically / partial scan | Off (FS events off); scheduled scan daily | The converter and apps ask Plex to scan exactly the folder that changed |
-| Scheduled Tasks | 02:00–06:00; thumbnails, intro/credits markers, loudness and music analysis "as a scheduled task" | Keeps that work away from viewing hours |
-| Run scanner tasks at lower priority | On | |
-| Transcoder temp directory | `/transcode` | |
-| Live TV & DVR | Set up by Plex Channel Creator for Tunarr (don't add Tunarr by hand) | It uses Tunarr's own guide |
-| Network | LAN networks `192.168.86.0/24`; secure connections preferred; custom URL for remote access if you have one | |
+| Setting | Mediabox | Default | Set by | Why |
+|---|---|---|---|---|
+| Sign-in, libraries "TV Shows", "Movies" (names used by the app: `TV_LIBRARY`, `MOVIES_LIBRARY`), Music | | | **by hand** | |
+| Library → Allow media deletion. **Required** | On | **Off** | installer | Cleanup deletes titles Sonarr/Radarr don't have through Plex |
+| Library → Empty trash automatically after every scan. **Required** | On | On | installer (checked) | Deleted titles leave Plex after the rescan |
+| Library → Scan automatically / partial scan (FS events) | Off | varies by version | installer | The converter and apps ask Plex to scan exactly the folder that changed |
+| Scheduled Tasks window | 02:00–06:00 | 02:00–05:00 | installer | Keeps that work away from viewing hours |
+| Thumbnails, intro/credits markers, loudness and music analysis | "as a scheduled task" | some run when media is added | installer | Same |
+| Run scanner tasks at lower priority | On | Off | installer | |
+| Transcoder temp directory | `/transcode` | inside Plex's data folder | installer | Keeps transcode scratch out of the config dataset's snapshots |
+| Live TV & DVR | Set up by Plex Channel Creator for Tunarr (don't add Tunarr by hand) | | Plex Channel Creator | It uses Tunarr's own guide |
+| Network | LAN networks `192.168.86.0/24`; secure connections preferred; custom URL for remote access if you have one | | **by hand** | |
 
 ### Plex antenna (32402)
 A second Plex server for the HDHomeRun antenna, because Plex ties a guide to its DVR.
@@ -141,7 +184,8 @@ A second Plex server for the HDHomeRun antenna, because Plex ties a guide to its
 3. Share it with whoever should see the antenna channels.
 
 ### Tunarr (8001)
-- Settings → Sources: add the Plex server (`http://<IP>:32400`).
+- Settings → Sources: the Plex server (`http://<IP>:32400`). Added by the installer when it has
+  `PLEX_TOKEN`; otherwise by hand.
 - Stream mode **HLS** (normal). The direct modes break Plex Live TV at program changes.
 - Hardware acceleration only if the GPU can encode. media's can't, so leave it off.
 - **Don't make or edit channels in Tunarr.** Plex Channel Creator owns them and overwrites
@@ -357,7 +401,7 @@ and changed on the pages, not in `.env`.
 
 ## 10. Checking the install
 
-1. `scripts/health-check.sh`: containers, connectivity, disk, logs.
+1. `scripts/health-check.sh`: containers, connectivity, disk, logs. `python3 scripts/configure_apps.py --check`: app settings (should say "0 would change").
 2. Every page in the user manual's [web pages](USER_MANUAL.md#3-web-pages) table loads.
 3. Sonarr/Radarr → Connect → test the custom script (a Test event is logged in
    `scripts/import_*.log`).

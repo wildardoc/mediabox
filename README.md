@@ -586,18 +586,14 @@ The setup script automatically configures:
 - **Webhook scripts** for *arr application integration
 - **Container dependencies** (Python3, ffmpeg, pip) installed automatically
 
-**🔗 Configuring *arr Webhooks**
+**🔗 App settings (set by the installer)**
 
-After setup, configure webhooks in each *arr application:
-
-1. **Sonarr**: Settings → Connect → Add → Custom Script
-2. **Radarr**: Settings → Connect → Add → Custom Script  
-3. **Lidarr**: Settings → Connect → Add → Custom Script
-
-**Webhook Settings:**
-- **Path**: `/scripts/import.sh`
-- **Triggers**: ✅ On Import, ✅ On Upgrade
-- **Arguments**: *(leave blank - uses environment variables)*
+`scripts/configure_apps.py` (run by `mediabox.sh`) adds the Connect → Custom Script
+(`/scripts/import.sh`) and Plex entries in Sonarr, Radarr and Lidarr, the download clients and
+their labels, Prowlarr's app sync, Seerr's servers, the Plex settings and the Deluge Label
+plugin. Check them any time with `python3 scripts/configure_apps.py --check`; run it without
+`--check` to put them back. The [Install manual](docs/INSTALL_MANUAL.md) section 4 lists every
+setting, its app default, and what's still by hand.
 
 The system will automatically:
 - Detect download completion via webhooks
