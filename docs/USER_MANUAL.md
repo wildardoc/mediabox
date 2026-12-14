@@ -299,7 +299,8 @@ to keep more cores free (`CONVERSION_CORES_PER_VIEWER`) or go back to pausing
 | Topic | Document |
 |---|---|
 | Setting up, app settings, what the system changes, every setting | [INSTALL_MANUAL.md](INSTALL_MANUAL.md) |
-| Conversion queue, machines, rejections, library scan | [transcode-queue.md](transcode-queue.md) |
+| **What files become, conversions, repairs, upgrades, subtitles: order, defaults, settings** | [MEDIA_PROCESSING.md](MEDIA_PROCESSING.md) |
+| Conversion queue internals, machines, rejections, library scan | [transcode-queue.md](transcode-queue.md) |
 | Subtitles (Bazarr, Whisper) | [subtitles.md](subtitles.md) |
 | Channels, lists, downloads, music, cleanup, seasons (feature detail) | [README](../README.md) |
 | Media cache files | [CACHE_CLEANUP_STRATEGY.md](CACHE_CLEANUP_STRATEGY.md), [MEDIA_DATABASE.md](MEDIA_DATABASE.md) |

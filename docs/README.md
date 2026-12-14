@@ -8,6 +8,11 @@ This directory contains user-facing documentation for Mediabox administration an
 How the whole system works and is used: machines, web pages, how a title moves through it,
 the four jobs (download, repair, upgrade, removal), what runs when, checking on things.
 
+### [`MEDIA_PROCESSING.md`](MEDIA_PROCESSING.md)
+What the converter turns files into (video, audio tracks, subtitles, music), how work gets
+into the queues, which machine takes what in which order, holding back for viewers, repairs,
+upgrades, Whisper subtitles, every setting with its default, and recipes for common changes.
+
 ### [`INSTALL_MANUAL.md`](INSTALL_MANUAL.md)
 Building it: requirements, storage, the installer, the settings each app needs (and why),
 host services, extra machines, what the system changes on its own in each app, and every

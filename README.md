@@ -3,7 +3,7 @@
 Mediabox is an all Docker Container based media aggregator stack with **automated media processing capabilities**.
 
 > **Manuals:** start with the **[User manual](docs/USER_MANUAL.md)** (how it all works, what runs
-> when, everyday tasks) and the **[Install manual](docs/INSTALL_MANUAL.md)** (setup, the settings
+> when, everyday tasks), the **[Media processing guide](docs/MEDIA_PROCESSING.md)** (what files are converted to, repairs, upgrades, subtitles, their settings), and the **[Install manual](docs/INSTALL_MANUAL.md)** (setup, the settings
 > each app needs, what the system changes on its own, every setting). This README keeps the
 > feature-by-feature detail.
 

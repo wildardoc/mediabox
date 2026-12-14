@@ -1,5 +1,8 @@
 # Smart Bulk Media Conversion System
 
+> **Outdated:** this describes the setup from before the shared conversion queue (Dec 2026).
+> For how conversions work now, see [MEDIA_PROCESSING.md](MEDIA_PROCESSING.md).
+
 ## Overview
 
 The Smart Bulk Conversion System provides intelligent, resource-aware bulk media processing for Mediabox installations. It automatically scales conversion processes based on system resources, prioritizes critical services (Plex, downloads), and handles ZFS memory management properly.

@@ -1,5 +1,8 @@
 # Smart Bulk Media Converter
 
+> **Outdated:** this describes the setup from before the shared conversion queue (Dec 2026).
+> For how conversions work now, see [MEDIA_PROCESSING.md](MEDIA_PROCESSING.md).
+
 ## Overview
 The Smart Bulk Media Converter is an intelligent, resource-aware batch processing system that automatically converts large libraries of movies and TV shows while optimizing system performance and handling power outages gracefully.
 

@@ -1,5 +1,8 @@
 # Distributed Media Processing Setup Guide
 
+> **Outdated:** this describes the setup from before the shared conversion queue (Dec 2026).
+> For how conversions work now, see [MEDIA_PROCESSING.md](MEDIA_PROCESSING.md).
+
 ## Overview
 
 Mediabox now supports **distributed media processing** across multiple machines (Linux and Windows 11) accessing shared storage via NFS or SMB. Each machine can safely process different files simultaneously without conflicts.

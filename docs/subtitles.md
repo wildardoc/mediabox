@@ -1,5 +1,7 @@
 # Subtitles
 
+> Overview with the conversions, repairs and all settings: [MEDIA_PROCESSING.md](MEDIA_PROCESSING.md).
+
 Three sources, in this order:
 
 1. **The release itself.** The converter keeps English subtitle tracks and extracts English

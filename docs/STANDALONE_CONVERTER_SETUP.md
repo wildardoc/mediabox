@@ -1,5 +1,8 @@
 # Standalone Media Converter Setup
 
+> **Outdated:** this describes the setup from before the shared conversion queue (Dec 2026).
+> For how conversions work now, see [MEDIA_PROCESSING.md](MEDIA_PROCESSING.md).
+
 ## Overview
 
 The standalone media converter allows you to run `media_update.py` on **any Linux system** without the full Mediabox Docker stack. This is ideal for:

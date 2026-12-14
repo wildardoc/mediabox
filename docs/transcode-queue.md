@@ -1,5 +1,8 @@
 # Shared transcode queue
 
+> The overview (finished-file format, priorities, repairs, upgrades, subtitles, every setting)
+> is in [MEDIA_PROCESSING.md](MEDIA_PROCESSING.md). This page has the queue's details.
+
 Conversions run in worker services on **media** and **mercury** instead of
 inside the *arr containers. import.sh adds a job to the queue and returns at
 once, so Sonarr/Radarr/Lidarr import without waiting for a conversion.
