@@ -168,7 +168,11 @@ class FakeGuard:
         return True
 
     def busy_reasons(self):
-        return ['test busy'] if self.busy else []
+        return ['test busy'] * (self.busy if isinstance(self.busy, int) and self.busy > 1 else bool(self.busy))
+
+    def cores_allowed(self, reasons, total=16):
+        import busy_guard
+        return busy_guard.cores_allowed(reasons, total)
 
 
 class WorkerDecisionTests(unittest.TestCase):
@@ -251,8 +255,14 @@ class WorkerDecisionTests(unittest.TestCase):
 
     def test_busy_media_does_not_claim(self):
         w = self.worker('media', 'hdr')
-        w.mu.busy_guard.busy = True
+        w.mu.busy_guard.busy = 3            # too many viewers: nothing left over
         self.assertFalse(w.may_claim())
+
+    def test_one_viewer_leaves_room_to_claim(self):
+        os.environ.pop('CONVERSION_BUSY_MODE', None)
+        w = self.worker('media', 'hdr')
+        w.mu.busy_guard.busy = True         # one viewer: a throttled job can still run
+        self.assertTrue(w.may_claim())
 
     def test_stale_heartbeat_requires_own_observation(self):
         jid = self.add('tv/s.mkv', {'height': 720}, 10)
@@ -540,6 +550,7 @@ class EndToEndTests(unittest.TestCase):
         os.environ['PLEX_ANTENNA_URL'] = 'http://127.0.0.1:9'
         os.environ['TUNARR_URL'] = 'http://127.0.0.1:9'
         os.environ['CONVERSION_BUSY_GUARD'] = 'true'
+        os.environ['CONVERSION_BUSY_MODE'] = 'pause'     # these tests pause on any viewer
         os.environ['FFMPEG_THREADS'] = '2'
         import transcode_worker
         cls.tw = transcode_worker
@@ -553,6 +564,7 @@ class EndToEndTests(unittest.TestCase):
     @classmethod
     def tearDownClass(cls):
         cls.mu.busy_guard.run_guarded.__defaults__ = cls.saved_defaults
+        os.environ.pop('CONVERSION_BUSY_MODE', None)
 
     busy_threads = set()
 

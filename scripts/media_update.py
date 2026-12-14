@@ -196,9 +196,10 @@ AUDIO_EXTS = ('.flac', '.wav', '.aiff', '.ape', '.wv', '.m4a', '.ogg', '.opus', 
 AAC_QUALITY_VBR = '2'  # Variable bitrate quality (1=highest, 5=lowest)
 AAC_BITRATE_CBR = '192k'  # Constant bitrate fallback
 
-# Cap encoder threads so a conversion can't take every core while someone is
-# watching (all encoding is CPU; see FFMPEG_THREADS in .env, 0 = all cores)
-FFMPEG_THREADS = os.getenv('FFMPEG_THREADS', '8')
+# Encoder threads (FFMPEG_THREADS in .env or the worker unit; 0 = all cores).
+# On media busy_guard limits a running conversion to the cores viewers don't
+# need, so it can use them all when nobody is watching.
+FFMPEG_THREADS = os.getenv('FFMPEG_THREADS', '0')
 
 # Audio Filter Settings (included in track names for version tracking)
 CENTER_BOOST = '0.5'  # Center channel boost level

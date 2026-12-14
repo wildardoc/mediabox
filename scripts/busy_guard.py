@@ -1,12 +1,16 @@
 #!/usr/bin/env python3
 """
-Pause media conversions while the server is busy serving viewers.
+Hold media conversions back while the server is busy serving viewers.
 
 This server has no usable GPU, so a conversion competes with Plex and
 Tunarr for CPU. run_guarded() runs the ffmpeg conversion and, every
 POLL seconds, checks whether anyone is watching something that needs
-transcoding; if so it freezes ffmpeg (SIGSTOP), and resumes it (SIGCONT)
-once things have been quiet for QUIET seconds. No work is lost.
+transcoding. If so, the conversion is limited to the cores viewers don't
+need (CPU affinity: CORES_PER_VIEWER logical CPUs are kept free for each
+viewer, whole physical cores first), and frozen (SIGSTOP) only when fewer
+than MIN_CORES would be left. It already runs at nice 19, so viewers win
+any core they share. Tighter limits apply at once; looser ones (back to
+all cores, or resuming) after QUIET seconds of calm. No work is lost.
 
 "Busy" means any of:
   - a Plex video transcode on the main server (PLEX_URL)
@@ -15,7 +19,9 @@ once things have been quiet for QUIET seconds. No work is lost.
 Direct play doesn't count (it uses almost no CPU). A service that can't
 be reached counts as not busy, so an outage can't stall conversions.
 
-Settings (.env): CONVERSION_BUSY_GUARD=false disables it.
+Settings (.env): CONVERSION_BUSY_GUARD=false disables it;
+CONVERSION_BUSY_MODE=pause freezes on any viewer (the old behaviour);
+CONVERSION_CORES_PER_VIEWER (default 6), CONVERSION_MIN_CORES (default 4).
 """
 
 import json
@@ -81,6 +87,50 @@ def busy_reasons():
     return reasons
 
 
+def cores_allowed(reasons, total=None):
+    """Logical CPUs a conversion may use with these busy reasons: all of them
+    when quiet, 0 (freeze) in pause mode or when too few would be left."""
+    total = total or os.cpu_count() or 1
+    if not reasons:
+        return total
+    if os.getenv('CONVERSION_BUSY_MODE', 'throttle').lower() == 'pause':
+        return 0
+    per = int(os.getenv('CONVERSION_CORES_PER_VIEWER', '6'))
+    left = total - per * len(reasons)
+    return left if left >= int(os.getenv('CONVERSION_MIN_CORES', '4')) else 0
+
+
+def cpu_order():
+    """Logical CPUs, whole physical cores first, highest core first (viewers'
+    processes tend to start on the low ones)."""
+    cpus = sorted(os.sched_getaffinity(0)) if hasattr(os, 'sched_getaffinity') else list(range(os.cpu_count() or 1))
+    groups = {}
+    for c in cpus:
+        try:
+            with open(f'/sys/devices/system/cpu/cpu{c}/topology/thread_siblings_list') as f:
+                key = f.read().strip()
+        except OSError:
+            key = str(c)
+        groups.setdefault(key, []).append(c)
+    ordered = sorted(groups.values(), key=lambda g: -min(g))
+    return [c for g in ordered for c in sorted(g)]
+
+
+def limit_cpus(pid, n):
+    """Pin every thread of pid to n logical CPUs (None or all = no limit)."""
+    order = cpu_order()
+    chosen = set(order if not n or n >= len(order) else order[:n])
+    try:
+        tids = os.listdir(f'/proc/{pid}/task')
+    except OSError:
+        tids = [str(pid)]
+    for tid in tids:
+        try:
+            os.sched_setaffinity(int(tid), chosen)
+        except OSError:     # thread already gone
+            pass
+
+
 def enabled():
     return os.getenv('CONVERSION_BUSY_GUARD', 'true').lower() not in ('false', '0', 'no', 'off')
 
@@ -108,8 +158,10 @@ def run_guarded(cmd, file_lock=None, check=busy_reasons, poll=POLL, quiet=QUIET,
 
     with tempfile.TemporaryFile() as out, tempfile.TemporaryFile() as err:
         proc = subprocess.Popen(cmd, stdout=out, stderr=err)
+        total = os.cpu_count() or 1
+        cores = total               # what ffmpeg may use now; 0 = frozen
         paused_since = None
-        quiet_since = None
+        calm_since = None           # since when a looser limit would do
         try:
             while proc.poll() is None:
                 # Wait up to `poll` seconds, but notice promptly when ffmpeg exits
@@ -121,22 +173,30 @@ def run_guarded(cmd, file_lock=None, check=busy_reasons, poll=POLL, quiet=QUIET,
                 if file_lock is not None:
                     file_lock.refresh()
                 reasons = check()
-                if reasons and paused_since is None:
-                    proc.send_signal(signal.SIGSTOP)
-                    paused_since = time.time()
-                    logging.info(f"⏸️  Conversion paused: {'; '.join(reasons)}")
-                    print(f"⏸️  Conversion paused: {reasons[0]}")
-                elif paused_since is not None:
-                    if reasons:
-                        quiet_since = None
-                    elif quiet_since is None:
-                        quiet_since = time.time()
-                    elif time.time() - quiet_since >= quiet:
-                        proc.send_signal(signal.SIGCONT)
-                        mins = (time.time() - paused_since) / 60
-                        logging.info(f"▶️  Conversion resumed after {mins:.0f} min paused")
-                        print(f"▶️  Conversion resumed after {mins:.0f} min paused")
-                        paused_since = quiet_since = None
+                want = cores_allowed(reasons, total)
+                if want >= cores:
+                    calm_since = None if want == cores else (calm_since or time.time())
+                    if calm_since is None or time.time() - calm_since < quiet:
+                        want = cores        # loosen only after a quiet spell
+                if want != cores:
+                    if want == 0:
+                        proc.send_signal(signal.SIGSTOP)
+                        paused_since = time.time()
+                        logging.info(f"⏸️  Conversion paused: {'; '.join(reasons)}")
+                        print(f"⏸️  Conversion paused: {reasons[0]}")
+                    else:
+                        limit_cpus(proc.pid, want)
+                        if cores == 0:
+                            proc.send_signal(signal.SIGCONT)
+                            mins = (time.time() - paused_since) / 60
+                            logging.info(f"▶️  Conversion resumed after {mins:.0f} min paused")
+                            print(f"▶️  Conversion resumed after {mins:.0f} min paused")
+                            paused_since = None
+                        if want < total:
+                            logging.info(f"🐢 Conversion limited to {want} of {total} CPUs: {'; '.join(reasons)}")
+                        else:
+                            logging.info("🐇 Conversion back on all CPUs")
+                    cores, calm_since = want, None
                 if on_poll is not None and on_poll(paused_since is not None, paused_since) == 'abort':
                     proc.kill()  # SIGKILL works on a stopped process
                     proc.wait()

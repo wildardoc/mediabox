@@ -283,12 +283,14 @@ class Worker:
         if not self.mu.busy_guard.enabled():
             return True
         reasons = self.mu.busy_guard.busy_reasons()
-        if reasons and not self.was_busy:
+        # Throttled (cores left for a conversion) still counts as free to work
+        busy = bool(reasons) and self.mu.busy_guard.cores_allowed(reasons) == 0
+        if busy and not self.was_busy:
             logging.info(f"Not claiming new jobs while busy: {reasons[0]}")
-        elif not reasons and self.was_busy:
+        elif not busy and self.was_busy:
             logging.info("No longer busy: claiming jobs again")
-        self.was_busy = bool(reasons)
-        return not reasons
+        self.was_busy = busy
+        return not busy
 
     # ---- queue housekeeping
 
