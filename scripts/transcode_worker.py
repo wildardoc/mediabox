@@ -609,6 +609,8 @@ class Worker:
             logging.error(f"✘ {rel}: {error or status}")
 
     def check_loop(self, job):
+        if job.get('source') == 'library-scan':
+            return      # the library scan queued it, not an app re-importing it
         try:
             count = tq.record_conversion(self.qdir, job['rel_path'])
         except OSError as e:

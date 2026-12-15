@@ -31,7 +31,7 @@ don't.
 | Rule | Target | What the converter does |
 |---|---|---|
 | Container | **MP4**, "fast start" (plays before it's fully read) | `.mkv`, `.avi`, … become `.mp4`; the old file is deleted |
-| Codec | **H.264, 8-bit, `yuv420p`** | Anything else (HEVC, 10-bit, VC-1, MPEG-2…) is re-encoded |
+| Codec | **H.264, 8-bit, `yuv420p`** | Anything else (HEVC, 10-bit, VC-1, MPEG-2…) is re-encoded, always to 8-bit (`-pix_fmt yuv420p`; before 2026-12-14 a 10-bit source stayed 10-bit and the library scan kept requeuing it) |
 | Resolution | **1080p at most** | Taller than 1080: scaled to 1080 high (`scale=-2:1080`). Wider than 1920: scaled to 1920 wide. Never scaled up |
 | HDR | **SDR, BT.709** | HDR10/HLG are tone-mapped (zscale to linear, `hable`, back to BT.709). Dolby Vision profile 5 can't be (no SDR/HDR10 base layer): the release is rejected (§5) |
 | Already right | 8-bit SDR H.264 at ≤1080p | Video is **copied** untouched; only audio, subtitles and container are redone. This is a "copy" job that the small helpers can take |
@@ -190,7 +190,7 @@ A repair replaces a bad file and never changes what's wanted: the item stays mon
 |---|---|
 | No English audio (after listening), or only commentary | converter or library scan |
 | Dolby Vision profile 5 (can't be tone-mapped here) | converter or library scan |
-| The same file converted 3 times in 7 days (the app keeps re-importing it) | worker |
+| The same file converted 3 times in 7 days (the app keeps re-importing it). Library-scan jobs don't count: only downloads the app imports | worker |
 
 The worker files a request in `arr/`; media's worker then, through Sonarr/Radarr/Lidarr:
 

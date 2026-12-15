@@ -875,6 +875,12 @@ def build_ffmpeg_command(input_file, probe=None, force_stereo=False, downgrade_r
                          '-color_primaries', 'bt709', '-color_trc', 'bt709', '-colorspace', 'bt709', '-color_range', 'tv']
         logging.info(f"Using basic software encoding{' with resolution scaling' if needs_scaling else ''}")
 
+    # Software x264 keeps a 10-bit source 10-bit (High 10 profile, which most
+    # TVs and streaming boxes can't decode, and which breaks the 8-bit rule, so
+    # the library scan would queue the file again and again): always 8-bit 4:2:0
+    if video_args[:2] == ['-c:v', 'libx264'] and '-pix_fmt' not in video_args:
+        video_args += ['-pix_fmt', 'yuv420p']
+
     # 8-bit SDR H.264 that needs no scaling or tone mapping is already the
     # target video: copy it (only the tracks change) and stamp BT.709 color
     # tags in the bitstream, which is what the re-encode would have written
