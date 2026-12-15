@@ -413,6 +413,11 @@ class Apps:
         d = time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime(ts))
         return self._call(label, f"history/since?date={d}" + (f"&eventType={event}" if event else '')) or []
 
+    def rescan_download(self, label, rec):
+        """Ask the app to import a finished download's folder again."""
+        self._call(label, 'command', 'POST', {'name': SCAN_COMMANDS[label], 'path': rec['outputPath'],
+                                              'downloadClientId': rec.get('downloadId'), 'importMode': 'Move'})
+
     def waiting_titles(self):
         out = set()
         for label in APPS:
@@ -437,6 +442,72 @@ def newest_mtime(path):
             except OSError:
                 pass
     return newest
+
+
+OBFUSCATED_MIN = 50 * 1024 * 1024    # smaller extensionless files are never the video
+SCAN_COMMANDS = {'tv-sonarr': 'DownloadedEpisodesScan', 'radarr': 'DownloadedMoviesScan',
+                 'lidarr': 'DownloadedAlbumsScan'}
+
+
+def video_kind(path):
+    """The video container in a file's first bytes, or None."""
+    try:
+        with open(path, 'rb') as f:
+            head = f.read(16)
+    except OSError:
+        return None
+    if head[:4] == b'\x1a\x45\xdf\xa3':
+        return 'mkv'
+    if head[4:8] == b'ftyp':
+        return 'mp4'
+    if head[:4] == b'RIFF' and head[8:11] == b'AVI':
+        return 'avi'
+    if head[:1] == b'\x47' and len(head) >= 1:
+        try:
+            with open(path, 'rb') as f:
+                f.seek(188)
+                if f.read(1) == b'\x47':
+                    return 'ts'
+        except OSError:
+            pass
+    return None
+
+
+def local_path(app_path, completed):
+    """An app's download path (/data/completed/...) as this container sees it."""
+    p = (app_path or '').replace('\\', '/')
+    i = p.find('/completed/')
+    return os.path.join(completed, p[i + len('/completed/'):]) if i >= 0 else None
+
+
+def obfuscated(path):
+    """Big files with no video extension whose bytes say they're video, as
+    (file, new name): NZB posts often hide the name. The new name is the
+    download folder's, which is the release name."""
+    if not path or not os.path.exists(path):
+        return []
+    if os.path.isfile(path):
+        cands, base = [path], os.path.basename(path)
+    else:
+        cands, base = [], os.path.basename(path.rstrip('/'))
+        for root, _dirs, names in os.walk(path):
+            cands += [os.path.join(root, n) for n in names]
+    out = []
+    for f in cands:
+        if ext(f) in VIDEO | AUDIO | SUBTITLE | ARCHIVE:
+            continue
+        try:
+            if os.path.getsize(f) < OBFUSCATED_MIN:
+                continue
+        except OSError:
+            continue
+        kind = video_kind(f)
+        if kind:
+            out.append((f, kind))
+    if len(out) == 1:
+        f, kind = out[0]
+        return [(f, os.path.join(os.path.dirname(f), f"{base}.{kind}"))]
+    return [(f, f"{f}.{kind}") for f, kind in out]
 
 
 def leftovers(completed, owned, waiting, now, after):
@@ -601,9 +672,22 @@ class Manager:
                 if ((rec.get('downloadClient') or '').lower() == 'deluge' or (rec.get('downloadId') or '').lower() in torrents
                         or (rec.get('downloadId') or '').lower() in dup_ids):
                     continue
-                if rec.get('trackedDownloadState') not in ('importBlocked', 'importFailed', 'failedPending'):
+                state = rec.get('trackedDownloadState')
+                stuck = state in ('importBlocked', 'importFailed', 'failedPending') or (
+                    state == 'importPending' and rec.get('trackedDownloadStatus') == 'warning')
+                if not stuck:
+                    seen.pop(key, None)     # queued, downloading or importing: the clock only runs while stuck
                     continue
                 since = seen.setdefault(key, {}).setdefault('since', now)
+                if seen[key].get('reported') != 'deobfuscate' and rec.get('outputPath'):
+                    renames = obfuscated(local_path(rec['outputPath'], self.completed))
+                    if renames:
+                        decisions.append((key, 'deobfuscate', 'the video had no file extension: renamed '
+                                          + ', '.join(f"{os.path.basename(a)} to {os.path.basename(b)}"
+                                                      for a, b in renames) + ' and asked for an import',
+                                          {'name': rec.get('title', '?'), 'label': label,
+                                           'client': rec.get('downloadClient')}, {'queue': rec}, renames))
+                        continue
                 if now - since >= s['not_imported_hours'] * HOUR:
                     why = queue_problem(rec)
                     decisions.append((key, 'give_up', f"not imported for {hours(now - since)}{': ' + why if why else ''}",
@@ -748,6 +832,11 @@ class Manager:
                 c.call('core.remove_torrent', t['hash'], True)
         elif action == 'duplicate':
             apps.drop(t['label'], view['queue'])
+        elif action == 'deobfuscate':
+            for old, new in extra:
+                if not os.path.exists(new):
+                    os.rename(old, new)
+            apps.rescan_download(t['label'], view['queue'])
         elif action == 'delete_leftover':
             p = t['path']
             if os.path.isdir(p) and not os.path.islink(p):

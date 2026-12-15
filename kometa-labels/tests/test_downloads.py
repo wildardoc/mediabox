@@ -410,5 +410,86 @@ class RaceOverPassTest(unittest.TestCase):
         self.assertIn('race_over', [e['action'] for e in data['events']])
 
 
+class Deobfuscate(unittest.TestCase):
+    """NZB downloads whose video has a scrambled name and no extension."""
+
+    def setUp(self):
+        import tempfile
+        self.root = tempfile.mkdtemp()
+        self.folder = os.path.join(self.root, 'Series', 'Show.S18E01.720p.WEB')
+        os.makedirs(self.folder)
+
+    def write(self, name, head, size=dm.OBFUSCATED_MIN + 1):
+        p = os.path.join(self.folder, name)
+        with open(p, 'wb') as f:
+            f.write(head)
+            f.truncate(size)
+        return p
+
+    def test_mkv_without_extension_gets_folder_name(self):
+        p = self.write('a8f3c9e1d2', b'\x1a\x45\xdf\xa3' + b'\0' * 12)
+        self.write('RARBG.txt', b'hello', size=5)
+        self.assertEqual(dm.obfuscated(self.folder), [(p, self.folder + '/Show.S18E01.720p.WEB.mkv')])
+
+    def test_mp4_and_avi_are_recognised(self):
+        self.assertEqual(dm.video_kind(self.write('x', b'\0\0\0\x20ftypisom', 100)), 'mp4')
+        self.assertEqual(dm.video_kind(self.write('y', b'RIFF\0\0\0\0AVI LIST', 100)), 'avi')
+
+    def test_small_or_not_video_or_named_files_are_left(self):
+        self.write('tiny', b'\x1a\x45\xdf\xa3', size=1000)
+        self.write('junk', b'PK\x03\x04' + b'\0' * 12)
+        self.write('fine.mkv', b'\x1a\x45\xdf\xa3' + b'\0' * 12)
+        self.assertEqual(dm.obfuscated(self.folder), [])
+
+    def test_app_path_maps_to_container(self):
+        self.assertEqual(dm.local_path('/data/completed/Series/X', '/downloads/completed'),
+                         '/downloads/completed/Series/X')
+        self.assertIsNone(dm.local_path('/elsewhere/X', '/downloads/completed'))
+
+    def queue_pass(self, rec, seen=None):
+        from unittest import mock
+
+        class FakeDeluge:
+            def call(self, method, *a):
+                return {}
+
+        class FakeApps:
+            def __init__(self, *a):
+                pass
+
+            def queue(self, label):
+                return [rec] if label == 'tv-sonarr' else []
+
+            def waiting_titles(self):
+                return set()
+
+        m = dm.Manager(self.root, preview=True)
+        m.completed = self.root
+        data = m.load()
+        data['seen'].update(seen or {})
+        with mock.patch.object(m, 'set_up', return_value=None), \
+                mock.patch.object(m, '_deluge', return_value=FakeDeluge()), \
+                mock.patch.object(dm, 'Apps', FakeApps):
+            m._pass(data)
+        return data
+
+    def rec(self, state='importPending', status='warning'):
+        return {'id': 7, 'downloadId': 'abc', 'downloadClient': 'NZBGet', 'title': 'Show.S18E01.720p.WEB',
+                'trackedDownloadState': state, 'trackedDownloadStatus': status,
+                'outputPath': '/data/completed/Series/Show.S18E01.720p.WEB'}
+
+    def test_stuck_import_with_hidden_video_is_fixed(self):
+        self.write('a8f3c9e1d2', b'\x1a\x45\xdf\xa3' + b'\0' * 12)
+        data = self.queue_pass(self.rec())
+        self.assertEqual([e['action'] for e in data['events']], ['deobfuscate'])
+
+    def test_waiting_or_downloading_is_never_given_up(self):
+        old = {'queue:tv-sonarr:abc': {'since': NOW - 100 * H}}
+        for state, status in (('downloading', 'ok'), ('importPending', 'ok')):
+            data = self.queue_pass(self.rec(state, status), seen=old)
+            self.assertEqual(data['events'], [])
+            self.assertNotIn('queue:tv-sonarr:abc', data['seen'])
+
+
 if __name__ == '__main__':
     unittest.main()

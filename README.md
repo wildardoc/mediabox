@@ -268,7 +268,8 @@ NZBGet downloads, and at the folders left in `downloads/completed`:
 | **Can't finish**: under one full copy in the swarm for a day | Replaced (the better release grabbed, this one blocklisted) if something better exists. Otherwise **paused**, so it doesn't hold a download slot, with its progress kept; every 12 hours it's woken at the top of the queue for an hour in case a seeder is back, then searched for again. Never given up on |
 | **Duplicate**: a queued download (Deluge or NZBGet) whose episodes or movie were all imported from another download after it was grabbed | Removed without blocklisting. This is how a race ends: whichever imports first wins. Upgrades grabbed after the current file are not duplicates |
 | **Imported** by its app | Seeds for up to 1 hour or a 1.0 ratio, then removes the torrent and its files |
-| **Finished but not imported** after 12 hours (Deluge or NZBGet) | Gives up: removes, blocklists, searches again |
+| **Finished but not imported** after 12 hours (Deluge or NZBGet). The clock only runs while the app reports it stuck; queued or downloading NZBGet items are never given up | Gives up: removes, blocklists, searches again |
+| **NZBGet download whose video has a hidden name** (no file extension, so the app finds nothing to import) | Renames the video after the release folder (`.mkv`, `.mp4`, `.avi` or `.ts`, read from the file's first bytes) and asks the app to import it again. Tried once; if it still won't import, the 12-hour give-up applies |
 | A **leftover folder** in `completed/` that nothing owns or waits for, untouched for a day | Deletes it |
 
 The times are settings on the **Downloads** page, which also shows what's in Deluge right now and,
