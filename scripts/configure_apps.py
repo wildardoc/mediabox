@@ -484,6 +484,15 @@ def configure_tunarr(run, ip, token):
             'sendGuideUpdates': True, 'sendChannelUpdates': False}))
     else:
         run.problem('tunarr', "no Plex source and no PLEX_TOKEN: add one in Tunarr -> Settings -> Sources")
+    # Tunarr's library scan freezes its server (and so every live stream) for
+    # seconds at a time; run it once a day at 4:30 AM instead of every 6 hours.
+    want = {'type': 'days', 'daysOfWeek': [0, 1, 2, 3, 4, 5, 6], 'hour': 4, 'minute': 30}
+    have = (api.call('GET', '/settings/media-source') or {}).get('scanSchedule')
+    if have == want:
+        run.fine('tunarr', "library scan daily at 4:30 AM")
+    else:
+        run.change('tunarr', "library scan daily at 4:30 AM (not every 6 hours)",
+                   lambda: api.call('PUT', '/settings/media-source', {'scanSchedule': want}))
 
 
 STEPS = ['sonarr', 'radarr', 'lidarr', 'prowlarr', 'deluge', 'seerr', 'plex', 'tunarr']
