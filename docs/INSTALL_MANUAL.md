@@ -188,10 +188,9 @@ A second Plex server for the HDHomeRun antenna, because Plex ties a guide to its
   `PLEX_TOKEN`; otherwise by hand.
 - Stream mode **HLS** (normal). The direct modes break Plex Live TV at program changes.
 - Hardware acceleration only if the GPU can encode. media's can't, so leave it off.
-- Settings → Sources → library scan: **once a day at 4:30 AM** (set by the installer). Tunarr's
-  default is every 6 hours, and each scan freezes its server for seconds at a time, which makes
-  live channels jump mid-show. New playlist content still reaches channels: Plex Channel Creator
-  asks Tunarr to re-copy a playlist whenever it changes one.
+- Settings → Sources → library scan schedule: **off** (set by the installer). Tunarr's default
+  is every 6 hours, and each scan freezes its server for seconds at a time, which makes live
+  channels jump mid-show.
 - **Don't make or edit channels in Tunarr.** Plex Channel Creator owns them and overwrites
   changes. It also creates the stream selection profile "English forced subtitles".
 
