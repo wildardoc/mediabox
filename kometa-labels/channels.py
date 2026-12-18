@@ -440,7 +440,7 @@ def build_schedule(ch, t, prefix="", log=print):
     whole_count = len(ch["sources"])
     for src in ch["sources"]:
         title = source_playlist_title(src, prefix)
-        own = src["type"] in ("show", "franchise")
+        own = src["type"] in ("show", "franchise") or src.get("on_air")
         try:
             # The test copy names any copy it makes as its own
             name = prefix + title if prefix and not title.startswith(prefix) else title
@@ -571,14 +571,18 @@ def apply_schedule(t, channel_id, schedule):
 
 
 def apply_channels(call, defs, applied, test_prefix="", only=None, force=False, log=print,
-                   upload=None, tunarr_url="", frames=None, rotation=None, today=None):
+                   upload=None, tunarr_url="", frames=None, rotation=None, today=None, on_air=None):
     """Make Tunarr match the definitions. applied: {channel id: signature}
     of schedules already applied (updated in place). test_prefix: the test
     copy's run, on hidden channels TEST_FIRST and up named with the prefix,
     playing the TEST playlists. upload(filename, bytes, mime) -> stored
     name: for the off-air pictures (frames: their record, updated in place).
     rotation/today: to show or hide a seasonal channel straight away.
+    on_air(ch, when): fills a calendar channel's On Air playlists (see
+    onair.py) with today's holiday ("now") just before its schedule is
+    rebuilt, and with the next added day's ("ahead") right after.
     Returns one result per channel; r["id"] is the Tunarr channel's id."""
+    import onair
     import datetime
     t = Tunarr(call)
     today = today or datetime.date.today()
@@ -591,7 +595,11 @@ def apply_channels(call, defs, applied, test_prefix="", only=None, force=False, 
         log(f"{number} {name}")
         r = {"number": number, "name": name}
         on = channel_on(ch, rotation, today)
+        orig = ch
         ch = effective(ch, today)
+        if onair.shape(orig):
+            # Plays the same On Air playlists all year: only their contents change
+            ch = dict(ch, sources=onair.sources(orig, test_prefix))
         try:
             if not ch["sources"]:
                 # A calendar channel between its dates: hide it, keep its lineup
@@ -622,8 +630,12 @@ def apply_channels(call, defs, applied, test_prefix="", only=None, force=False, 
                 r["unchanged"] = True
                 log("  schedule unchanged")
             else:
+                if on_air and onair.shape(orig):
+                    on_air(orig, "now")
                 r["programs"] = apply_schedule(t, live["id"], schedule)
                 applied[live["id"]] = signature
+                if on_air and onair.shape(orig):
+                    on_air(orig, "ahead")
                 log(f"  schedule applied: {r['slots']} slots, {r['programs']} programs (rebuilt daily)")
             r["created"] = created
             if upload and frames is not None:

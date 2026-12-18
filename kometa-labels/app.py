@@ -55,6 +55,7 @@ import deleted
 import seasons
 import downloads
 import music
+import onair
 import playlists
 import plexdvr
 import plexlists
@@ -1169,6 +1170,55 @@ def compare_playlists():
             "playlists": playlists.compare(plex(), load_state()["channels"], MOVIES, TV, playlist_prefix())}
 
 
+def sync_on_air(defs, mode="ahead", log=print):
+    """Fill the calendar channels' On Air playlists (see onair.py) and have
+    Tunarr re-copy the ones that changed. mode "ahead": with the holiday of
+    the next day Tunarr will add (where its plan ends); "now": today's (just
+    before a rebuild). Returns the playlist titles that changed."""
+    want = [ch for ch in defs if onair.shape(ch)]
+    if not want or not TUNARR_URL:
+        return []
+    p, prefix = plex(), playlist_prefix()
+    existing = {pl.title: pl for pl in p.playlists(playlistType="video")}
+    live = tunarr("GET", "/api/channels") or []
+    cache, changed = {}, []
+
+    def items_of(src):
+        t = channels.source_playlist_title(src, prefix)
+        if t not in cache:
+            pl = existing.get(t)
+            cache[t] = pl.items() if pl else []
+        return [i for i in cache[t] if not playlists.is_skipped(i, src.get("skip"))]
+
+    for ch in want:
+        number = channels.TEST_FIRST + ch["number"] - 1 if PREVIEW else ch["number"]
+        lv = next((c for c in live if (not PREVIEW and ch.get("id") and c["id"] == ch["id"])
+                   or c["number"] == number), None)
+        end = onair.plan_end(lv) if mode == "ahead" else None
+        day = (end or datetime.datetime.now()).date()
+        got = onair.contents(ch, day, items_of)
+        if not got:
+            log(f"On Air {ch['name']}: nothing to play for {day}; left as it was")
+            continue
+        holidays = ", ".join(r["name"] for r in onair.rows_for(ch, day))
+        for i, items in got.items():
+            title = onair.title(ch, i, prefix)
+            summary = (f"What channel {ch['number']} {ch['name']} plays from {day}: {holidays}. "
+                       "Kept up to date by Plex Channel Creator; edits here are undone.")
+            try:
+                r = playlists.sync_playlist(p, title, items, summary, existing.get(title))
+            except Exception as e:  # noqa: BLE001 - tried again next pass
+                log(f"On Air {title}: {type(e).__name__}: {e}")
+                continue
+            if any(r.get(k) for k in ("created", "added", "removed", "moved")):
+                changed.append(title)
+                log(f"On Air {title}: {holidays} (from {day}): " + ", ".join(
+                    f"{k} {v}" for k, v in r.items() if k != "title"))
+    if changed:
+        channels.recopy(tunarr, changed, log)
+    return changed
+
+
 def apply_channels(only=None, force=False):
     """Make Tunarr's channels match the app's (the test copy: its own hidden
     test channels, from the TEST playlists)."""
@@ -1188,9 +1238,12 @@ def apply_channels(only=None, force=False):
     if wanted:
         playlists.build_all(plex(), state["channels"], MOVIES, TV, prefix=playlist_prefix(),
                             only=set(wanted), log=log)
+    # Calendar channels' On Air playlists must exist first too
+    sync_on_air([c for c in state["channels"] if not only or c["number"] in only], log=log)
     results = channels.apply_channels(tunarr, state["channels"], applied, test_prefix=playlist_prefix(),
                                       only=only, force=force, log=log, upload=tunarr_upload,
-                                      tunarr_url=TUNARR_URL, frames=frames, rotation=state["rotation"])
+                                      tunarr_url=TUNARR_URL, frames=frames, rotation=state["rotation"],
+                                      on_air=lambda ch, when: sync_on_air([ch], when, log))
     with lock:
         state = load_state()
         state["applied"] = applied
@@ -1672,6 +1725,8 @@ def _run_jobs(now, recopy_all=False):
                if any(r.get(k) for k in ("created", "added", "removed", "moved"))]
     if changed:
         channels.recopy(tunarr, changed, log)
+    # Calendar channels: the holiday of the next day Tunarr adds (onair.py)
+    sync_on_air(defs, log=log)
     kometa_lists = sorted({s["playlist"] for c in defs for s in channels.all_sources(c) if s["type"] == "playlist"})
     if recopy_all:
         rest = [t for t in kometa_lists if t not in changed]
@@ -1701,11 +1756,24 @@ def _run_jobs(now, recopy_all=False):
             update_plex()
         if not switched:
             log("Seasons: no channel to switch today")
-        # Calendar channels: play today's dates (unchanged ones are left alone)
+        # Calendar channels: play today's dates (unchanged ones are left alone).
+        # One playing On Air (onair.py) is rebuilt only to move the time of
+        # day it adds its days to now, so holiday changes air on their dates.
         cal = [c["number"] for c in defs if c.get("calendar")]
         if cal:
             try:
-                for r in apply_channels(only=cal)["channels"]:
+                live = tunarr("GET", "/api/channels") or []
+                off = []
+                for c in defs:
+                    lv = next((x for x in live if c.get("id") and x["id"] == c["id"]), None)
+                    if c["number"] in cal and onair.shape(c) and not PREVIEW and onair.misaligned(lv, h * 60 + m):
+                        off.append(c["number"])
+                rest = [n for n in cal if n not in off]
+                results = (apply_channels(only=rest)["channels"] if rest else []) + \
+                          (apply_channels(only=off, force=True)["channels"] if off else [])
+                for n in off:
+                    log(f"Calendar {n}: moved its daily top-up to {SEASON_TIME}")
+                for r in results:
                     what = ("hidden: none of its dates is today" if r.get("off") else
                             f"now playing {r['programs']} programs" if r.get("programs") else "no change")
                     log(f"Calendar {r['number']} {r['name']}: " + (f"! {r['error']}" if r.get("error") else what))

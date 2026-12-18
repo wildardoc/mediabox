@@ -196,7 +196,9 @@ unmonitored episodes alone.
 ### Make or change a TV channel
 Only in **Plex Channel Creator** (Channels). It builds the playlists, sets up Tunarr, and adds
 the channel to Plex's Live TV guide. Changes made in Tunarr are overwritten. Calendar channels
-(Holiday, Kids Holiday) switch what they play by date at 04:15 each morning. See
+(Holiday, Kids Holiday) switch what they play by date: they play "On Air" playlists whose contents
+the app changes about three days ahead, so the holiday changes on its date without a rebuild and
+the TV's cached guide stays right. See
 [Live TV channels](../README.md#live-tv-channels-plex-channel-creator).
 
 ### Lists and playlists
@@ -252,7 +254,7 @@ to keep more cores free (`CONVERSION_CORES_PER_VIEWER`) or go back to pausing
 | 01:00 | Audio repair: re-download files whose surround was flattened by the old converter | cron on media |
 | 02:00–06:00 | Plex maintenance (thumbnails, markers, loudness) | Plex |
 | 04:00 | Cleanup deletions, then Plex rescans and playlists are rebuilt | Plex Channel Creator |
-| 04:15 | Seasonal/calendar channels switch | Plex Channel Creator |
+| 04:15 | Seasonal channels switch on or off; calendar channels add their next day about now | Plex Channel Creator |
 | Each morning after 04:00 | Discover Mix rebuilt | Plex Channel Creator |
 | 05:00 | Kometa adds holiday labels | Kometa container |
 | Weekly | New music artists | Plex Channel Creator |

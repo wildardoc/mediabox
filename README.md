@@ -216,9 +216,18 @@ by hand: the app overwrites changes made in Tunarr.
   **What it plays** choose **Changes with the calendar**. **Add other dates** adds a named set of
   dates (MM-DD, may run over New Year); with it selected, add what plays then: any show, franchise,
   list or Plex playlist, not just holiday lists. **Add a holiday list…** is a shortcut that fills in a
-  holiday's usual dates and its playlists. Each morning at 04:15 the channel plays every set of dates
-  that's on (overlaps play together, a source in both plays once; the lineup restarts only when the
-  day's sets change), and it's hidden in Plex when none is. To keep it on all year, add a set such as
+  holiday's usual dates and its playlists. The channel plays every set of dates that's on (overlaps
+  play together, a source in both plays once), and it's hidden in Plex when none is.
+  **Switching without breaking the guide:** when every set of dates has the same layout (Holiday
+  and Kids Holiday: Movies 80, Episodes 20), the channel plays two fixed playlists all year,
+  "<channel> On Air 1" and "On Air 2", and only their contents change. Tunarr plans about three
+  days ahead (its 48-hour guide plus the day it adds at a time) and never replans what's already
+  planned, and the TV apps cache that guide on their own schedule. So every 10 minutes the app fills
+  the On Air playlists with the holiday of the next day Tunarr will add (where its plan ends now);
+  a holiday change is loaded about three days early and airs on its date, and no guide goes stale.
+  The channel adds its days at about 04:15 (the app rebuilds it once at 04:15 if that has drifted).
+  Don't edit the On Air playlists in Plex: the app undoes it. A calendar whose sets differ in layout
+  is rebuilt at 04:15 on the day instead. To keep it on all year, add a set such as
   "Everyday", 01-01 to 12-31, which then mixes in alongside the others. A list appears in the picker
   once its playlist is in Plex (has something in it).
 - **Lists:** holiday lists, franchise lists and your own. The app keeps them itself (`plexlists.py`):
@@ -232,7 +241,7 @@ by hand: the app overwrites changes made in Tunarr.
   from IMDb, Letterboxd or MDBList (IMDb has no API). State: `kometa/labeler.json`; TMDb answers
   are cached in `kometa/tmdb_cache.json`.
 - **On its own**, every 10 minutes the app keeps each show and franchise playlist up to date (new
-  episodes, converted files) and has Tunarr re-copy it; at 04:15 seasonal channels are switched on or off and calendar channels move to that day's lists. The **Activity** page shows what it did.
+  episodes, converted files) and has Tunarr re-copy it; it also fills the calendar channels' On Air playlists ahead (above); at 04:15 seasonal channels are switched on or off. The **Activity** page shows what it did.
 
 Channels stream in Tunarr's normal mode (`hls`): every program and the filler between them is
 re-encoded to the same 1080p H.264/AAC, using 3-4 cores per channel being watched (the converter and
