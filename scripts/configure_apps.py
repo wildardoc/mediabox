@@ -485,14 +485,15 @@ def configure_tunarr(run, ip, token):
     else:
         run.problem('tunarr', "no Plex source and no PLEX_TOKEN: add one in Tunarr -> Settings -> Sources")
     # Tunarr's library scan freezes its server (and so every live stream) for
-    # seconds at a time, so it's off; channels get new content from the Plex
-    # playlist copies Plex Channel Creator asks for.
-    want = {'type': 'off'}
+    # seconds at a time, so it runs once a day at 4:30 AM instead of every 6
+    # hours. It can't be off: playlist copies drop anything Tunarr hasn't
+    # scanned, so new episodes would never reach channels.
+    want = {'type': 'days', 'daysOfWeek': [0, 1, 2, 3, 4, 5, 6], 'hour': 4, 'minute': 30}
     have = (api.call('GET', '/settings/media-source') or {}).get('scanSchedule')
     if have == want:
-        run.fine('tunarr', "scheduled library scan off")
+        run.fine('tunarr', "library scan daily at 4:30 AM")
     else:
-        run.change('tunarr', "turn off the scheduled library scan",
+        run.change('tunarr', "library scan daily at 4:30 AM (not every 6 hours)",
                    lambda: api.call('PUT', '/settings/media-source', {'scanSchedule': want}))
 
 
