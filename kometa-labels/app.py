@@ -1870,6 +1870,8 @@ CLEANUP = cleanup.Manager(CONFIG, PLEX_URL, PLEX_TOKEN, os.environ.get("ARR_HOST
                           os.environ.get("ARR_CONFIGS", "/import/arr"), preview=PREVIEW)
 
 
+# Nothing a channel can still play is deleted: it leaves the channels first
+CLEANUP.in_use = (lambda: channels.in_use(tunarr, int(time.time() * 1000))) if TUNARR_URL else None
 CLEANUP_TIME = os.environ.get("CLEANUP_TIME", "04:00")
 
 
@@ -1881,6 +1883,9 @@ def cleanup_run():
     result = CLEANUP.run()
     if result["deleted"]:
         print(f"Cleanup: deleted {result['deleted']} file(s)", flush=True)
+    if result.get("leaving_changed"):
+        print(f"Cleanup: {result['leaving']} item(s) leaving the channels before they're deleted", flush=True)
+    if result["deleted"] or result.get("leaving_changed"):
         threading.Thread(target=_sync_after_cleanup, daemon=True).start()
     _channel_use["at"] = 0
     return {**cleanup_view(), "result": result}
@@ -1889,8 +1894,13 @@ def cleanup_run():
 def _sync_after_cleanup():
     """Plex drops the deleted files with its scan; then every playlist the
     channels play is brought up to date and Tunarr re-copies them all, so no
-    channel goes on to a deleted file."""
+    channel goes on to a deleted file, or one leaving the channels (the lists'
+    playlists too)."""
     time.sleep(120)
+    try:
+        start_run(force=True, why="after Cleanup")
+    except Exception as e:  # noqa: BLE001
+        print(f"Lists after cleanup: {type(e).__name__}: {e}", flush=True)
     for _ in range(20):
         try:
             run_jobs(recopy_all=True)
@@ -1951,6 +1961,146 @@ def channel_use():
     data = {k: sorted(v, key=lambda x: (len(x.split()[0]), x)) for k, v in data.items()}
     _channel_use.update(at=time.time(), data=data)
     return data
+
+
+# ------------------------------------------------------------------ repair --
+# A file deleted outside Cleanup (in Plex, Sonarr or Radarr) leaves its planned
+# airings behind, and Tunarr plays its error screen there: it can't take one
+# planned program out (see channels.py). So every few minutes the repair looks
+# a little ahead on every channel; a planned program whose file is gone is
+# taken off that channel's playlists at once, and the channel is rebuilt just
+# as the program is due, so the show before it plays to the end. Cleanup's own
+# deletions never need this (they leave the channels first).
+REPAIR_EVERY = int(os.environ.get("REPAIR_EVERY", "300"))
+REPAIR_AHEAD = 3 * REPAIR_EVERY       # seconds ahead a gone file is looked for
+_missing = {}                          # Plex rating key -> when found gone (kept out of playlists a day)
+_repairs = {}                          # Tunarr channel id -> waiting Timer
+_repair_failed = {}                    # Tunarr channel id -> when its rebuild last failed
+
+
+def missing_keys():
+    cutoff = time.time() - 86400
+    for k in [k for k, t in _missing.items() if t < cutoff]:
+        _missing.pop(k, None)
+    return set(_missing)
+
+
+def leaving_keys():
+    """What every playlist the channels play leaves out (playlists.leaving)."""
+    return CLEANUP.leaving_keys() | missing_keys()
+
+
+playlists.leaving = leaving_keys
+
+
+def gone_files(rating_keys):
+    """The rating keys Plex no longer has, or whose file is gone."""
+    keys, out = sorted(set(rating_keys)), set()
+    for i in range(0, len(keys), 50):
+        part = keys[i:i + 50]
+        got = CLEANUP.plex(f"/library/metadata/{','.join(part)}?checkFiles=1").get("Metadata") or []
+        ok = {str(m["ratingKey"]) for m in got
+              if any(p.get("exists", True) for md in m.get("Media") or [] for p in md.get("Part") or [])}
+        out |= set(part) - ok
+    return out
+
+
+def jobs_note(line):
+    """Add a line to the channel jobs' log (the Jobs page)."""
+    print(line, flush=True)
+    with _jobs_lock:
+        jobs = _load_jobs()
+        jobs["log"] = (jobs.get("log") or []) + [{"ts": time.time(), "text": line}]
+        del jobs["log"][:-200]
+        write_atomic(JOBS_FILE, json.dumps(jobs, indent=1))
+
+
+def repair_pass(now=None):
+    """Look REPAIR_AHEAD ahead on every channel for planned programs whose
+    file is gone; returns what it found."""
+    now_ms = int((now or time.time()) * 1000)
+    ours = {c["id"]: c for c in load_state()["channels"] if c.get("id")}
+    found = []
+    for ch in channels.planned(tunarr, now_ms):
+        if ch["id"] in _repairs or time.time() - _repair_failed.get(ch["id"], 0) < 3600:
+            continue
+        soon = [it for it in ch["items"] if it["start"] < now_ms + REPAIR_AHEAD * 1000]
+        keys = {k for it in soon for k in it["keys"] if k.isdigit()}
+        lost = gone_files(keys) if keys else set()
+        if not lost:
+            continue
+        hit = [it for it in soon if it["keys"] & lost]
+        _missing.update({k: time.time() for k in lost})
+        what = ", ".join(sorted({it["title"] for it in hit}))
+        at = min(it["start"] for it in hit)
+        found.append({"channel": ch["number"], "what": what, "at": at})
+        own = ours.get(ch["id"])
+        label = f"Channel {ch['number']} {ch['name']}"
+        if not own:
+            jobs_note(f"! {label}: {what} was deleted but is still planned; not the app's channel, left alone")
+            _repair_failed[ch["id"]] = time.time()
+            continue
+        when = "now" if at <= now_ms else "at " + datetime.datetime.fromtimestamp(at / 1000).strftime("%-I:%M %p")
+        if PREVIEW:
+            jobs_note(f"(would rebuild {label} {when}: {what} was deleted)")
+            _repair_failed[ch["id"]] = time.time()
+            continue
+        jobs_note(f"{label}: {what} was deleted but is still planned; taken off its playlists, "
+                  f"the channel is rebuilt {when}")
+        _take_off(ch)
+        timer = threading.Timer(max(0, (at - time.time() * 1000) / 1000), _repair_channel, args=(ch, own["number"], what))
+        timer.daemon = True
+        _repairs[ch["id"]] = timer
+        timer.start()
+    return found
+
+
+def _take_off(ch):
+    """Take the gone files out of the playlists this Tunarr channel plays and
+    have Tunarr copy them again."""
+    p = plex()
+    for sid in ch["shows"]:
+        try:
+            cs = tunarr("GET", f"/api/custom-shows/{sid}") or {}
+            pid = cs.get("syncExternalPlaylistId")
+            if not pid:
+                continue
+            pl = p.fetchItem(int(pid))
+            r = playlists.sync_playlist(p, pl.title, pl.items(), existing=pl)
+            if r.get("removed"):
+                tunarr("POST", f"/api/custom-shows/{sid}/sync")
+                for _ in range(24):
+                    time.sleep(5)
+                    if not (tunarr("GET", f"/api/custom-shows/{sid}") or {}).get("isSyncing"):
+                        break
+        except Exception as e:  # noqa: BLE001 - the rebuild still leaves out what Plex dropped
+            print(f"Repair: playlist of custom show {sid}: {type(e).__name__}: {e}", flush=True)
+
+
+def _repair_channel(ch, number, what):
+    label = f"Channel {ch['number']} {ch['name']}"
+    try:
+        r = apply_channels(only=[number], force=True)["channels"]
+        err = next((x["error"] for x in r if x.get("error")), None)
+        if err:
+            raise ValueError(err)
+        jobs_note(f"{label}: rebuilt without {what}")
+    except Exception as e:  # noqa: BLE001 - tried again in an hour
+        _repair_failed[ch["id"]] = time.time()
+        jobs_note(f"! {label}: rebuild after {what} was deleted failed: {type(e).__name__}: {e}")
+    finally:
+        _repairs.pop(ch["id"], None)
+
+
+def _repair_forever():
+    time.sleep(120)
+    while True:
+        if TUNARR_URL:
+            try:
+                repair_pass()
+            except Exception as e:  # noqa: BLE001
+                print(f"Repair check failed: {type(e).__name__}: {e}", flush=True)
+        time.sleep(REPAIR_EVERY)
 
 
 # ----------------------------------------------------------------- seasons --
@@ -2300,6 +2450,7 @@ def main():
     threading.Thread(target=_cleanup_forever, daemon=True).start()
     threading.Thread(target=_seasons_forever, daemon=True).start()
     threading.Thread(target=_deleted_forever, daemon=True).start()
+    threading.Thread(target=_repair_forever, daemon=True).start()
     threading.Thread(target=_lists_forever, daemon=True).start()
     print(f"Plex Channel Creator on port {PORT}{' (PREVIEW: changes nothing)' if PREVIEW else ''}", flush=True)
     ThreadingHTTPServer(("0.0.0.0", PORT), Handler).serve_forever()

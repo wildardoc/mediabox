@@ -167,6 +167,15 @@ Only plays in Plex count as watched; Tunarr channel plays don't. Nothing being p
 deleted. Titles Sonarr/Radarr don't have are deleted through Plex, episode by episode. Cleanup
 runs nightly at 4:00.
 
+Something still planned on a channel isn't deleted straight away. It **leaves the channels
+first**: it's taken off their playlists at once, and the file goes on the first night no channel
+has it planned (usually within 3 days). The Cleanup page lists what's leaving.
+
+Deleting in Plex, Sonarr or Radarr yourself still works, but a channel may have the title planned
+in the next few days. The app catches that: just before such a program is due, it rebuilds that
+channel without it, so you don't get Tunarr's "technical issues" screen. The guide on the TV
+catches up when the TV app next reloads it.
+
 ## 6. Everyday tasks
 
 ### Request something

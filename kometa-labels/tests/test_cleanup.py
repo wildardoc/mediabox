@@ -131,5 +131,65 @@ class PlexOnlyShow(unittest.TestCase):
         self.assertIn("1 episode on disk", status)
 
 
+class LeavingTheChannels(unittest.TestCase):
+    """What a channel can still play isn't deleted: it leaves the channels first."""
+
+    def keys_of(self, e):
+        return {f"rk{e['id']}", f"plex://episode/{e['id']}"}
+
+    def test_a_planned_episode_is_held_back_and_the_rest_go(self):
+        e = eps((1, 1, 10), (1, 2, 11), (2, 1, 12), (2, 2, 13))
+        plan = cleanup.plan_show(rule("rolling"), e, {}, NOW, SETTINGS)
+        self.assertEqual(sorted(plan["files"]), [10, 11])
+        held = cleanup.hold_back(plan, e, self.keys_of, {"plex://episode/2"})
+        self.assertEqual(list(plan["files"]), [10])
+        self.assertEqual(plan["episodes"], [1])
+        self.assertEqual(plan["seasons"], [])              # season 1 isn't done until episode 2 goes
+        self.assertEqual(held, [{"keys": ["plex://episode/2", "rk2"], "what": "S01E02"}])
+
+    def test_a_deadline_waits_for_what_is_held(self):
+        e = eps((1, 1, 10))
+        plan = cleanup.plan_show(rule("deadline", deadline="2026-12-01"), e, {}, NOW, SETTINGS)
+        self.assertTrue(plan["finished"])
+        cleanup.hold_back(plan, e, self.keys_of, {"rk1"})
+        self.assertFalse(plan["finished"])
+        self.assertEqual(plan["files"], {})
+
+    def test_when_tunarr_cannot_be_read_everything_is_held(self):
+        e = eps((1, 1, 10), (1, 2, 11))
+        plan = cleanup.plan_show(rule("deadline", deadline="2026-12-01"), e, {}, NOW, SETTINGS)
+        held = cleanup.hold_back(plan, e, lambda e: set(), cleanup.EVERYTHING)
+        self.assertEqual(plan["files"], {})
+        self.assertEqual(len(held), 2)
+
+    def test_nothing_on_the_channels_goes_at_once(self):
+        e = eps((1, 1, 10))
+        plan = cleanup.plan_show(rule("deadline", deadline="2026-12-01"), e, {}, NOW, SETTINGS)
+        self.assertEqual(cleanup.hold_back(plan, e, self.keys_of, {"rk99"}), [])
+        self.assertEqual(list(plan["files"]), [10])
+
+    def test_plex_only_show_holds_by_guid(self):
+        m = object.__new__(cleanup.Manager)
+        m.queue_dir, calls = "/nonexistent", []
+        leaves = [{"ratingKey": str(k), "guid": f"plex://episode/g{k}", "parentIndex": 1, "index": k,
+                   "Media": [{"Part": [{"file": f"/data/tv/Hand Show/Season 01/e{k}.mp4"}]}]} for k in (1, 2)]
+
+        def plex(path, method="GET"):
+            calls.append((method, path))
+            return {"Metadata": leaves} if path.endswith("/allLeaves") else {}
+        m.plex = plex
+        m.rescan = lambda item: None
+        r = {"key": "900", "title": "Hand Show", "type": "deadline", "deadline": "2026-12-01", "users": []}
+        data, said = {"busy": {"plex://episode/g2"}}, []
+        n, status = m._plex_show(data, r, {}, {}, {}, NOW, {"wait_days": 1}, True, set(),
+                                 lambda text, once=False: said.append(text))
+        self.assertEqual(n, 1)
+        self.assertIn(("DELETE", "/library/metadata/1"), calls)
+        self.assertNotIn(("DELETE", "/library/metadata/2"), calls)
+        self.assertEqual([x["what"] for x in data["leaving_now"]], ["S01E02"])
+        self.assertIn("1 leaving the channels first", status)
+        self.assertIn("Leaving the channels first (S01E02): deleted once no channel has it planned (up to 3 days)", said)
+
+
 if __name__ == "__main__":
     unittest.main()

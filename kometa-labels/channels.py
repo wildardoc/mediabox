@@ -849,3 +849,80 @@ def recopy(call, titles, log=print):
     if done:
         log(f"Tunarr re-copied {len(done)} playlist(s): {', '.join(done[:5])}{' ...' if len(done) > 5 else ''}")
     return done
+
+
+# ------------------------------------------------- what the channels hold ----
+#
+# Tunarr plans a channel about three days ahead and can't change one planned
+# program without dropping the daily rebuild (tested 2026-12-19), and a
+# planned program whose file is gone plays Tunarr's error screen. So Cleanup
+# takes an item off the channels first and deletes it once no channel can
+# play it, and the repair (app.py) rebuilds a channel just as a program whose
+# file was deleted some other way is due.
+
+def program_keys(p):
+    """Plex keys of one Tunarr program: its rating key and its plex:// guid
+    (the guid stays when a converted file gets a new rating key)."""
+    out = set()
+
+    def walk(x):
+        if not isinstance(x, dict):
+            return
+        if x.get("sourceType") == "plex" and x.get("externalId"):
+            out.add(str(x["externalId"]))
+        for i in x.get("identifiers") or []:
+            if i.get("type") in ("plex", "plex-guid") and i.get("id"):
+                out.add(str(i["id"]))
+        for v in x.values():
+            if isinstance(v, dict):
+                walk(v)
+    walk(p)
+    return out
+
+
+def planned(call, now_ms, below=TEST_FIRST):
+    """Every channel's plan from now on (test channels, `below` and up, left
+    out): [{"number", "id", "name", "items": [{"start", "end", "keys"}],
+    "shows": {custom show ids it adds new days from}}]."""
+    out = []
+    for c in call("GET", "/api/channels") or []:
+        if c["number"] >= below:
+            continue
+        d = call("GET", f"/api/channels/{c['id']}/programming") or {}
+        lineup, offs = d.get("lineup") or [], d.get("startTimeOffsets") or []
+        progs = d.get("programs") or {}
+        start = c.get("startTime") or 0
+        total = offs[-1] + lineup[-1]["duration"] if lineup and len(offs) == len(lineup) else 0
+        # A plan that ran out loops from its start: then all of it can play
+        loop = (now_ms - start) // total * total if total and now_ms >= start + total else 0
+        items = []
+        for i, it in enumerate(lineup):
+            if not it.get("id") or i >= len(offs):
+                continue
+            s = start + loop + offs[i]
+            e = s + it["duration"]
+            if e <= now_ms and not loop:
+                continue
+            p = progs.get(it["id"]) or it
+            items.append({"start": s, "end": e, "keys": program_keys(p),
+                          "title": (p.get("program") or {}).get("title") or p.get("title") or "?"})
+        shows = {s["customShowId"] for s in (d.get("schedule") or {}).get("slots") or [] if s.get("customShowId")}
+        shows |= {it["customShowId"] for it in lineup if it.get("customShowId")}
+        out.append({"number": c["number"], "id": c["id"], "name": c.get("name", "").strip(),
+                    "items": items, "shows": shows})
+    return out
+
+
+def in_use(call, now_ms, below=TEST_FIRST):
+    """Plex keys of everything a channel can still play: what its plan holds
+    from now on, and what its custom shows hold (the next days come from
+    those)."""
+    keys, shows = set(), set()
+    for ch in planned(call, now_ms, below):
+        for it in ch["items"]:
+            keys |= it["keys"]
+        shows |= ch["shows"]
+    for sid in shows:
+        for it in call("GET", f"/api/custom-shows/{sid}/programs") or []:
+            keys |= program_keys(it)
+    return keys

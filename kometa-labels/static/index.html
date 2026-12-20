@@ -508,6 +508,7 @@ tr.dl-err td { background: #2c2020; }
     </div>
   </div>
   <div id="clLib" aria-live="polite"></div>
+  <div id="clLeaving"></div>
   <h2>Settings</h2>
   <form id="clForm" class="dl-form" autocomplete="off"></form>
   <h2>What it did</h2>
@@ -2436,6 +2437,13 @@ function drawCleanup() {
   });
 
   drawLibrary();
+
+  const lv = d.leaving || [];
+  $("clLeaving").innerHTML = lv.length ? `<h2>Leaving the channels</h2>
+    <p class="muted">Due to be deleted, but still planned on a channel. They're out of the channels' playlists now,
+      and each is deleted on the first night no channel has it planned (up to 3 days).</p>
+    <ul class="plainlist">${lv.map(x => `<li><b>${esc(x.title)}</b> ${esc(x.what)}
+      <span class="muted">since ${when(x.since)}</span></li>`).join("")}</ul>` : "";
 
   $("clForm").innerHTML = `
     <div class="radios">

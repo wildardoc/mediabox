@@ -355,6 +355,23 @@ channels play and Tunarr re-copies all of them (the lists' too), so no channel g
 file. Seasonal channels switch at 4:15 and Kometa adds the holiday labels at 5:00, after which the
 app updates the lists' playlists and Tunarr copies any that changed. **Check now** on the page runs it straight away and re-syncs the channels the same way.
 
+**Leaving the channels first.** Tunarr plans each channel about three days ahead, it can't take one
+planned program out (replacing one drops the channel's daily rebuild), and a planned program whose
+file is gone plays Tunarr's "technical issues" screen for that slot. Its error screen can't be
+changed: the picture is built into Tunarr and the text option's wording is fixed. So a title that's
+due but that a channel can still play (in a planned lineup, or in the custom shows new days come
+from) isn't deleted yet. It's taken out of every playlist the channels play (`playlists.leaving`),
+so no new day adds it, and it's deleted on the first night no channel has it planned, usually
+within 3 days. The Cleanup page lists what's leaving. If Tunarr can't be read, nothing is deleted
+that night.
+
+**Repair for deletions made elsewhere** (in Plex, Sonarr or Radarr), which can't wait like that.
+Every 5 minutes (`REPAIR_EVERY`) the app looks 15 minutes ahead on every channel. When a planned
+program's file is gone, it takes the program out of that channel's playlists, has Tunarr copy them
+again, and rebuilds the channel just as the program is due. If it's already on air, the rebuild
+happens straight away. The show before it plays to the end, and the guide is right again once the
+TV apps reload it. Each repair is noted in the channel jobs log.
+
 Each title on the page says which channels play it, and the rule form warns that what's deleted
 leaves those channels too. A channel source with nothing left in Plex is flagged on the Activity
 page and in the jobs log; remove it from the channel or get the title back.

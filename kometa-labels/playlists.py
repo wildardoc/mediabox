@@ -24,6 +24,23 @@ SHOW_SUFFIX = " Episodes"
 BATCH = 100        # items per request: Plex takes them as one long URL
 
 
+def _none():
+    return set()
+
+
+# Plex keys (rating keys or plex:// guids) kept out of every playlist: what
+# Cleanup is taking off the channels before deleting it, and files the repair
+# found gone (app.py sets this).
+leaving = _none
+
+
+def without_leaving(items):
+    out = leaving()
+    if not out:
+        return items
+    return [i for i in items if str(i.ratingKey) not in out and (getattr(i, "guid", None) or "") not in out]
+
+
 def playlist_title(src):
     """The playlist a show or franchise source plays from (None for others).
     Shows keep the names Kometa used ("NCIS Episodes"), so channels already
@@ -162,6 +179,7 @@ def sync_playlist(plex, title, items, summary=None, existing=None):
     """Make the Plex playlist `title` hold exactly `items`, in order, keeping
     the playlist itself (its ID) when it already exists. Returns a dict of
     what changed."""
+    items = without_leaving(items)
     want = [i.ratingKey for i in items]
     if not items:
         # Nothing left (a show Cleanup deleted, say): empty the playlist so

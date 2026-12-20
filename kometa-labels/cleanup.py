@@ -20,6 +20,13 @@ Sonarr or Radarr, which delete the file; the episode, season or movie is
 unmonitored there so it isn't downloaded again. Plex then rescans the folder
 (and empties its trash, as set in Plex), and app.py has the channels re-copied.
 
+Something a channel can still play (in a planned lineup, about three days
+ahead, or in what the channels add new days from) isn't deleted yet: it's
+"leaving the channels". It's left out of every playlist the channels play
+(playlists.leaving) so no new day adds it, and it's deleted on the first
+night no channel has it planned. Tunarr can't take one planned program out,
+and a planned program whose file is gone plays its error screen.
+
 Runs nightly at CLEANUP_TIME (04:00) from app.py. In the test copy, or with cleanup switched off, every
 decision is only recorded as "would". State: cleanup.json in the config folder.
 """
@@ -36,6 +43,16 @@ import urllib.request
 
 PLEX_MEDIA_ROOT = os.environ.get("PLEX_MEDIA_ROOT", "/data")   # Plex's path for the media root
 DAY = 86400
+
+
+class _Everything:
+    """Stands in for the channels' contents when Tunarr can't be read."""
+
+    def __contains__(self, key):
+        return True
+
+
+EVERYTHING = _Everything()
 DEFAULTS = {"on": True, "wait_days": 1, "next_season_eps": 2}
 LIMITS = {"wait_days": (0, 60), "next_season_eps": (1, 10)}
 TYPES = ("watched", "rolling", "deadline", "keep")
@@ -107,6 +124,35 @@ def plan_show(rule, episodes, watched, now, settings, playing=()):
     return {"files": files, "episodes": unmonitor, "seasons": seasons, "finished": finished}
 
 
+def on_channels(keys, busy):
+    """True when a channel can still play something with one of these Plex keys."""
+    return busy is EVERYTHING or any(k in busy for k in keys if k)
+
+
+def hold_back(plan, episodes, keys_of, busy):
+    """Take the files a channel can still play out of plan_show's `plan` (in
+    place): they leave the channels first. keys_of(episode) -> its Plex keys.
+    Returns [{"keys", "what"}] for what was held back."""
+    held = []
+    for fid in list(plan["files"]):
+        eps = [e for e in episodes if e.get("file") == fid]
+        keys = set().union(*(keys_of(e) for e in eps)) - {None, ""} if eps else set()
+        if on_channels(keys, busy):
+            held.append({"keys": sorted(keys), "what": short_list(plan["files"].pop(fid))})
+            ids = {e["id"] for e in eps}
+            plan["episodes"] = [i for i in plan["episodes"] if i not in ids]
+            plan["seasons"] = [n for n in plan["seasons"] if n not in {e["season"] for e in eps}]
+    if held:
+        plan["finished"] = False
+    return held
+
+
+def leaving_text(held):
+    eps = [h["what"] for h in held if h["what"] != "the movie"]
+    return ("Leaving the channels first" + (f" ({short_list(eps)})" if eps else "")
+            + ": deleted once no channel has it planned (up to 3 days)")
+
+
 def plan_movie(rule, has_file, views, now, settings, playing=False):
     """True when the movie's file should be deleted now."""
     if not has_file or playing:
@@ -168,6 +214,8 @@ class Manager:
         self.arr = {k: Arr(app, port, arr_host, arr_config_dir) for k, (app, port) in ARR.items()}
         self.queue_dir = os.environ.get("TRANSCODE_QUEUE_DIR", "/transcode-queue")
         self.on_show_gone = None    # called with [tvdb ids] of shows Cleanup finished (Seasons forgets them)
+        self.in_use = None          # () -> Plex keys a channel can still play (app.py: channels.in_use)
+        self._leaving = (None, set())
         self.lock = threading.Lock()      # the state file
         self.running = threading.Lock()   # one pass at a time
 
@@ -181,7 +229,18 @@ class Manager:
         data["settings"] = {**DEFAULTS, **data.get("settings", {})}
         data.setdefault("rules", {})     # plex rating key -> rule
         data.setdefault("log", [])       # {at, title, text, done}
+        data.setdefault("leaving", [])   # {keys, title, what, since}: held until off the channels
         return data
+
+    def leaving_keys(self):
+        """Plex keys of everything leaving the channels (for playlists.leaving)."""
+        try:
+            mtime = os.path.getmtime(self.file)
+        except OSError:
+            return set()
+        if self._leaving[0] != mtime:
+            self._leaving = (mtime, {k for x in self.load()["leaving"] for k in x["keys"]})
+        return self._leaving[1]
 
     def save(self, data):
         data["log"] = data["log"][-LOG_KEEP:]
@@ -195,6 +254,7 @@ class Manager:
         rules = sorted(data["rules"].values(), key=lambda r: (r["kind"], r["title"].lower()))
         return {"settings": data["settings"], "limits": LIMITS, "preview": self.preview,
                 "rules": rules, "log": data["log"][-80:][::-1], "last_run": data.get("last_run"),
+                "leaving": data["leaving"],
                 "last_error": data.get("last_error")}
 
     def save_settings(self, new):
@@ -385,6 +445,14 @@ class Manager:
         self.plex(f"/library/metadata/{key}", method="DELETE")
         self.forget(folder)
 
+    def leaf_keys(self, show_key):
+        """{(season, episode): {its Plex rating key and guid}} of a show in Plex."""
+        out = {}
+        for e in self.plex(f"/library/metadata/{show_key}/allLeaves").get("Metadata") or []:
+            out.setdefault((e.get("parentIndex") or 0, e.get("index") or 0), set()).update(
+                k for k in (e.get("ratingKey"), e.get("guid")) if k)
+        return out
+
     @staticmethod
     def folder_of(item):
         loc = (item.get("Location") or [{}])[0].get("path")
@@ -416,6 +484,14 @@ class Manager:
                     if u["id"] not in hist:
                         hist[u["id"]] = self.history(u["id"], skip)
             playing_shows, playing_movies = self.playing()
+            busy = set()
+            if self.in_use:
+                try:
+                    busy = self.in_use()
+                except Exception as e:  # noqa: BLE001 - nothing a channel might play is deleted
+                    busy = EVERYTHING
+                    error = f"Couldn't read Tunarr's channels, so nothing was deleted: {type(e).__name__}: {e}"
+            data["busy"], data["leaving_now"] = busy, []
             arr_cache = {}
             for key, rule in list(data["rules"].items()):
                 try:
@@ -432,10 +508,18 @@ class Manager:
                                                                "text": "Gone from Plex: rule removed"})
                 except Exception as e:  # noqa: BLE001 - one title's trouble doesn't stop the rest
                     rule["status"] = f"Couldn't check: {type(e).__name__}: {e}"
+            data["looped"] = True
         except Exception as e:  # noqa: BLE001
             error = f"{type(e).__name__}: {e}"
+        before = {k for x in data["leaving"] for k in x["keys"]}
+        leaving = data["leaving"]
+        if act and data.get("looped"):
+            since = {tuple(sorted(x["keys"])): x.get("since") for x in data["leaving"]}
+            leaving = [dict(x, since=since.get(tuple(sorted(x["keys"]))) or now) for x in data["leaving_now"]]
+        after = {k for x in leaving for k in x["keys"]}
         with self.lock:
             fresh = self.load()
+            fresh["leaving"] = leaving
             # keep rules changed or removed on the page meanwhile; take this pass's results
             for key, rule in data["rules"].items():
                 if key in fresh["rules"] and fresh["rules"][key].get("set_at") == rule.get("set_at"):
@@ -451,7 +535,8 @@ class Manager:
                 self.on_show_gone(data["gone_shows"])
             except Exception as e:  # noqa: BLE001
                 error = error or f"Seasons couldn't forget the deleted shows: {e}"
-        return {"deleted": deleted, "error": error, "acted": act}
+        return {"deleted": deleted, "error": error, "acted": act, "leaving": len(leaving),
+                "leaving_changed": before != after}
 
     def _one(self, data, rule, hist, names, now, settings, act, arr_cache, playing_eps, playing_movie):
         """Check one rule; delete what's due. Returns (files deleted, status line)."""
@@ -461,11 +546,19 @@ class Manager:
         item = self.plex_item(rule["key"])
         ids = {g["id"].split("://")[0]: g["id"].split("://")[1] for g in item.get("Guid") or []}
         log = data.setdefault("new_log", [])
-        def say(text):
-            # "would" repeats every hour: note it once
-            if not act and any(x["title"] == rule["title"] and x["text"] == text for x in data["log"]):
+        busy = data.get("busy", set())
+
+        def say(text, once=False):
+            # "would" repeats every hour, and a hold every night: note it once
+            if (once or not act) and any(x["title"] == rule["title"] and x["text"] == text for x in data["log"]):
                 return
             log.append({"at": now, "title": rule["title"], "text": text, "done": act})
+
+        def leaving(held):
+            for h in held:
+                data.setdefault("leaving_now", []).append({**h, "title": rule["title"], "rule": rule["key"]})
+            if held:
+                say(leaving_text(held), once=True)
         if rule["kind"] == "show":
             series = next((s for s in self._all(arr, "series", arr_cache)
                            if str(s.get("tvdbId")) == ids.get("tvdb")), None)
@@ -476,6 +569,11 @@ class Manager:
                         for e in arr.call("GET", f"episode?seriesId={series['id']}")]
             watched = {u["id"]: hist.get(u["id"], ({}, {}))[0].get(rule["key"], {}) for u in rule.get("users") or []}
             plan = plan_show(rule, episodes, watched, now, settings, playing_eps)
+            held = []
+            if plan["files"]:
+                leaves = self.leaf_keys(rule["key"])
+                held = hold_back(plan, episodes, lambda e: leaves.get((e["season"], e["number"]), set()), busy)
+                leaving(held)
             if plan["files"]:
                 labels = sorted(sum(plan["files"].values(), []))
                 if act:
@@ -507,6 +605,8 @@ class Manager:
                 + (f"; {held} watched, deleted after the wait" if held else "")
             if not act and plan["files"]:
                 status += f"; would delete {len(plan['files'])} file{'s' if len(plan['files']) != 1 else ''} now"
+            if held:
+                status += f"; {len(held)} leaving the channels first"
             return (len(plan["files"]) if act else 0), status
         movie = next((m for m in self._all(arr, "movie", arr_cache) if str(m.get("tmdbId")) == ids.get("tmdb")), None)
         if not movie:
@@ -515,6 +615,9 @@ class Manager:
             views = {u["id"]: hist.get(u["id"], ({}, {}))[1].get(rule["key"]) for u in rule.get("users") or []}
             views = {u: v for u, v in views.items() if v}
             if plan_movie(rule, has, views, now, settings, playing_movie):
+                if on_channels({rule["key"], item.get("guid")}, busy):
+                    leaving([{"keys": sorted(k for k in {rule["key"], item.get("guid")} if k), "what": "the movie"}])
+                    return 0, "Leaving the channels first: deleted once no channel has it planned"
                 if act:
                     self.plex_delete(rule["key"], self.folder_of(item))
                     self.rescan(item)
@@ -526,6 +629,9 @@ class Manager:
         views = {u["id"]: hist.get(u["id"], ({}, {}))[1].get(rule["key"]) for u in rule.get("users") or []}
         views = {u: v for u, v in views.items() if v}
         if plan_movie(rule, bool(mf), views, now, settings, playing_movie):
+            if on_channels({rule["key"], item.get("guid")}, busy):
+                leaving([{"keys": sorted(k for k in {rule["key"], item.get("guid")} if k), "what": "the movie"}])
+                return 0, "Leaving the channels first: deleted once no channel has it planned"
             if act:
                 arr.call("DELETE", f"moviefile/{mf['id']}")
                 arr.call("PUT", "movie/editor", {"movieIds": [movie["id"]], "monitored": False})
@@ -543,11 +649,16 @@ class Manager:
         Plex's episodes, deleted through Plex one by one."""
         leaves = self.plex(f"/library/metadata/{rule['key']}/allLeaves").get("Metadata") or []
         episodes = [{"id": e["ratingKey"], "season": e.get("parentIndex") or 0, "number": e.get("index") or 0,
-                     "file": e["ratingKey"] if e.get("Media") else None,
+                     "file": e["ratingKey"] if e.get("Media") else None, "guid": e.get("guid"),
                      "folder": os.path.dirname(e["Media"][0]["Part"][0]["file"]) if e.get("Media") else None}
                     for e in leaves]
         watched = {u["id"]: hist.get(u["id"], ({}, {}))[0].get(rule["key"], {}) for u in rule.get("users") or []}
         plan = plan_show(rule, episodes, watched, now, settings, playing_eps)
+        held = hold_back(plan, episodes, lambda e: {e["id"], e.get("guid")}, data.get("busy", set()))
+        for h in held:
+            data.setdefault("leaving_now", []).append({**h, "title": rule["title"], "rule": rule["key"]})
+        if held:
+            say(leaving_text(held), once=True)
         if plan["files"]:
             labels = [x for v in plan["files"].values() for x in v]
             if act:
@@ -569,6 +680,8 @@ class Manager:
             + (f"; {wait}" if wait else "")
         if not act and plan["files"]:
             status += f"; would delete {len(plan['files'])} now"
+        if held:
+            status += f"; {len(held)} leaving the channels first"
         return (len(plan["files"]) if act else 0), status
 
     @staticmethod
