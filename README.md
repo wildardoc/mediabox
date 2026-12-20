@@ -370,7 +370,8 @@ Every 5 minutes (`REPAIR_EVERY`) the app looks 15 minutes ahead on every channel
 program's file is gone, it takes the program out of that channel's playlists, has Tunarr copy them
 again, and rebuilds the channel just as the program is due. If it's already on air, the rebuild
 happens straight away. The show before it plays to the end, and the guide is right again once the
-TV apps reload it. Each repair is noted in the channel jobs log.
+TV apps reload it. Each repair is noted in the channel jobs log. At most 3 channels are rebuilt in
+one pass: more than that looks like Plex missing files rather than deletions, so they're only noted.
 
 Each title on the page says which channels play it, and the rule form warns that what's deleted
 leaves those channels too. A channel source with nothing left in Plex is flagged on the Activity
