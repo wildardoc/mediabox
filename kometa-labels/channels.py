@@ -862,21 +862,20 @@ def recopy(call, titles, log=print):
 
 def program_keys(p):
     """Plex keys of one Tunarr program: its rating key and its plex:// guid
-    (the guid stays when a converted file gets a new rating key)."""
+    (the guid stays when a converted file gets a new rating key). Only the
+    program's own: an episode also carries its show's and season's, which
+    have no file and must not count."""
+    while isinstance(p, dict) and "identifiers" not in p and "externalId" not in p \
+            and isinstance(p.get("program"), dict):
+        p = p["program"]
+    if not isinstance(p, dict):
+        return set()
     out = set()
-
-    def walk(x):
-        if not isinstance(x, dict):
-            return
-        if x.get("sourceType") == "plex" and x.get("externalId"):
-            out.add(str(x["externalId"]))
-        for i in x.get("identifiers") or []:
-            if i.get("type") in ("plex", "plex-guid") and i.get("id"):
-                out.add(str(i["id"]))
-        for v in x.values():
-            if isinstance(v, dict):
-                walk(v)
-    walk(p)
+    if p.get("sourceType") == "plex" and p.get("externalId"):
+        out.add(str(p["externalId"]))
+    for i in p.get("identifiers") or []:
+        if i.get("type") in ("plex", "plex-guid") and i.get("id"):
+            out.add(str(i["id"]))
     return out
 
 

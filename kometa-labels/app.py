@@ -1973,6 +1973,7 @@ def channel_use():
 # deletions never need this (they leave the channels first).
 REPAIR_EVERY = int(os.environ.get("REPAIR_EVERY", "300"))
 REPAIR_AHEAD = 3 * REPAIR_EVERY       # seconds ahead a gone file is looked for
+REPAIR_MAX = 3                         # channels rebuilt in one pass at most: more means something else is wrong
 _missing = {}                          # Plex rating key -> when found gone (kept out of playlists a day)
 _repairs = {}                          # Tunarr channel id -> waiting Timer
 _repair_failed = {}                    # Tunarr channel id -> when its rebuild last failed
@@ -1994,14 +1995,15 @@ playlists.leaving = leaving_keys
 
 
 def gone_files(rating_keys):
-    """The rating keys Plex no longer has, or whose file is gone."""
+    """The rating keys of movies and episodes Plex no longer has, or whose
+    every file is gone (anything without files of its own isn't one)."""
     keys, out = sorted(set(rating_keys)), set()
     for i in range(0, len(keys), 50):
         part = keys[i:i + 50]
         got = CLEANUP.plex(f"/library/metadata/{','.join(part)}?checkFiles=1").get("Metadata") or []
-        ok = {str(m["ratingKey"]) for m in got
-              if any(p.get("exists", True) for md in m.get("Media") or [] for p in md.get("Part") or [])}
-        out |= set(part) - ok
+        have = {str(m["ratingKey"]): [p.get("exists", True) for md in m.get("Media") or [] for p in md.get("Part") or []]
+                for m in got}
+        out |= {k for k in part if k not in have or (have[k] and not any(have[k]))}
     return out
 
 
@@ -2030,6 +2032,10 @@ def repair_pass(now=None):
         if not lost:
             continue
         hit = [it for it in soon if it["keys"] & lost]
+        if len(found) >= REPAIR_MAX:
+            jobs_note(f"! Channel {ch['number']}: {', '.join(sorted({it['title'] for it in hit}))} looks deleted too, "
+                      f"but {REPAIR_MAX} channels are already being repaired: left for now (is Plex missing files?)")
+            continue
         _missing.update({k: time.time() for k in lost})
         what = ", ".join(sorted({it["title"] for it in hit}))
         at = min(it["start"] for it in hit)

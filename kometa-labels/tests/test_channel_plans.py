@@ -59,5 +59,16 @@ class Planned(unittest.TestCase):
         self.assertEqual(keys, {"12", "13", "14", "plex://episode/b", "plex://episode/c", "plex://episode/d"})
 
 
+class ProgramKeys(unittest.TestCase):
+    def test_an_episode_counts_only_its_own_keys_not_its_show_or_season(self):
+        # An episode carries its show's and season's keys too; they have no file
+        # of their own, so counting them made every episode look deleted.
+        ep = prog("e", "5", "plex://episode/e", "E")
+        ep["program"]["show"] = {"sourceType": "plex", "externalId": "1", "identifiers": [{"type": "plex", "id": "1"}]}
+        ep["program"]["season"] = {"sourceType": "plex", "externalId": "2"}
+        self.assertEqual(channels.program_keys(ep), {"5", "plex://episode/e"})
+        self.assertEqual(channels.program_keys({"type": "custom", "program": ep}), {"5", "plex://episode/e"})
+
+
 if __name__ == "__main__":
     unittest.main()
