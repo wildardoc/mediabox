@@ -65,14 +65,6 @@ class Timing(unittest.TestCase):
         self.assertEqual(onair.plan_end(live), datetime.datetime(2026, 12, 26, 4, 20))
         self.assertIsNone(onair.plan_end(None))
 
-    def test_misaligned(self):
-        def at(h, m):
-            return {"startTime": int(datetime.datetime(2026, 12, 17, h, m).timestamp() * 1000)}
-        self.assertTrue(onair.misaligned(at(14, 19), 4 * 60 + 15))
-        self.assertFalse(onair.misaligned(at(4, 40), 4 * 60 + 15))
-        self.assertFalse(onair.misaligned(at(3, 50), 4 * 60 + 15))
-        self.assertFalse(onair.misaligned(None, 255))
-
 
 if __name__ == '__main__':
     unittest.main()

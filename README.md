@@ -225,7 +225,8 @@ by hand: the app overwrites changes made in Tunarr.
   planned, and the TV apps cache that guide on their own schedule. So every 10 minutes the app fills
   the On Air playlists with the holiday of the next day Tunarr will add (where its plan ends now);
   a holiday change is loaded about three days early and airs on its date, and no guide goes stale.
-  The channel adds its days at about 04:15 (the app rebuilds it once at 04:15 if that has drifted).
+  The switch airs at the time of day the channel adds its days, so it can run up to a day late
+  (Tunarr moves that time a little each day); it never airs early.
   Don't edit the On Air playlists in Plex: the app undoes it. A calendar whose sets differ in layout
   is rebuilt at 04:15 on the day instead. To keep it on all year, add a set such as
   "Everyday", 01-01 to 12-31, which then mixes in alongside the others. A list appears in the picker

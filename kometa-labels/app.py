@@ -1756,23 +1756,12 @@ def _run_jobs(now, recopy_all=False):
             update_plex()
         if not switched:
             log("Seasons: no channel to switch today")
-        # Calendar channels: play today's dates (unchanged ones are left alone).
-        # One playing On Air (onair.py) is rebuilt only to move the time of
-        # day it adds its days to now, so holiday changes air on their dates.
+        # Calendar channels: play today's dates (unchanged ones are left alone;
+        # one playing On Air, see onair.py, is never rebuilt here)
         cal = [c["number"] for c in defs if c.get("calendar")]
         if cal:
             try:
-                live = tunarr("GET", "/api/channels") or []
-                off = []
-                for c in defs:
-                    lv = next((x for x in live if c.get("id") and x["id"] == c["id"]), None)
-                    if c["number"] in cal and onair.shape(c) and not PREVIEW and onair.misaligned(lv, h * 60 + m):
-                        off.append(c["number"])
-                rest = [n for n in cal if n not in off]
-                results = (apply_channels(only=rest)["channels"] if rest else []) + \
-                          (apply_channels(only=off, force=True)["channels"] if off else [])
-                for n in off:
-                    log(f"Calendar {n}: moved its daily top-up to {SEASON_TIME}")
+                results = apply_channels(only=cal)["channels"]
                 for r in results:
                     what = ("hidden: none of its dates is today" if r.get("off") else
                             f"now playing {r['programs']} programs" if r.get("programs") else "no change")

@@ -98,22 +98,3 @@ def plan_end(live):
     if not live or not live.get("startTime") or not live.get("duration"):
         return None
     return datetime.datetime.fromtimestamp((live["startTime"] + live["duration"]) / 1000)
-
-
-def start_minutes(live):
-    """Time of day (minutes) the channel's plan started: Tunarr adds each day
-    at about this time."""
-    if not live or not live.get("startTime"):
-        return None
-    t = datetime.datetime.fromtimestamp(live["startTime"] / 1000)
-    return t.hour * 60 + t.minute
-
-
-def misaligned(live, at, slack=45):
-    """True when the channel adds its days far from `at` (minutes after
-    midnight), so a holiday change would air hours off its date."""
-    m = start_minutes(live)
-    if m is None:
-        return False
-    d = abs(m - at) % 1440
-    return min(d, 1440 - d) > slack
