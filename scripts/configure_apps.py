@@ -88,7 +88,8 @@ PLEX_PREFS = {
 BY_HAND = [
     "Plex: sign in, create the libraries (TV Shows /data/tv, Movies /data/movies, Music /data/music)",
     "Plex antenna (optional): claim it and set up the HDHomeRun (INSTALL_MANUAL.md, 'Plex antenna')",
-    "Sonarr/Radarr: quality profiles that stop at 1080p (cutoff WEB 1080p / HDTV-1080p, 4K ranked below 1080p)",
+    "Sonarr/Radarr: the 'Any' profile takes every quality and upgrades up to WEB 1080p (4K ranked below 1080p; "
+    "Radarr: no CAM/TELESYNC/TELECINE/WORKPRINT); make it Seerr's default and monitored collections' profile",
     "Prowlarr: add your indexers (they sync to Sonarr/Radarr/Lidarr)",
     "NZBGet (optional): your Usenet server",
     "Bazarr: language profile 'English' (+ forced, no 'exclude if matching audio'), providers, scores",
@@ -416,7 +417,8 @@ def configure_seerr(run, ip):
         def add(app=app, port=port, ver=ver, root=root, key=key, prevent=prevent):
             arr = Api(f'http://{ip}:{port}/api/{ver}', {'X-Api-Key': key})
             profiles = arr.call('GET', '/qualityprofile')
-            profile = next((p for p in profiles if p.get('upgradeAllowed')), profiles[0])
+            profile = next((p for p in profiles if p['name'] == 'Any' and p.get('upgradeAllowed')),
+                           next((p for p in profiles if p.get('upgradeAllowed')), profiles[0]))
             api.call('POST', f'/settings/{app}', {
                 'name': app.title(), 'hostname': ip, 'port': port, 'apiKey': key, 'useSsl': False,
                 'baseUrl': '', 'activeProfileId': profile['id'], 'activeProfileName': profile['name'],

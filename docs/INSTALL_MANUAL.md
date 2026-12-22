@@ -118,7 +118,7 @@ the app's own setting before Mediabox changes it.
 | Media Management → Unmonitor deleted episodes/movies | On | **Off** | installer | Removal relies on it. Repairs turn monitoring back on themselves |
 | Media Management → Delete empty folders | On | **Off** | installer | |
 | Root folder | `/tv` / `/movies` | none | installer | |
-| Quality profiles | Nothing above 1080p. Upgrades stop at 1080p; 4K and remuxes rank below 1080p | allow 4K | **by hand** | The converter scales 4K down anyway; grabbing 4K wastes time and space |
+| Quality profiles | "Any": every quality, upgrades up to WEB 1080p; 4K and remuxes rank below 1080p. Radarr's leaves out CAM, TELESYNC, TELECINE and WORKPRINT. It's Seerr's default and the profile monitored collections add with | allow 4K | **by hand** | The converter scales 4K down anyway; grabbing 4K wastes time and space. Theater copies get replaced anyway, so they're not worth grabbing |
 | Indexers | From Prowlarr | none | installer (Prowlarr sync) | |
 
 ### Lidarr (8686)
