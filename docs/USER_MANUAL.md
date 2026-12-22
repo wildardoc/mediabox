@@ -125,7 +125,7 @@ alone, so they never undo each other.
 |---|---|---|---|
 | **Download** (Seasons) | Something monitored is missing, or a Seasons rule asks for a season | Searches for it; the file is converted and recorded | Only fetches what's **monitored**. Turns on a whole season only if nothing of it was ever kept |
 | **Repair** (conversion queue, audio repair) | A file is wrong: no English audio, an unconvertible format, stereo-only surround | Deletes the bad file, blocklists that release, searches again, updates the cache | **Stays monitored**, even if the app tried to unmonitor it |
-| **Upgrade** (Seasons, Sonarr) | Sonarr says an episode is below its profile's cutoff | Paces Sonarr's own upgrade search; Sonarr imports the better copy over the old | Only monitored episodes on profiles that allow upgrades |
+| **Upgrade** (Seasons, Sonarr and Radarr) | Sonarr or Radarr says an episode or movie is below its profile's cutoff | Paces their own upgrade searches, one season or one movie at a time; the better copy is imported over the old | Only monitored episodes and movies on profiles that allow upgrades |
 | **Removal** (Cleanup) | A Cleanup rule is due | Deletes the files, removes the cache entry (then the empty cache file and folder) | **Unmonitored**, so it isn't fetched again |
 
 The rules that keep them apart:

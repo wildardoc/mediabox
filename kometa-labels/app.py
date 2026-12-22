@@ -2125,7 +2125,9 @@ def _seasons_forever():
             if r.get("error"):
                 print(f"Seasons check failed: {r['error']}", flush=True)
             elif r.get("started"):
-                print(f"Seasons: fetching {r['started']['title']} season {r['started']['season']}", flush=True)
+                st = r["started"]
+                print(f"Seasons: {'upgrading' if st.get('kind') == 'upgrade' else 'fetching'} {st['title']}"
+                      + ("" if st.get("app") == "radarr" else f" season {st['season']}"), flush=True)
         except Exception as e:  # noqa: BLE001
             print(f"Seasons check failed: {type(e).__name__}: {e}", flush=True)
         # while a season is being fetched, look every 2 minutes: a search that found nothing frees the slot

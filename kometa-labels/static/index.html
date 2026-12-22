@@ -2383,7 +2383,7 @@ function drawSeasons() {
   const d = ss, s = d.settings;
   const mode = d.preview ? `<span class="pill wait">Test copy: only notes what it would fetch</span>`
     : s.on ? `<span class="pill on">On: checks every 10 minutes</span>` : `<span class="pill wait">Off: only notes what it would fetch</span>`;
-  const now = d.inflight ? `${d.inflight.kind === "upgrade" ? "Upgrading" : "Fetching"} <b>${esc(d.inflight.title)}</b> ${d.inflight.season ? `season ${esc(d.inflight.season)}` : "specials"} (${esc(d.inflight.why)}), since ${when(d.inflight.started)}.`
+  const now = d.inflight ? `${d.inflight.kind === "upgrade" ? "Upgrading" : "Fetching"} <b>${esc(d.inflight.title)}</b> ${d.inflight.app === "radarr" ? "" : d.inflight.season ? `season ${esc(d.inflight.season)}` : "specials"} (${esc(d.inflight.why)}), since ${when(d.inflight.started)}.`
     : d.gate ? esc(d.gate) + "." : "Ready for the next season.";
   $("ssState").innerHTML = `<div class="bar">${mode}<span class="muted">${now}</span><button id="ssNow">Check now</button></div>` +
     (d.last_error ? `<div class="err"><b>The last check failed:</b> ${esc(d.last_error)}</div>` : "");

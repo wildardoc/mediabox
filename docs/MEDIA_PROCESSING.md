@@ -230,17 +230,19 @@ when `status` shows nothing pending.
 An upgrade is a better copy of something you already have. Sonarr/Radarr decide what's
 "better" from each item's **quality profile**; Mediabox only paces the searching.
 
-- **Ceiling: 1080p.** Profiles stop at 1080p (cutoff WEB 1080p / HDTV-1080p) and rank 4K and
-  remuxes below it. Anything above 1080p is scaled down by the converter anyway.
-- **TV (Seasons, in Plex Channel Creator):** with "upgrade" on (default), Seasons reads
-  Sonarr's *cutoff unmet* list (monitored episodes below their profile's cutoff, on profiles
-  that allow upgrades) and searches **one season of one show at a time**, earliest season
-  first, shows taking turns, after every download job (priority: first seasons → next seasons
-  → gaps → fill-ins → **upgrades**). It starts the next one only when the conversion queue has
-  fewer than `max_waiting` (10) normal jobs waiting. A season that turns up nothing is tried
-  again after 1, 2, 4, 8 weeks, at most every 3 months.
-- **Movies:** Radarr upgrades from new releases in its RSS feed. Bigger upgrade sweeps are run
-  as one-off jobs when asked for.
+- **Ceiling: 1080p.** Everything is on the "Any" profile: every quality, upgrades up to WEB
+  1080p, 4K and remuxes ranked below it (Radarr's leaves out theater copies). Anything above
+  1080p is scaled down by the converter anyway.
+- **Paced searches (Seasons, in Plex Channel Creator), TV and movies alike:** with "upgrade"
+  on (default), Seasons reads Sonarr's and Radarr's *cutoff unmet* lists (monitored episodes
+  and movies below their profile's cutoff, on profiles that allow upgrades) and searches
+  **one season of one show, or one movie, at a time**, earliest season first, shows and movies
+  taking turns, after every download job (priority: first seasons → next seasons → gaps →
+  fill-ins → **upgrades**). It starts the next one only when the conversion queue has fewer
+  than `max_waiting` (10) normal jobs waiting and Sonarr and Radarr together have no more than
+  `max_downloads` items downloading. Something that turns up nothing is tried again after 1,
+  2, 4, 8 weeks, at most every 3 months.
+- **Between those,** Sonarr and Radarr also upgrade from new releases in their RSS feeds.
 - **To keep something as it is:** unmonitor it, or give it a profile without upgrades.
 - The replacement arrives as a normal download and is converted like one; the app deletes the
   old file.

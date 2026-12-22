@@ -398,11 +398,12 @@ can have:
   season that are named for a holiday or were shown Dec 15–Jan 6. Other specials are left alone.
 - **Fill in missing seasons when the server is quiet:** the show's missing seasons, one at a time,
   earliest first. Not with a delete rule (it would bring back what Cleanup deletes).
-- **Upgrades (one switch, normally on):** when there's nothing else to fetch, Sonarr's own upgrade
-  search is run for what Sonarr says needs it ("cutoff unmet": monitored episodes below their quality
-  profile's cutoff, on profiles that allow upgrades), a season at a time, earliest first, taking turns
-  between shows. Sonarr alone only upgrades from new releases in its feed, and its "Search All" would
-  queue every episode at once. To keep a show as it is, unmonitor it in Sonarr or give it a profile
+- **Upgrades (one switch, normally on), TV and movies:** when there's nothing else to fetch,
+  Sonarr's and Radarr's own upgrade searches are run for what they say needs it ("cutoff unmet":
+  monitored episodes and movies below their quality profile's cutoff, on profiles that allow
+  upgrades), a show's season or one movie at a time, earliest season first, shows and movies taking
+  turns. On their own they only upgrade from new releases in their feeds, and "Search All" would
+  queue everything at once. To keep a show or movie as it is, unmonitor it or give it a profile
   without upgrades. The **Low quality** list shows what's waiting. A season with no better copy is
   tried again after a week, then less often.
 

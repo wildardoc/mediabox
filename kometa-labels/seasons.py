@@ -14,14 +14,16 @@ series a show gets one season more than its people need:
   fill    (a switch per show) when the server is quiet, fetch the show's
           missing seasons one at a time, earliest first. Not with a delete
           rule: it would bring back what Cleanup deletes.
-  upgrade (one switch for everything, on by default) Sonarr decides what
-          needs upgrading: its "cutoff unmet" list (monitored episodes below
-          their quality profile's cutoff), for profiles that allow upgrades.
-          This only paces Sonarr's own search: a season at a time, earliest
-          first, taking turns between shows, last in line. (Sonarr alone only
-          upgrades from new releases in its feed, and "Search All" would queue
-          every episode at once.) To keep a show as it is, change it in
-          Sonarr: unmonitor it or give it a profile without upgrades.
+  upgrade (one switch for everything, on by default) Sonarr and Radarr decide
+          what needs upgrading: their "cutoff unmet" lists (monitored episodes
+          and movies below their quality profile's cutoff), for profiles that
+          allow upgrades. This only paces their own searches: a show's season
+          at a time (earliest first) or one movie at a time, taking turns
+          between shows and movies, last in line. (On their own they only
+          upgrade from new releases in their feeds, and "Search All" would
+          queue everything at once.) To keep a show or movie as it is, change
+          it in Sonarr/Radarr: unmonitor it or give it a profile without
+          upgrades.
 
 Every show Sonarr adds from now on starts like this: "ahead" on, its people
 the ones who asked for it in Seerr, only its first season monitored. (Seerr's
@@ -231,6 +233,34 @@ def plan_upgrades(cutoff, series, upgradable, tried, misses, turns, now):
     return sorted(first.values(), key=lambda w: (w["turn"], w["title"].lower()))
 
 
+def movie_key(tmdb):
+    """tried/misses/upgraded key of a movie (shows use their tvdb id)."""
+    return f"tmdb:{tmdb}"
+
+
+def plan_movie_upgrades(cutoff, upgradable, tried, misses, turns, now):
+    """Upgrade wishes from Radarr's cutoff-unmet movies (monitored, a profile
+    that allows upgrades, not tried too recently), whose turn it is first."""
+    out = []
+    for m in cutoff:
+        if not m.get("monitored") or not m.get("hasFile") or m.get("qualityProfileId") not in upgradable:
+            continue
+        key = movie_key(m.get("tmdbId"))
+        if now - (tried.get(key) or {}).get("u", 0) < retry_after((misses.get(key) or {}).get("u", 1)):
+            continue
+        out.append({"season": None, "kind": "upgrade", "app": "radarr", "why": "a better copy of the movie",
+                    "monitor": False, "missing": 1, "specials": [], "episodes": False, "movie_id": m["id"],
+                    "tvdb": key, "title": m["title"], "turn": turns.get(key, 0)})
+    return sorted(out, key=lambda w: (w["turn"], w["title"].lower()))
+
+
+def label(cur):
+    """What an in-flight fetch or upgrade is, for the page: "Season 2", "The movie"."""
+    if cur.get("app") == "radarr":
+        return "The movie"
+    return "Specials" if cur["season"] == 0 else f"Season {cur['season']}"
+
+
 def first_monitoring(table, now, asked=()):
     """For a newly added show: the one season to keep monitored, the first
     season asked for in Seerr that has aired (else the first monitored one),
@@ -262,11 +292,13 @@ class Manager:
     def __init__(self, config_dir, cleanup_mgr, sonarr, queue_dir, seerr_url, seerr_config, preview=False):
         self.file = os.path.join(config_dir, "seasons.json")
         self.cleanup, self.sonarr, self.queue_dir = cleanup_mgr, sonarr, queue_dir
+        self.radarr = (getattr(cleanup_mgr, "arr", None) or {}).get("movie")    # movie upgrades
         self.seerr_url, self.seerr_config, self.preview = (seerr_url or "").rstrip("/"), seerr_config, preview
         self.lock = threading.Lock()
         self.running = threading.Lock()
         self._req = {"at": 0, "data": {}, "seasons": {}}
         self._queue = None      # Sonarr's queue, read once a pass
+        self._mqueue = None     # Radarr's
 
     # -- state
     def load(self):
@@ -278,8 +310,8 @@ class Manager:
         data["settings"] = {**DEFAULTS, **data.get("settings", {})}
         data.setdefault("since", time.time())   # shows Sonarr adds after this start staggered
         data.setdefault("shows", {})            # tvdb id -> {title, ahead, fill, people, set_at, status}
-        data.setdefault("upgraded", {})         # tvdb id -> when its last upgrade search started (taking turns)
-        data.setdefault("tried", {})            # tvdb id -> {season (or "u<season>" for upgrades): when}
+        data.setdefault("upgraded", {})         # tvdb id (or "tmdb:<id>" for a movie) -> when its last upgrade search started
+        data.setdefault("tried", {})            # tvdb id -> {season (or "u<season>" for upgrades): when}; "tmdb:<id>" -> {"u": when}
         data.setdefault("misses", {})           # tvdb id -> {season: fruitless tries in a row}
         data.setdefault("inflight", None)
         data.setdefault("log", [])
@@ -482,6 +514,31 @@ class Manager:
         return [e["id"] for e in eps if e["id"] in want and e.get("hasFile")
                 and (e.get("episodeFile") or {}).get("qualityCutoffNotMet")]
 
+    def movies_downloading(self):
+        """Radarr's queue items still downloading."""
+        if not self.radarr:
+            return []
+        if self._mqueue is None:
+            recs = (self.radarr.call("GET", "queue?pageSize=1000") or {}).get("records") or []
+            self._mqueue = [r for r in recs if (r.get("status") or "").lower() in ACTIVE]
+        return self._mqueue
+
+    def movie_cutoff_unmet(self):
+        """Radarr's monitored movies below their profile's cutoff, and the
+        profiles that allow upgrades."""
+        if not self.radarr:
+            return [], set()
+        ok = {p["id"] for p in self.radarr.call("GET", "qualityprofile") or [] if p.get("upgradeAllowed")}
+        recs = (self.radarr.call("GET", "wanted/cutoff?pageSize=100000&monitored=true") or {}).get("records") or []
+        return recs, ok
+
+    def movie_still_low(self, movie_id):
+        try:
+            m = self.radarr.call("GET", f"movie/{movie_id}") or {}
+        except Exception:  # noqa: BLE001 - deleted meanwhile: nothing left to upgrade
+            return False
+        return bool(m.get("hasFile") and (m.get("movieFile") or {}).get("qualityCutoffNotMet"))
+
     def monitor(self, series_id, seasons, on, new_items=None):
         s = self.sonarr.call("GET", f"series/{series_id}")
         for x in s["seasons"]:
@@ -504,7 +561,7 @@ class Manager:
             self.running.release()
 
     def _run(self, now):
-        self._queue = None
+        self._queue = self._mqueue = None
         data = self.load()
         act = data["settings"]["on"] and not self.preview
         log = []
@@ -525,6 +582,10 @@ class Manager:
                 by_id = {s["id"]: s for s in series.values()}
                 wanted = plan_upgrades(self.cutoff_unmet(by_id), by_id, self.upgradable_profiles(),
                                        data["tried"], data["misses"], data["upgraded"], now)
+                recs, ok = self.movie_cutoff_unmet()
+                wanted = sorted(wanted + plan_movie_upgrades(recs, ok, data["tried"], data["misses"],
+                                                             data["upgraded"], now),
+                                key=lambda w: (w["turn"], w["title"].lower()))
             if wanted and not data["inflight"] and not data["gate"]:
                 started = self._start(data, series, wanted[0], now, act, say)
         except Exception as e:  # noqa: BLE001
@@ -578,26 +639,34 @@ class Manager:
         cur = data["inflight"]
         if not cur:
             return
-        s = series.get(cur["tvdb"])
-        if not s:
-            data["inflight"] = None
-            return
         upgrade = cur.get("kind") == "upgrade"
-        if upgrade:
-            missing = self.still_low(s["id"], cur.get("upgrade", []))
+        if cur.get("app") == "radarr":
+            if not self.radarr:
+                data["inflight"] = None
+                return
+            missing = [cur["movie_id"]] if self.movie_still_low(cur["movie_id"]) else []
+            busy = any(r.get("movieId") == cur["movie_id"] for r in self.movies_downloading())
+            searched = self._searches_done(cur.get("commands") or [], self.radarr)
         else:
-            t = season_table(self.episodes(s["id"]), now).get(cur["season"], {})
-            missing = (t.get("missing_monitored") or []) + [i for i in t.get("extra_monitored") or [] if i in cur.get("specials", [])]
-        busy = any(r.get("seriesId") == s["id"] for r in self.downloading())
-        searched = self._searches_done(cur.get("commands") or [])
-        label = "Specials" if cur["season"] == 0 else f"Season {cur['season']}"
+            s = series.get(cur["tvdb"])
+            if not s:
+                data["inflight"] = None
+                return
+            if upgrade:
+                missing = self.still_low(s["id"], cur.get("upgrade", []))
+            else:
+                t = season_table(self.episodes(s["id"]), now).get(cur["season"], {})
+                missing = (t.get("missing_monitored") or []) + [i for i in t.get("extra_monitored") or [] if i in cur.get("specials", [])]
+            busy = any(r.get("seriesId") == s["id"] for r in self.downloading())
+            searched = self._searches_done(cur.get("commands") or [])
+        label = globals()["label"](cur)
         none_found = (f"{label}: no better copies found" if upgrade else f"{label}: nothing found")
         some_left = (f"{label}: {cur.get('missing', 0) - len(missing)} upgraded, "
                      f"{len(missing)} without a better copy" if upgrade
                      else f"{label}: {len(missing)} episode(s) not found")
         done = None
         if not missing:
-            done = f"{label}: " + ("all upgraded" if upgrade else "downloaded")
+            done = f"{label}: " + (("upgraded" if cur.get("app") == "radarr" else "all upgraded") if upgrade else "downloaded")
         elif not busy and searched and now - cur["started"] > 120:
             done = none_found if len(missing) >= cur.get("missing", 0) else some_left
         elif now - cur["started"] > GIVE_UP:
@@ -606,7 +675,7 @@ class Manager:
         elif not busy and now - cur["started"] > SETTLE:
             done = none_found if len(missing) >= cur.get("missing", 0) else some_left
         if done:
-            key = tried_key(cur.get("kind"), cur["season"])
+            key = "u" if cur.get("app") == "radarr" else tried_key(cur.get("kind"), cur["season"])
             miss = data["misses"].setdefault(cur["tvdb"], {})
             if missing:
                 data["tried"].setdefault(cur["tvdb"], {})[key] = now
@@ -684,17 +753,29 @@ class Manager:
     def _gate(self, data):
         """Why nothing can start now, or None."""
         if data["inflight"]:
-            return f"Waiting for {data['inflight']['title']} season {data['inflight']['season']} to download"
+            cur = data["inflight"]
+            what = cur["title"] if cur.get("app") == "radarr" else f"{cur['title']} season {cur['season']}"
+            return f"Waiting for {what} to download"
         n = self.waiting_jobs()
         if n >= data["settings"]["max_waiting"]:
             return f"Waiting: {n} conversions in the queue (starts below {data['settings']['max_waiting']})"
-        d = self.downloading()
+        d = self.downloading() + self.movies_downloading()
         if len(d) > data["settings"]["max_downloads"]:
-            return (f"Waiting: Sonarr is downloading {len(d)} episode(s)"
+            return (f"Waiting: Sonarr/Radarr are downloading {len(d)} item(s)"
                     + (f" (starts at {data['settings']['max_downloads']} or fewer)" if data["settings"]["max_downloads"] else ""))
         return None
 
     def _start(self, data, series, w, now, act, say):
+        if w.get("app") == "radarr":
+            say(w["title"], f"{'Searching' if act else 'Would search'} for {w['why']} (below the quality cutoff)")
+            if not act:
+                return None
+            data["upgraded"][w["tvdb"]] = now
+            c = self.radarr.call("POST", "command", {"name": "MoviesSearch", "movieIds": [w["movie_id"]]})
+            data["inflight"] = {"tvdb": w["tvdb"], "title": w["title"], "season": None, "started": now,
+                                "missing": 1, "why": w["why"], "specials": [], "kind": "upgrade", "app": "radarr",
+                                "movie_id": w["movie_id"], "commands": [c["id"]] if c and c.get("id") else []}
+            return data["inflight"]
         if w["kind"] == "upgrade":
             verb = "Searching" if act else "Would search"
             say(w["title"], f"{verb} for {w['why']} ({w['missing']} episode(s) below the quality cutoff)")
@@ -729,13 +810,13 @@ class Manager:
                             "commands": [c["id"] for c in commands if c and c.get("id")]}
         return data["inflight"]
 
-    def _searches_done(self, ids):
-        """Have Sonarr's searches for the season finished (whatever they found)?"""
+    def _searches_done(self, ids, arr=None):
+        """Have Sonarr's (or arr's) searches finished (whatever they found)?"""
         if not ids:
             return False
         for i in ids:
             try:
-                c = self.sonarr.call("GET", f"command/{i}") or {}
+                c = (arr or self.sonarr).call("GET", f"command/{i}") or {}
             except Exception:  # noqa: BLE001 - Sonarr forgets old commands: treat as finished
                 continue
             if c.get("status") in ("queued", "started"):

@@ -157,6 +157,69 @@ class UpgradeTest(unittest.TestCase):
         self.assertEqual(w[0]["season"], 1)
 
 
+class MovieUpgradeTest(unittest.TestCase):
+    """Movies join the same upgrade queue: Radarr's cutoff list, one movie at a time."""
+
+    def recs(self):
+        m = lambda i, tmdb, title, prof=1, mon=True, file=True: {
+            "id": i, "tmdbId": tmdb, "title": title, "qualityProfileId": prof, "monitored": mon, "hasFile": file}
+        return [m(1, 11, "Frozen"), m(2, 22, "Annie"), m(3, 33, "Kept", prof=4), m(4, 44, "Off", mon=False),
+                m(5, 55, "No File", file=False)]
+
+    def test_radarr_decides_profile_and_monitoring(self):
+        w = seasons.plan_movie_upgrades(self.recs(), {1}, {}, {}, {}, NOW)
+        self.assertEqual([(x["title"], x["movie_id"], x["app"]) for x in w],
+                         [("Annie", 2, "radarr"), ("Frozen", 1, "radarr")])
+
+    def test_movies_take_turns_and_wait_after_a_miss(self):
+        w = seasons.plan_movie_upgrades(self.recs(), {1}, {}, {}, {"tmdb:22": NOW - 60}, NOW)
+        self.assertEqual(w[0]["title"], "Frozen")
+        w = seasons.plan_movie_upgrades(self.recs(), {1}, {"tmdb:11": {"u": NOW - 60}}, {}, {}, NOW)
+        self.assertEqual([x["title"] for x in w], ["Annie"])
+
+    def test_a_movie_upgrade_runs_and_finishes(self):
+        import tempfile
+
+        class Arr:
+            def __init__(self):
+                self.calls, self.low = [], True
+
+            def call(self, method, path, body=None):
+                self.calls.append((method, path, body))
+                if path == "command":
+                    return {"id": 9}
+                if path.startswith("command/"):
+                    return {"status": "completed"}
+                if path.startswith("movie/"):
+                    return {"hasFile": True, "movieFile": {"qualityCutoffNotMet": self.low}}
+                if path.startswith("queue"):
+                    return {"records": []}
+                if path == "qualityprofile":
+                    return [{"id": 1, "upgradeAllowed": True}]
+                if path.startswith("wanted/cutoff"):
+                    return {"records": [{"id": 1, "tmdbId": 11, "title": "Frozen", "qualityProfileId": 1,
+                                         "monitored": True, "hasFile": True}]}
+                return []
+
+        radarr = Arr()
+        d = tempfile.mkdtemp()
+        m = seasons.Manager(d, type("C", (), {"arr": {"movie": radarr}})(), None, d, "", d)
+        with m.lock:
+            data = m.load()
+        said = []
+        recs, ok = m.movie_cutoff_unmet()
+        w = seasons.plan_movie_upgrades(recs, ok, {}, {}, {}, NOW)
+        m._start(data, {}, w[0], NOW, True, lambda t, x: said.append(x))
+        self.assertIn(("POST", "command", {"name": "MoviesSearch", "movieIds": [1]}), radarr.calls)
+        self.assertEqual(data["inflight"]["app"], "radarr")
+        self.assertEqual(m._gate(data), "Waiting for Frozen to download")
+        radarr.low = False                      # the better copy arrived
+        m._check_inflight(data, {}, NOW + 300, True, lambda t, x: said.append(x))
+        self.assertIsNone(data["inflight"])
+        self.assertEqual(said[-1], "The movie: upgraded")
+        self.assertEqual(data["tried"]["tmdb:11"]["u"], NOW + 300)
+
+
 class ForgetTest(unittest.TestCase):
     def test_deleted_show_loses_its_settings(self):
         import tempfile
