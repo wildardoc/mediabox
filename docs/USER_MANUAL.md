@@ -176,6 +176,9 @@ in the next few days. The app catches that: just before such a program is due, i
 channel without it, so you don't get Tunarr's "technical issues" screen. The guide on the TV
 catches up when the TV app next reloads it.
 
+A rebuild never sends a show back to its first episode: shows that play in order carry on from
+the episode the channel was on.
+
 ## 6. Everyday tasks
 
 ### Request something

@@ -559,18 +559,105 @@ def update_channel(t, live, name, number, logo, hidden, log=print):
     return changed
 
 
-def apply_schedule(t, channel_id, schedule):
-    # Tunarr carries each slot's position over when a schedule is edited
-    # (a changed order would keep its old place), so start clean
+def timed_lineup(channel, programming, now_ms):
+    """(start, end, item) for each lineup item still to finish airing. A plan
+    that ran out loops from its start, and then all of it can play."""
+    lineup, offs = programming.get("lineup") or [], programming.get("startTimeOffsets") or []
+    start = channel.get("startTime") or 0
+    total = offs[-1] + lineup[-1]["duration"] if lineup and len(offs) == len(lineup) else 0
+    loop = (now_ms - start) // total * total if total and now_ms >= start + total else 0
+    for i, it in enumerate(lineup):
+        if not it.get("id") or i >= len(offs):
+            continue
+        s = start + loop + offs[i]
+        e = s + it["duration"]
+        if e <= now_ms and not loop:
+            continue
+        yield s, e, it
+
+
+def resume_points(channel, programming, schedule, now_ms):
+    """{custom show id: program ids in the order they're due} for every slot
+    that plays its show in order, from the episode on now (unless it's all
+    but over). A rebuild starts those shows here instead of at episode 1."""
+    in_order = {s["customShowId"] for s in schedule.get("slots") or []
+                if s.get("customShowId") and s.get("order") == "next"}
+    due = {}
+    for s, e, it in timed_lineup(channel, programming, now_ms):
+        if it.get("customShowId") in in_order and e > now_ms + 60_000:
+            due.setdefault(it["customShowId"], []).append(it["id"])
+    return due
+
+
+def rotate(programs, due):
+    """The show's programs starting at the first due one it still has (None:
+    nothing to change)."""
+    ids = [p["id"] for p in programs]
+    first = next((i for i in due if i in ids), None)
+    if first is None or ids.index(first) == 0:
+        return None
+    k = ids.index(first)
+    return programs[k:] + programs[:k]
+
+
+def _put_programs(t, cs, programs):
+    body = {"name": cs["name"], "enableSync": bool(cs.get("syncExternalPlaylistId")),
+            "programs": [{"type": "content", "id": p["id"], "duration": p.get("duration") or 0}
+                         for p in programs]}
+    # Leaving the sync fields out would unlink the show from its playlist
+    for k in ("syncMediaSourceId", "syncMediaSourceType", "syncExternalPlaylistId"):
+        body[k] = cs.get(k)
     try:
-        t.call("DELETE", f"/api/channels/{channel_id}/schedule")
-    except Exception:  # noqa: BLE001 - a fixed lineup has no schedule
+        t.call("PUT", f"/api/custom-shows/{cs['id']}", body)
+    except Exception:  # noqa: BLE001 - the reply fails Tunarr's own schema, the change is made
         pass
-    preview = t.call("POST", f"/api/channels/{channel_id}/schedule-slots", {"schedule": schedule})
-    ids = [i["id"] for i in preview["lineup"] if i.get("id")]
-    t.call("POST", f"/api/channels/{channel_id}/programming", {
-        "type": "random", "programs": ids, "schedule": schedule, "seed": preview["seed"],
-        "discardCount": preview["discardCount"], "rebuildEachCycle": True})
+
+
+def _synced(t, cs_id, wait=60):
+    for _ in range(wait):
+        cs = t.call("GET", f"/api/custom-shows/{cs_id}") or {}
+        if not cs.get("isSyncing"):
+            return cs
+        time.sleep(1)
+    return cs
+
+
+def apply_schedule(t, channel_id, schedule, now_ms=None, log=print):
+    now_ms = now_ms or int(time.time() * 1000)
+    # Where each in-order show is now. Tunarr starts every show at episode 1
+    # on a new schedule, so for the build its list starts at that episode
+    # instead (put back right after; its place is then kept by program id)
+    try:
+        live = t.call("GET", f"/api/channels/{channel_id}") or {}
+        due = resume_points(live, t.call("GET", f"/api/channels/{channel_id}/programming") or {},
+                            schedule, now_ms)
+    except Exception:  # noqa: BLE001 - a new or empty channel has no place to keep
+        due = {}
+    restore = []
+    try:
+        for cs_id, due_ids in due.items():
+            cs = _synced(t, cs_id)
+            programs = t.call("GET", f"/api/custom-shows/{cs_id}/programs") or []
+            turned = rotate(programs, due_ids)
+            if turned:
+                _put_programs(t, cs, turned)
+                restore.append((cs, programs))
+        if restore:
+            log("  keeps its place in " + ", ".join(cs["name"] for cs, _ in restore))
+        # Tunarr carries each slot's position over when a schedule is edited
+        # (a changed order would keep its old place), so start clean
+        try:
+            t.call("DELETE", f"/api/channels/{channel_id}/schedule")
+        except Exception:  # noqa: BLE001 - a fixed lineup has no schedule
+            pass
+        preview = t.call("POST", f"/api/channels/{channel_id}/schedule-slots", {"schedule": schedule})
+        ids = [i["id"] for i in preview["lineup"] if i.get("id")]
+        t.call("POST", f"/api/channels/{channel_id}/programming", {
+            "type": "random", "programs": ids, "schedule": schedule, "seed": preview["seed"],
+            "discardCount": preview["discardCount"], "rebuildEachCycle": True})
+    finally:
+        for cs, programs in restore:
+            _put_programs(t, cs, programs)
     return len(ids)
 
 
@@ -636,7 +723,7 @@ def apply_channels(call, defs, applied, test_prefix="", only=None, force=False, 
             else:
                 if on_air and onair.shape(orig):
                     on_air(orig, "now")
-                r["programs"] = apply_schedule(t, live["id"], schedule)
+                r["programs"] = apply_schedule(t, live["id"], schedule, log=log)
                 applied[live["id"]] = signature
                 if on_air and onair.shape(orig):
                     on_air(orig, "ahead")
@@ -892,20 +979,10 @@ def planned(call, now_ms, below=TEST_FIRST):
         if c["number"] >= below:
             continue
         d = call("GET", f"/api/channels/{c['id']}/programming") or {}
-        lineup, offs = d.get("lineup") or [], d.get("startTimeOffsets") or []
+        lineup = d.get("lineup") or []
         progs = d.get("programs") or {}
-        start = c.get("startTime") or 0
-        total = offs[-1] + lineup[-1]["duration"] if lineup and len(offs) == len(lineup) else 0
-        # A plan that ran out loops from its start: then all of it can play
-        loop = (now_ms - start) // total * total if total and now_ms >= start + total else 0
         items = []
-        for i, it in enumerate(lineup):
-            if not it.get("id") or i >= len(offs):
-                continue
-            s = start + loop + offs[i]
-            e = s + it["duration"]
-            if e <= now_ms and not loop:
-                continue
+        for s, e, it in timed_lineup(c, d, now_ms):
             p = progs.get(it["id"]) or it
             items.append({"start": s, "end": e, "keys": program_keys(p),
                           "title": (p.get("program") or {}).get("title") or p.get("title") or "?"})

@@ -373,6 +373,12 @@ happens straight away. The show before it plays to the end, and the guide is rig
 TV apps reload it. Each repair is noted in the channel jobs log. At most 3 channels are rebuilt in
 one pass: more than that looks like Plex missing files rather than deletions, so they're only noted.
 
+**A rebuild keeps each show's place.** Tunarr starts every in-order show at episode 1 on a new
+schedule, so before any rebuild (a repair, an edit, Apply) the app turns each in-order show's
+Tunarr list to start at the episode the channel is on, builds, and turns the list back. The
+channel then carries on from there instead of rerunning the early seasons. Shuffled shows aren't
+affected. A source listed twice on one channel is used once.
+
 Each title on the page says which channels play it, and the rule form warns that what's deleted
 leaves those channels too. A channel source with nothing left in Plex is flagged on the Activity
 page and in the jobs log; remove it from the channel or get the title back.
