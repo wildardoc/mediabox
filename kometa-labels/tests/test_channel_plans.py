@@ -72,3 +72,17 @@ class ProgramKeys(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class DuplicateSourceTest(unittest.TestCase):
+    def test_same_show_twice_gets_one_slot(self):
+        class T:
+            def custom_show(self, title, name, sync=False, log=print):
+                return "cs-" + title, 10
+        ch = {"name": "Capers", "sources": [{"type": "show", "show": "The A-Team"},
+                                            {"type": "show", "show": "Leverage"},
+                                            {"type": "show", "show": "The A-Team"}]}
+        said = []
+        schedule, _ = channels.build_schedule(ch, T(), log=said.append)
+        self.assertEqual(len(schedule["slots"]), 2)
+        self.assertTrue(any("twice" in s for s in said))

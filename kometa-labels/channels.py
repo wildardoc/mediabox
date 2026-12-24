@@ -451,6 +451,10 @@ def build_schedule(ch, t, prefix="", log=print):
         if not count:
             log(f"  ! {title} is empty - left out")
             continue
+        # The same show twice would play each episode twice
+        if any(x["customShowId"] == cid for x in slots):
+            log(f"  ! {title} is listed twice - used once")
+            continue
         order = src.get("order") or ch.get("order") or "next"
         if order not in ORDERS:
             raise ValueError(f"{ch['name']}: unknown order “{order}”")
