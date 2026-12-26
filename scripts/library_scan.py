@@ -38,6 +38,10 @@ SOURCE = 'library-scan'
 MIN_AGE = 3600          # leave files alone for an hour after they change
 # Reasons that mean the cache must be refreshed, not that the file is wrong
 STALE = {'no_fingerprint', 'no_cache', 'not_in_cache', 'cache_outdated'}
+# Files that play badly on the TV channels go first: 10-bit H.264 (High 10)
+# is passed on by Tunarr as is, and TV decoders show grey blocks and odd
+# colours for a few seconds at a time
+FIRST = {'10bit_needs_conversion', 'hdr_needs_tonemapping', 'not_h264_codec'}
 
 
 def library_dirs():
@@ -141,15 +145,25 @@ def main():
     skipped = collections.Counter()
     queued = []
     errors = []
-    for directory in args.dirs or library_dirs():
-        for path in media_files(directory):
-            counts['files'] += 1
+    dirs = args.dirs or library_dirs()
+    # Queuing: a first round for the files that play badly, then the rest
+    rounds = [True, False] if args.enqueue else [False]
+    for first_round in rounds:
+        for path in (p for d in dirs for p in media_files(d)):
+            if len(queued) >= room > 0:
+                break
+            if first_round or not args.enqueue:
+                counts['files'] += 1
             reasons, error = check(db, path)
             if error:
-                errors.append((path, error))
+                if first_round or not args.enqueue:
+                    errors.append((path, error))
                 continue
             if not reasons:
-                counts['ok'] += 1
+                if first_round or not args.enqueue:
+                    counts['ok'] += 1
+                continue
+            if first_round != bool(FIRST.intersection(reasons)) and args.enqueue:
                 continue
             counts['needs work'] += 1
             reasons_seen.update(reasons)
@@ -166,10 +180,6 @@ def main():
             if status == 'queued':
                 queued.append(path)
                 print(f"queued {tq.to_rel(path)} ({', '.join(reasons)})")
-                if len(queued) >= room:
-                    break
-        if args.enqueue and len(queued) >= room:
-            break
 
     if args.enqueue:
         print(f"queued {len(queued)} file(s); checked {counts['files']}"

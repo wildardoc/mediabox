@@ -119,7 +119,7 @@ There are two shared queues on the media share, worked by services on several ma
 |---|---|---|---|
 | **New download** | Sonarr/Radarr/Lidarr import a file and run `/scripts/import.sh` (Connect → Custom Script) | normal | With `TRANSCODE_QUEUE=true` (the setting here) import.sh only queues the job; the workers convert |
 | **Upgrade or repair download** | Same path: the replacement is an ordinary import | normal | |
-| **Library scan** | `library_scan.py --enqueue 20`, cron every 30 min | **low** | Keeps up to 20 library jobs waiting; movies first, then TV. Skips files changed in the last hour, locked, queued, running or failed |
+| **Library scan** | `library_scan.py --enqueue 20`, cron every 30 min | **low** | Keeps up to 20 library jobs waiting. Files that play badly on the TV channels go first (10-bit, HDR, not H.264: Tunarr passes 10-bit H.264 on as is and TVs show grey blocks), then the rest, movies first, then TV. Skips files changed in the last hour, locked, queued, running or failed |
 | **Subtitle scan** | `subtitle_worker.py scan --enqueue 30`, cron at :15 and :45 | | Newest files first |
 | **Audio repair** | `audio_repair.py run`, cron 1:00 AM | | Doesn't use the queue itself: it triggers re-downloads, which arrive as new downloads |
 
