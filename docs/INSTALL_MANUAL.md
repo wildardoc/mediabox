@@ -188,6 +188,10 @@ A second Plex server for the HDHomeRun antenna, because Plex ties a guide to its
   `PLEX_TOKEN`; otherwise by hand.
 - Stream mode **HLS** (normal). The direct modes break Plex Live TV at program changes.
 - Hardware acceleration only if the GPU can encode. media's can't, so leave it off.
+- Settings → FFmpeg → transcode config: video bitrate **4000 kbps**, buffer 8000 (set by the
+  installer). Every channel is re-encoded on the way to the TV, and the 2000 default is soft.
+  Its "8-bit" setting is ignored by the current engine, so 10-bit files reach the TV as 10-bit
+  (grey blocks); the converter and library scan keep the library 8-bit instead.
 - Settings → Sources → library scan schedule: **daily at 4:30 AM** (set by the installer).
   Tunarr's default is every 6 hours, and each scan freezes its server for seconds at a time, which
   makes live channels jump mid-show. Don't turn it off: when Plex Channel Creator has Tunarr

@@ -473,6 +473,9 @@ def configure_deluge(run):
             capture_output=True, timeout=90, check=True))
 
 
+TUNARR_BITRATE = 4000
+
+
 def configure_tunarr(run, ip, token):
     api = Api(f'http://{ip}:8001/api')
     if not api.up('/media-sources', tries=6):
@@ -497,6 +500,17 @@ def configure_tunarr(run, ip, token):
     else:
         run.change('tunarr', "library scan daily at 4:30 AM (not every 6 hours)",
                    lambda: api.call('PUT', '/settings/media-source', {'scanSchedule': want}))
+    # Every channel is re-encoded on the way to the TV; Tunarr's 2000 kbps
+    # default is soft next to ~5000 kbps files. 4000 costs little more CPU
+    for tc in api.call('GET', '/transcode_configs') or []:
+        if not tc.get('isDefault'):
+            continue
+        if (tc.get('videoBitRate') or 0) >= TUNARR_BITRATE:
+            run.fine('tunarr', f"channels encoded at {tc['videoBitRate']} kbps")
+        else:
+            body = dict(tc, videoBitRate=TUNARR_BITRATE, videoBufferSize=TUNARR_BITRATE * 2)
+            run.change('tunarr', f"encode channels at {TUNARR_BITRATE} kbps (was {tc.get('videoBitRate')})",
+                       lambda body=body: api.call('PUT', f"/transcode_configs/{body['id']}", body))
 
 
 STEPS = ['sonarr', 'radarr', 'lidarr', 'prowlarr', 'deluge', 'seerr', 'plex', 'tunarr']
