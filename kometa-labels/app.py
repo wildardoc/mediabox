@@ -52,6 +52,7 @@ from plexapi.server import PlexServer
 import channels
 import cleanup
 import deleted
+import follow
 import seasons
 import downloads
 import music
@@ -2156,6 +2157,75 @@ def _deleted_forever():
         time.sleep(DELETED_EVERY)
 
 
+FOLLOW = follow.Follower(CONFIG, CLEANUP.arr["show"], preview=PREVIEW)
+FOLLOW_LOOK = int(os.environ.get("FOLLOW_LOOK", "21600"))   # how often to see if a check is due
+
+
+def follow_join(now=None):
+    """A show Follow added joins every channel that plays the show it
+    follows, once Plex has it. Gives up after 60 days."""
+    now = now or time.time()
+    for j in FOLLOW.joins():
+        if now - (j.get("at") or now) > 60 * 86400:
+            FOLLOW.joined(j["tvdb"], f"{j['title']} never reached Plex; not added to a channel")
+            continue
+        try:
+            hit = plex().library.section(TV).search(guid=f"tvdb://{j['tvdb']}") or []
+        except Exception:  # noqa: BLE001
+            hit = []
+        if not hit:
+            try:
+                hit = [s for s in plex().library.section(TV).all()
+                       if any(g.id == f"tvdb://{j['tvdb']}" for g in getattr(s, "guids", []) or [])]
+            except Exception:  # noqa: BLE001
+                continue
+        if not hit:
+            continue
+        title = hit[0].title
+        state = load_state()
+        joined = []
+        for ch in state["channels"]:
+            shows = [x for x in ch.get("sources") or [] if x.get("type") == "show"]
+            if not any(follow.of_name(x.get("show") or "", j["follow"]) for x in shows):
+                continue
+            if any(x.get("show") == title for x in shows):
+                continue
+            changed = dict(ch, sources=list(ch["sources"]) + [{"type": "show", "show": title}])
+            changed.pop("pending", None)
+            try:
+                save_channel(changed, ch["number"])
+                apply_channels(only=[ch["number"]])
+                joined.append(f"{ch['number']} {ch['name']}")
+            except Exception as e:  # noqa: BLE001
+                jobs_note(f"! Follow: adding {title} to channel {ch['number']} failed: {type(e).__name__}: {e}")
+        FOLLOW.joined(j["tvdb"], f"{title} is in Plex" + (f"; added to channel {', '.join(joined)}" if joined else
+                                                          "; no channel plays " + j["follow"]))
+        if joined:
+            jobs_note(f"Follow: {title} added to channel {', '.join(joined)}")
+
+
+def _follow_forever():
+    time.sleep(300)
+    while True:
+        try:
+            if FOLLOW.due():
+                r = FOLLOW.run()
+                if r.get("added"):
+                    print(f"Follow: added {', '.join(a['title'] for a in r['added'])}", flush=True)
+                if r.get("error"):
+                    print(f"Follow check: {r['error']}", flush=True)
+            if not PREVIEW:
+                follow_join()
+        except Exception as e:  # noqa: BLE001
+            print(f"Follow check failed: {type(e).__name__}: {e}", flush=True)
+        time.sleep(FOLLOW_LOOK)
+
+
+def follow_run():
+    FOLLOW.run()
+    return FOLLOW.view()
+
+
 def seasons_run():
     result = SEASONS.run()
     return {**SEASONS.view(), "result": result}
@@ -2298,7 +2368,7 @@ def run_status():
 
 # What the test copy may do: change its own record, and make playlists in
 # Plex whose titles start with TEST_PREFIX (and delete them again)
-PREVIEW_ALLOWED = {"/api/channels/import", "/api/channels/playlists/build", "/api/channels/playlists/delete-test",
+PREVIEW_ALLOWED = {"/api/follow/settings", "/api/follow/run", "/api/follow/dismiss", "/api/channels/import", "/api/channels/playlists/build", "/api/channels/playlists/delete-test",
                    "/api/channels/apply", "/api/channels/plex", "/api/channels/jobs/run",
                    "/api/channels/save", "/api/channels/apply-one", "/api/channels/delete", "/api/channels/logo",
                    "/api/channels/contents", "/api/downloads/settings", "/api/downloads/run",
@@ -2377,6 +2447,7 @@ class Handler(BaseHTTPRequestHandler):
             "/api/seasons": SEASONS.view,
             "/api/deleted": DELETED.view,
             "/api/seasons/shows": SEASONS.shows_list,
+            "/api/follow": FOLLOW.view,
         }
         if path in routes:
             return self.handle_safely(routes[path])
@@ -2430,6 +2501,10 @@ class Handler(BaseHTTPRequestHandler):
                                                           body.get("imdb"), body.get("title"), body.get("year"),
                                                           body.get("deleted_files", True)),
             "/api/deleted/sweep": DELETED.sweep,
+            "/api/follow/settings": lambda: FOLLOW.save_settings(body.get("settings") or {}),
+            "/api/follow/run": follow_run,
+            "/api/follow/add": lambda: FOLLOW.add_found(int(body.get("tvdb"))),
+            "/api/follow/dismiss": lambda: FOLLOW.dismiss(int(body.get("tvdb"))),
         }
         path = urlparse(self.path).path
         if PREVIEW and path in routes and path not in PREVIEW_ALLOWED:
@@ -2459,6 +2534,7 @@ def main():
     threading.Thread(target=_seasons_forever, daemon=True).start()
     threading.Thread(target=_deleted_forever, daemon=True).start()
     threading.Thread(target=_repair_forever, daemon=True).start()
+    threading.Thread(target=_follow_forever, daemon=True).start()
     threading.Thread(target=_lists_forever, daemon=True).start()
     print(f"Plex Channel Creator on port {PORT}{' (PREVIEW: changes nothing)' if PREVIEW else ''}", flush=True)
     ThreadingHTTPServer(("0.0.0.0", PORT), Handler).serve_forever()

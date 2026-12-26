@@ -383,6 +383,28 @@ Each title on the page says which channels play it, and the rule form warns that
 leaves those channels too. A channel source with nothing left in Plex is flagged on the Activity
 page and in the jobs log; remove it from the channel or get the title back.
 
+### **New listings of followed shows (Plex Channel Creator's Follow page)**
+
+A relaunched show can get a new listing on TheTVDB (Doctor Who's 2023 "Season 1" became
+"Doctor Who (2023)", separate from "Doctor Who (2005)"), and Sonarr only follows the listings it has.
+Follow searches Sonarr once a week for each followed name (Doctor Who, Star Trek and NCIS to start;
+edit the list on the page) and adds a new listing that:
+
+- wasn't there at the name's first check (that check only notes what exists, so nothing old is
+  ever added);
+- is the show itself: titled exactly the name or the name and a year ("Doctor Who (2027)"). With
+  **Add new spin-offs too** chosen, "<name>: …" counts as well. The default is the show only;
+- comes from a TV network one of your copies comes from. YouTube, podcasts and listings with no
+  network never count, which keeps out fan films and audio dramas.
+
+It's added monitored and searched for, with the quality profile and root folder of your newest copy
+of the show. Once Plex has it, it joins every channel that plays the show, and the channel is
+rebuilt. Other new listings under a name that have a network (a spin-off, or the show on another
+network) are listed under **Found, not added** to add or ignore. State: `kometa/follow.json`. The
+test copy only reports what it would add.
+
+Since new Star Trek series are titled "Star Trek: …", they count as spin-offs here.
+
 ### **Downloading a season at a time (Plex Channel Creator's Seasons page)**
 Big blocks of episodes back up the conversion queue, so shows can be fetched a season at a time.
 The Seasons page lists every show in Sonarr (**Set up**, **Missing seasons**, **All shows**) with

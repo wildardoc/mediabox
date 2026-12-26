@@ -441,7 +441,8 @@ tr.dl-err td { background: #2c2020; }
     <li><button class="plain" data-key="downloads:" onclick="go('downloads:')">Downloads</button></li>
     <li><button class="plain" data-key="music:" onclick="go('music:')">Music</button></li>
     <li><button class="plain" data-key="cleanup:" onclick="go('cleanup:')">Cleanup</button></li>
-    <li><button class="plain" data-key="seasons:" onclick="go('seasons:')">Seasons</button></li></ul>
+    <li><button class="plain" data-key="seasons:" onclick="go('seasons:')">Seasons</button></li>
+    <li><button class="plain" data-key="follow:" onclick="go('follow:')">Follow</button></li></ul>
   <div class="rail-foot" id="railFoot"></div>
 </nav>
 
@@ -513,6 +514,22 @@ tr.dl-err td { background: #2c2020; }
   <form id="clForm" class="dl-form" autocomplete="off"></form>
   <h2>What it did</h2>
   <div id="clLog"></div>
+</section>
+
+<section id="followView" hidden>
+  <h1>Follow</h1>
+  <p class="muted">Catches a show's new listing. When a show is relaunched it can get a new listing in Sonarr
+    (Doctor Who's 2023 "Season 1"), and Sonarr only follows the listings it has. Once a week each name below is
+    searched for. A new listing of the show itself, such as "Doctor Who (2027)", from a TV network your copies
+    come from, is added and fetched, then joins the channels that play the show once it's in Plex. Listings that
+    already exist are never added, and fan films, audio dramas and YouTube shorts never count.</p>
+  <div id="fwState"></div>
+  <h2>Followed shows</h2>
+  <form id="fwForm" autocomplete="off"></form>
+  <h2>Found, not added</h2>
+  <div id="fwFound"></div>
+  <h2>What it did</h2>
+  <div id="fwLog"></div>
 </section>
 
 <section id="seasView" hidden>
@@ -794,9 +811,9 @@ function select(value) {
   if (type === "channel") {
     const c = liveOf(+name);
     current = {type, number: +name, name: c ? c.name : name};
-  } else if (["rotation", "activity", "downloads", "music", "cleanup", "seasons", "new"].includes(type)) {
+  } else if (["rotation", "activity", "downloads", "music", "cleanup", "seasons", "follow", "new"].includes(type)) {
     current = {type, name: {rotation: "Holiday rotation", activity: "Activity", downloads: "Downloads", music: "Music", cleanup: "Cleanup",
-                            seasons: "Seasons",
+                            seasons: "Seasons", follow: "Follow",
                             new: "New channel"}[type], info: {}};
   } else {
     const info = type === "list" ? overview.lists.find(l => l.name === name)
@@ -827,8 +844,8 @@ async function showCurrent() {
   const c = current;
   const view = c.type === "channel" || c.type === "new" ? "chanView" : c.type === "activity" ? "activityView"
     : c.type === "downloads" ? "downloadsView" : c.type === "music" ? "musicView" : c.type === "cleanup" ? "cleanView"
-    : c.type === "seasons" ? "seasView" : "listView";
-  for (const v of ["chanView", "activityView", "downloadsView", "musicView", "cleanView", "seasView", "listView"]) $(v).hidden = v !== view;
+    : c.type === "seasons" ? "seasView" : c.type === "follow" ? "followView" : "listView";
+  for (const v of ["chanView", "activityView", "downloadsView", "musicView", "cleanView", "seasView", "followView", "listView"]) $(v).hidden = v !== view;
   document.title = `${c.type === "channel" ? c.number + " " : ""}${c.name} · Plex Channel Creator`;
   if (view !== "chanView") { draft = null; dirty = false; renderSavebar(); }
   if (view === "chanView") return showChannel();
@@ -837,6 +854,7 @@ async function showCurrent() {
   if (view === "musicView") return showMusic();
   if (view === "cleanView") return showCleanup();
   if (view === "seasView") return showSeasons();
+  if (view === "followView") return showFollow();
   if (c.type === "rotation") return showRotation();
   $("copyBtn").hidden = false;
   $("title").textContent = c.name;
@@ -2302,6 +2320,60 @@ function editRule(r, isNew, row, chans = [], item = null) {
 }
 
 let ssShows = null, ssFilter = "set";
+let fw = null;
+async function showFollow() {
+  $("fwState").innerHTML = `<p class="muted">Loading…</p>`;
+  fw = await api("/api/follow");
+  drawFollow();
+}
+
+function drawFollow() {
+  const d = fw;
+  const waiting = d.waiting.length ? ` ${esc(d.waiting.join(", "))}: first look still to come (it only notes what exists).` : "";
+  $("fwState").innerHTML = `<div class="bar">${d.preview ? `<span class="pill wait">Test copy: only reports what it would add</span>` : ""}
+      <span class="muted">Checks every ${d.every_days} days. Last check: ${d.last_check ? when(d.last_check) : "not yet"}.${waiting}</span>
+      <button id="fwCheck">Check now</button></div>` +
+    (d.last_error ? `<div class="err"><b>The last check had a problem:</b> ${esc(d.last_error)}</div>` : "") +
+    (d.joins.length ? `<p>Waiting for Plex, then joining their channels: ${d.joins.map(j => `<b>${esc(j.title)}</b>`).join(", ")}</p>` : "");
+  $("fwCheck").onclick = () => guarded(async () => {
+    $("fwCheck").disabled = true;
+    fw = await api("/api/follow/run", {});
+    drawFollow();
+    msg(fw.last_error ? "Checked, with a problem: see above." : "Checked.", fw.last_error ? "err" : "ok");
+  });
+
+  $("fwForm").innerHTML = `
+    <label for="fwNames" style="display:block;margin-bottom:6px">One show per line, as the start of its title in Sonarr</label>
+    <textarea id="fwNames" rows="${Math.max(3, d.follows.length + 1)}" style="width:100%;max-width:28rem">${esc(d.follows.join("\n"))}</textarea>
+    <div class="radios">
+      <label><input type="radio" name="fwSpin" value="0" ${d.settings.spinoffs ? "" : "checked"}> Add the new show only (“Doctor Who (2027)”)</label>
+      <label><input type="radio" name="fwSpin" value="1" ${d.settings.spinoffs ? "checked" : ""}> Add new spin-offs too (“NCIS: …” from CBS or Paramount+)</label>
+    </div>
+    <div class="bar"><button class="primary" type="submit">Save</button>
+      <span class="muted">A name added here is looked at first, so only listings that appear after that are added.</span></div>`;
+  $("fwForm").onsubmit = e => {
+    e.preventDefault();
+    const follows = $("fwNames").value.split("\n").map(x => x.trim()).filter(Boolean);
+    const spinoffs = new FormData($("fwForm")).get("fwSpin") === "1";
+    guarded(async () => { fw = await api("/api/follow/settings", {settings: {follows, spinoffs}}); drawFollow(); msg("Saved."); });
+  };
+
+  $("fwFound").innerHTML = !d.found.length ? `<p class="muted">Nothing new that wasn't added.</p>` :
+    `<table><thead><tr><th>Listing</th><th>Network</th><th>First aired</th><th></th></tr></thead><tbody>${d.found.map(f => `
+      <tr><td><b>${esc(f.title)}</b> <span class="muted">${f.kind === "spin-off" ? "spin-off" : "other network"} of ${esc(f.follow)}</span></td>
+        <td>${esc(f.network || "")}</td><td>${esc(f.first_aired || "not yet")}</td>
+        <td><button data-add="${f.tvdb}">Add to Sonarr</button> <button class="plain" data-skip="${f.tvdb}">Ignore</button></td></tr>`).join("")}</tbody></table>`;
+  for (const b of $("fwFound").querySelectorAll("[data-add]")) b.onclick = () => guarded(async () => {
+    fw = await api("/api/follow/add", {tvdb: +b.dataset.add}); drawFollow(); msg("Added to Sonarr.");
+  });
+  for (const b of $("fwFound").querySelectorAll("[data-skip]")) b.onclick = () => guarded(async () => {
+    fw = await api("/api/follow/dismiss", {tvdb: +b.dataset.skip}); drawFollow();
+  });
+
+  $("fwLog").innerHTML = !d.log.length ? `<p class="muted">Nothing yet.</p>` :
+    `<ul>${d.log.map(l => `<li><span class="muted">${when(l.at)}</span> ${esc(l.text)}</li>`).join("")}</ul>`;
+}
+
 async function showSeasons() {
   $("ssState").innerHTML = `<p class="muted">Loading…</p>`;
   $("ssList").innerHTML = `<p class="muted">Loading your shows…</p>`;

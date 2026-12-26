@@ -153,6 +153,14 @@ Shows Seerr adds start with "a season ahead" of whoever asked. One season is fet
 for the whole server, and only while the conversion queue is short (under 10 jobs waiting) and
 few episodes are downloading.
 
+### Follow: new listings of a show
+
+When a show is relaunched it can get a new listing that Sonarr doesn't know about. That's how
+Doctor Who (2023) was missed for a year. The **Follow** page searches Sonarr weekly for Doctor
+Who, Star Trek and NCIS (add others there) and adds a new listing of the show itself from the same
+TV network, such as "Doctor Who (2027)". It then joins the show's channel once it's in Plex.
+Spin-offs are only listed for you to add, unless you choose **Add new spin-offs too**.
+
 ### Cleanup: what gets deleted
 
 Nothing is deleted without a rule. Rules, set per title on the **Cleanup** page:
@@ -269,7 +277,7 @@ to keep more cores free (`CONVERSION_CORES_PER_VIEWER`) or go back to pausing
 | 04:15 | Seasonal channels switch on or off; calendar channels add their next day about now | Plex Channel Creator |
 | Each morning after 04:00 | Discover Mix rebuilt | Plex Channel Creator |
 | 05:00 | Kometa adds holiday labels | Kometa container |
-| Weekly | New music artists | Plex Channel Creator |
+| Weekly | New music artists; Follow looks for new listings of followed shows | Plex Channel Creator |
 | Sunday 02:00 | Log rotation | cron on media |
 | Sunday 04:00 | Media cache tidy-up (entries for files that no longer exist) | cron on media |
 | Hourly | ZFS snapshots (sanoid) | systemd timer |
