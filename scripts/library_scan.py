@@ -38,18 +38,29 @@ SOURCE = 'library-scan'
 MIN_AGE = 3600          # leave files alone for an hour after they change
 # Reasons that mean the cache must be refreshed, not that the file is wrong
 STALE = {'no_fingerprint', 'no_cache', 'not_in_cache', 'cache_outdated'}
-# Files that play badly on the TV channels go first (see goes_first): 10-bit H.264 (High 10)
-# is passed on by Tunarr as is, and TV decoders show grey blocks and odd
-# colours for a few seconds at a time
-FIRST = {'10bit_needs_conversion', 'hdr_needs_tonemapping', 'not_h264_codec'}
+# Repair order (the user's priorities): files that won't play properly, then
+# audio problems, then short picture glitches, then the rest
+TIERS = [
+    # 1. won't play properly
+    {'not_h264_codec', 'not_mp4_container', 'not_aac_codec', 'audio_not_aac', 'hdr_needs_tonemapping'},
+    # 2. audio: no English (the worker listens, then retags it or has the *arr
+    #    app fetch another release), a wrong or missing language tag, no
+    #    dialogue stereo, commentary
+    {'no_english_audio', 'audio_not_english_tagged', 'missing_stereo_track', 'commentary_audio'},
+    # 3. short glitches: 10-bit H.264 (High 10) is passed on by Tunarr as is,
+    #    and TV decoders show grey blocks and odd colours for a few seconds
+    {'10bit_needs_conversion'},
+]
 
 
-def goes_first(reasons):
-    """Plays badly on the channels, or plays in the wrong language (no
-    English audio: the worker listens, then retags it or has the *arr app
-    fetch another release)."""
-    return bool(FIRST.intersection(reasons)) or any(r.startswith('unconvertible (no English audio')
-                                                    for r in reasons)
+def tier(reasons):
+    """1-3 by TIERS, 4 for the rest."""
+    for n, names in enumerate(TIERS, 1):
+        for r in reasons:
+            if r in names or (n == 1 and r.startswith('unconvertible') and 'English audio' not in r) \
+                    or (n == 2 and r.startswith('unconvertible (no English audio')):
+                return n
+    return len(TIERS) + 1
 
 
 def library_dirs():
@@ -154,24 +165,25 @@ def main():
     queued = []
     errors = []
     dirs = args.dirs or library_dirs()
-    # Queuing: a first round for the files that play badly, then the rest
-    rounds = [True, False] if args.enqueue else [False]
-    for first_round in rounds:
+    # Queuing: a round per tier (see TIERS); reporting: one pass
+    rounds = list(range(1, len(TIERS) + 2)) if args.enqueue else [0]
+    for this_tier in rounds:
+        first_round = this_tier in (0, 1)
         for path in (p for d in dirs for p in media_files(d)):
             if len(queued) >= room > 0:
                 break
-            if first_round or not args.enqueue:
+            if first_round:
                 counts['files'] += 1
             reasons, error = check(db, path)
             if error:
-                if first_round or not args.enqueue:
+                if first_round:
                     errors.append((path, error))
                 continue
             if not reasons:
-                if first_round or not args.enqueue:
+                if first_round:
                     counts['ok'] += 1
                 continue
-            if first_round != goes_first(reasons) and args.enqueue:
+            if args.enqueue and tier(reasons) != this_tier:
                 continue
             counts['needs work'] += 1
             reasons_seen.update(reasons)

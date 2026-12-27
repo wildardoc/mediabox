@@ -30,17 +30,21 @@ class FirstRoundTest(unittest.TestCase):
             ls.main()
         return queued
 
-    def test_ten_bit_first(self):
-        files = {'a.mp4': ['audio_not_english_tagged'], 'b.mp4': [], 'c.mp4': ['10bit_needs_conversion'],
-                 'd.mp4': ['not_aac_codec'], 'e.mp4': ['10bit_needs_conversion', 'not_aac_codec']}
-        self.assertEqual(self.run_scan(files, 2), ['c.mp4', 'e.mp4'])
-        self.assertEqual(self.run_scan(files, 3), ['c.mp4', 'e.mp4', 'a.mp4'])
-        self.assertEqual(self.run_scan(files, 10), ['c.mp4', 'e.mp4', 'a.mp4', 'd.mp4'])
+    def test_priority_tiers(self):
+        files = {'subs.mp4': ['non_english_subtitles'],
+                 'tenbit.mp4': ['10bit_needs_conversion'],
+                 'por.mp4': ['unconvertible (no English audio (only: por))'],
+                 'tag.mp4': ['audio_not_english_tagged', 'audio_tracks_not_2ch'],
+                 'fine.mp4': [],
+                 'hevc.mp4': ['not_h264_codec', 'audio_not_aac'],
+                 'dv.mp4': ['unconvertible (Dolby Vision profile 5 with no HDR10/SDR base layer)']}
+        self.assertEqual(self.run_scan(files, 10),
+                         ['hevc.mp4', 'dv.mp4', 'por.mp4', 'tag.mp4', 'tenbit.mp4', 'subs.mp4'])
+        self.assertEqual(self.run_scan(files, 3), ['hevc.mp4', 'dv.mp4', 'por.mp4'])
 
-    def test_no_english_audio_first(self):
-        files = {'a.mp4': ['10bit_needs_conversion'], 'b.mp4': ['non_english_subtitles'],
-                 'c.mp4': ['unconvertible (no English audio (only: por))']}
-        self.assertEqual(self.run_scan(files, 2), ['a.mp4', 'c.mp4'])
+    def test_tier(self):
+        self.assertEqual(ls.tier(['10bit_needs_conversion', 'audio_not_english_tagged']), 2)
+        self.assertEqual(ls.tier(['audio_tracks_not_6_2ch']), 4)
 
 
 if __name__ == '__main__':
