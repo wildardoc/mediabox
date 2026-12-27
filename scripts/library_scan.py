@@ -38,10 +38,18 @@ SOURCE = 'library-scan'
 MIN_AGE = 3600          # leave files alone for an hour after they change
 # Reasons that mean the cache must be refreshed, not that the file is wrong
 STALE = {'no_fingerprint', 'no_cache', 'not_in_cache', 'cache_outdated'}
-# Files that play badly on the TV channels go first: 10-bit H.264 (High 10)
+# Files that play badly on the TV channels go first (see goes_first): 10-bit H.264 (High 10)
 # is passed on by Tunarr as is, and TV decoders show grey blocks and odd
 # colours for a few seconds at a time
 FIRST = {'10bit_needs_conversion', 'hdr_needs_tonemapping', 'not_h264_codec'}
+
+
+def goes_first(reasons):
+    """Plays badly on the channels, or plays in the wrong language (no
+    English audio: the worker listens, then retags it or has the *arr app
+    fetch another release)."""
+    return bool(FIRST.intersection(reasons)) or any(r.startswith('unconvertible (no English audio')
+                                                    for r in reasons)
 
 
 def library_dirs():
@@ -163,7 +171,7 @@ def main():
                 if first_round or not args.enqueue:
                     counts['ok'] += 1
                 continue
-            if first_round != bool(FIRST.intersection(reasons)) and args.enqueue:
+            if first_round != goes_first(reasons) and args.enqueue:
                 continue
             counts['needs work'] += 1
             reasons_seen.update(reasons)

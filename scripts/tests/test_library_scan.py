@@ -37,6 +37,11 @@ class FirstRoundTest(unittest.TestCase):
         self.assertEqual(self.run_scan(files, 3), ['c.mp4', 'e.mp4', 'a.mp4'])
         self.assertEqual(self.run_scan(files, 10), ['c.mp4', 'e.mp4', 'a.mp4', 'd.mp4'])
 
+    def test_no_english_audio_first(self):
+        files = {'a.mp4': ['10bit_needs_conversion'], 'b.mp4': ['non_english_subtitles'],
+                 'c.mp4': ['unconvertible (no English audio (only: por))']}
+        self.assertEqual(self.run_scan(files, 2), ['a.mp4', 'c.mp4'])
+
 
 if __name__ == '__main__':
     unittest.main()
