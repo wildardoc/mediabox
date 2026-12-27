@@ -392,8 +392,9 @@ edit the list on the page) and adds a new listing that:
 
 - wasn't there at the name's first check (that check only notes what exists, so nothing old is
   ever added);
-- is the show itself: titled exactly the name or the name and a year ("Doctor Who (2027)"). With
-  **Add new spin-offs too** chosen, "<name>: …" counts as well. The default is the show only;
+- is the show itself: titled exactly the name or the name and a year ("Doctor Who (2027)"). Each
+  followed show has its own choice: **The new show only** (the default) or **Spin-offs too**, where
+  "<name>: …" counts as well;
 - comes from a TV network one of your copies comes from. YouTube, podcasts and listings with no
   network never count, which keeps out fan films and audio dramas.
 

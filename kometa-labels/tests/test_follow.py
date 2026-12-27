@@ -95,6 +95,28 @@ class RunTest(unittest.TestCase):
         self.assertEqual(self.son.posted, [])
 
     def test_follow_list_edits(self):
-        v = self.f.save_settings({"follows": ["Doctor Who", " doctor who ", "Blue  Bloods", ""], "spinoffs": True})
-        self.assertEqual(v["follows"], ["Doctor Who", "Blue Bloods"])
-        self.assertTrue(v["settings"]["spinoffs"])
+        v = self.f.save_settings({"follows": ["Doctor Who", {"name": " doctor who "},
+                                             {"name": "Blue  Bloods", "spinoffs": True}, ""]})
+        self.assertEqual(v["follows"], [{"name": "Doctor Who", "spinoffs": False},
+                                        {"name": "Blue Bloods", "spinoffs": True}])
+
+    def test_spinoffs_per_show(self):
+        self.f.save_settings({"follows": [{"name": "Doctor Who", "spinoffs": False},
+                                          {"name": "NCIS", "spinoffs": True}]})
+        self.f.run(now=100)
+        self.son.library = JudgeTest.mine + [show(20, "NCIS", "CBS", path="/tv/NCIS", qualityProfileId=7, year=2003)]
+        self.son.found = [show(11, "Doctor Who: Unleashed", "BBC One"), show(21, "NCIS: Tokyo", "CBS")]
+        r = self.f.run(now=200)
+        self.assertEqual([a["title"] for a in r["added"]], ["NCIS: Tokyo"])
+        self.assertEqual([x["title"] for x in self.f.view()["found"]], ["Doctor Who: Unleashed"])
+
+    def test_old_switch_becomes_per_show(self):
+        import json
+        with open(self.f.file) as fh:
+            data = json.load(fh)
+        data["settings"] = {"spinoffs": True}
+        for f in data["follows"]:
+            f.pop("spinoffs", None)
+        with open(self.f.file, "w") as fh:
+            json.dump(data, fh)
+        self.assertEqual(self.f.view()["follows"], [{"name": "Doctor Who", "spinoffs": True}])

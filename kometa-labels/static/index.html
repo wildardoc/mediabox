@@ -412,6 +412,8 @@ tr.dl-err td { background: #2c2020; }
   .rail, .savebar, #toasts, button, td.act, #status, .noprint { display: none !important; }
   table { background: white; } th { background: #eee; color: black; }
 }
+.sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+.fw-table select { min-width: 11rem; }
 </style>
 </head>
 <body>
@@ -2342,20 +2344,38 @@ function drawFollow() {
     msg(fw.last_error ? "Checked, with a problem: see above." : "Checked.", fw.last_error ? "err" : "ok");
   });
 
+  if (!fw.rows) fw.rows = d.follows.map(f => ({...f}));
+  const rows = fw.rows;
   $("fwForm").innerHTML = `
-    <label for="fwNames" style="display:block;margin-bottom:6px">One show per line, as the start of its title in Sonarr</label>
-    <textarea id="fwNames" rows="${Math.max(3, d.follows.length + 1)}" style="width:100%;max-width:28rem">${esc(d.follows.join("\n"))}</textarea>
-    <div class="radios">
-      <label><input type="radio" name="fwSpin" value="0" ${d.settings.spinoffs ? "" : "checked"}> Add the new show only (“Doctor Who (2027)”)</label>
-      <label><input type="radio" name="fwSpin" value="1" ${d.settings.spinoffs ? "checked" : ""}> Add new spin-offs too (“NCIS: …” from CBS or Paramount+)</label>
-    </div>
+    <table class="fw-table"><thead><tr><th scope="col">Show</th><th scope="col">What to add</th><th scope="col"><span class="sr-only">Remove</span></th></tr></thead><tbody>
+    ${rows.map((f, i) => `<tr>
+      <td><b>${esc(f.name)}</b>${d.waiting.includes(f.name) ? ` <span class="muted">first look to come</span>` : ""}</td>
+      <td><select data-i="${i}" aria-label="What to add for ${esc(f.name)}">
+        <option value="0" ${f.spinoffs ? "" : "selected"}>The new show only</option>
+        <option value="1" ${f.spinoffs ? "selected" : ""}>Spin-offs too</option></select></td>
+      <td><button type="button" class="plain" data-rm="${i}">Remove</button></td></tr>`).join("")}
+    ${rows.length ? "" : `<tr><td colspan="3" class="muted">Nothing followed.</td></tr>`}
+    </tbody></table>
+    <div class="bar"><label for="fwNew" class="sr-only">Show to follow</label>
+      <input id="fwNew" placeholder="Show to follow, as its title starts in Sonarr" style="flex:1;min-width:14rem;max-width:24rem">
+      <button type="button" id="fwAdd">Add</button></div>
     <div class="bar"><button class="primary" type="submit">Save</button>
-      <span class="muted">A name added here is looked at first, so only listings that appear after that are added.</span></div>`;
+      <span class="muted">“The new show only” adds a listing like “Doctor Who (2027)”. “Spin-offs too” also adds
+      “NCIS: …” from the show's networks (new Star Trek series are named “Star Trek: …”, so they count as spin-offs).
+      A show added here is looked at first, so only listings that appear after that are added.</span></div>`;
+  for (const sel of $("fwForm").querySelectorAll("select")) sel.onchange = () => { rows[+sel.dataset.i].spinoffs = sel.value === "1"; };
+  for (const b of $("fwForm").querySelectorAll("[data-rm]")) b.onclick = () => { rows.splice(+b.dataset.rm, 1); drawFollow(); };
+  const addRow = () => {
+    const name = $("fwNew").value.trim();
+    if (!name) return;
+    if (!rows.some(r => r.name.toLowerCase() === name.toLowerCase())) rows.push({name, spinoffs: false});
+    drawFollow(); $("fwNew").focus();
+  };
+  $("fwAdd").onclick = addRow;
+  $("fwNew").onkeydown = e => { if (e.key === "Enter") { e.preventDefault(); addRow(); } };
   $("fwForm").onsubmit = e => {
     e.preventDefault();
-    const follows = $("fwNames").value.split("\n").map(x => x.trim()).filter(Boolean);
-    const spinoffs = new FormData($("fwForm")).get("fwSpin") === "1";
-    guarded(async () => { fw = await api("/api/follow/settings", {settings: {follows, spinoffs}}); drawFollow(); msg("Saved."); });
+    guarded(async () => { fw = await api("/api/follow/settings", {settings: {follows: rows}}); drawFollow(); msg("Saved."); });
   };
 
   $("fwFound").innerHTML = !d.found.length ? `<p class="muted">Nothing new that wasn't added.</p>` :

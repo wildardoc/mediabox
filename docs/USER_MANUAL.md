@@ -159,7 +159,8 @@ When a show is relaunched it can get a new listing that Sonarr doesn't know abou
 Doctor Who (2023) was missed for a year. The **Follow** page searches Sonarr weekly for Doctor
 Who, Star Trek and NCIS (add others there) and adds a new listing of the show itself from the same
 TV network, such as "Doctor Who (2027)". It then joins the show's channel once it's in Plex.
-Spin-offs are only listed for you to add, unless you choose **Add new spin-offs too**.
+Spin-offs are only listed for you to add, unless you set that show to **Spin-offs too** (each
+show has its own setting; the default is the new show only).
 
 ### Cleanup: what gets deleted
 

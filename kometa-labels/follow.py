@@ -9,7 +9,8 @@ a new listing that is really the show:
 - it wasn't there when the name was first checked (nothing that already
   exists is ever added; the first check only notes what's there),
 - it's the main show: titled exactly the name, or the name and a year
-  ("Doctor Who (2027)"). With spin-offs on, "<name>: anything" too,
+  ("Doctor Who (2027)"). For a show with spin-offs on (chosen per show),
+  "<name>: anything" too,
 - it comes from a TV network one of your copies of the show comes from
   (Doctor Who: BBC One). YouTube, podcasts and listings with no network
   never count, so fan films and audio dramas stay out.
@@ -88,8 +89,11 @@ class Follower:
                 data = json.load(f)
         except (OSError, ValueError):
             data = {}
-        data.setdefault("settings", {"spinoffs": False})
         data.setdefault("follows", [{"name": n, "since": None} for n in DEFAULT_FOLLOWS])
+        # Spin-offs are chosen per show now (the old switch was for all)
+        every = (data.pop("settings", None) or {}).get("spinoffs", False)
+        for f in data["follows"]:
+            f.setdefault("spinoffs", bool(every))
         data.setdefault("known", {})
         data.setdefault("added", [])
         data.setdefault("found", [])
@@ -110,16 +114,19 @@ class Follower:
     def save_settings(self, settings):
         with self.lock:
             data = self.load()
-            data["settings"]["spinoffs"] = bool(settings.get("spinoffs"))
             if "follows" in settings:
-                names, seen = [], set()
-                for n in settings["follows"] or []:
-                    n = re.sub(r"\s+", " ", str(n)).strip()
+                names, spin, seen = [], {}, set()
+                for x in settings["follows"] or []:
+                    # {"name", "spinoffs"}, or just a name
+                    n = x.get("name") if isinstance(x, dict) else x
+                    n = re.sub(r"\s+", " ", str(n or "")).strip()
                     if n and n.lower() not in seen and len(n) <= 100:
                         seen.add(n.lower())
                         names.append(n)
+                        spin[n.lower()] = bool(x.get("spinoffs")) if isinstance(x, dict) else False
                 old = {f["name"].lower(): f for f in data["follows"]}
-                data["follows"] = [old.get(n.lower(), {"name": n, "since": None}) for n in names]
+                data["follows"] = [dict(old.get(n.lower(), {"name": n, "since": None}), spinoffs=spin[n.lower()])
+                                   for n in names]
                 for gone in set(data["known"]) - {n.lower() for n in names}:
                     data["known"].pop(gone, None)
                 data["found"] = [f for f in data["found"] if f["follow"].lower() in {n.lower() for n in names}]
@@ -138,7 +145,6 @@ class Follower:
 
     def _run(self, now):
         data = self.load()
-        spin = data["settings"].get("spinoffs")
         try:
             library = self.sonarr.call("GET", "series") or []
         except Exception as e:  # noqa: BLE001
@@ -163,7 +169,7 @@ class Follower:
                 self.note(data, f"Following {name}: {len(mine)} in your library; {others} other "
                                 f"{'listing' if others == 1 else 'listings'} noted, never to be added")
                 continue
-            add, other = judge(found, name, mine, spin, known)
+            add, other = judge(found, name, mine, f.get("spinoffs"), known)
             for s in add:
                 try:
                     if not self.preview:
@@ -252,7 +258,7 @@ class Follower:
 
     def view(self):
         data = self.load()
-        return {"settings": data["settings"], "follows": [f["name"] for f in data["follows"]],
+        return {"follows": [{"name": f["name"], "spinoffs": bool(f.get("spinoffs"))} for f in data["follows"]],
                 "waiting": [f["name"] for f in data["follows"] if not f.get("since")],
                 "added": data["added"][:20], "joins": data["joins"], "found": data["found"], "log": data["log"][:30],
                 "last_check": data.get("last_check"), "last_error": data.get("last_error"),
