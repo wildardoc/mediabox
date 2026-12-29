@@ -19,7 +19,7 @@ no download is waiting, and pause for Plex viewers like any other job.
 Files that are queued, running, failed, locked or changed in the last hour
 are left alone. Files that can't be converted here (Dolby Vision profile 5,
 no English audio) are queued too: the worker hands them to their *arr app,
-which deletes the file, blocklists the release and searches again. Cron runs the --enqueue form every 30 minutes (mediabox.sh).
+which deletes the file, blocklists the release and searches again. Cron runs the --enqueue form every 10 minutes (mediabox.sh).
 """
 
 import argparse

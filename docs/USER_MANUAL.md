@@ -113,7 +113,7 @@ to all of them.
    or season by season), it's deleted, unmonitored so it isn't fetched again, and its cache
    entry is removed (§5).
 
-The library is also checked on its own: every 30 minutes the **library scan** queues up to 20
+The library is also checked on its own: every 10 minutes the **library scan** tops up to 20
 older files that don't meet the standard yet, at low priority. Downloads always go first.
 
 ## 5. The four jobs: download, repair, upgrade, removal
@@ -269,7 +269,7 @@ to keep more cores free (`CONVERSION_CORES_PER_VIEWER`) or go back to pausing
 | Continuously | Conversion workers (each machine), subtitle workers (media, mercury) | systemd services |
 | Every 5 min | Downloads manager; deleted-in-Plex check | Plex Channel Creator |
 | Every 10 min | Seasons (every 2 min while a season is fetching); show/franchise playlists kept current | Plex Channel Creator |
-| Every 30 min | Library scan: queue older files that need converting (up to 20 waiting) | cron on media |
+| Every 10 min | Library scan: queue older files that need converting (up to 20 waiting) | cron on media |
 | :15 and :45 past each hour | Subtitle scan: queue files needing Whisper subtitles | cron on media |
 | Every 6 hours | Lists rebuilt | Plex Channel Creator |
 | 01:00 | Audio repair: re-download files whose surround was flattened by the old converter | cron on media |

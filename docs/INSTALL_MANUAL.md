@@ -255,7 +255,7 @@ sudo scripts/install-subtitle-worker.sh                                   # buil
 
 ### cron (user crontab on media)
 ```
-*/30 * * * *  library_scan.py --enqueue 20           (nice 19, ionice idle)
+*/10 * * * *  library_scan.py --enqueue 20           (nice 19, ionice idle)
 15,45 * * * * subtitle_worker.py scan --enqueue 30
 0 1 * * *     audio_repair.py run
 0 2 * * 0     rotate-logs.sh
