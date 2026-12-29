@@ -22,6 +22,15 @@ be reached counts as not busy, so an outage can't stall conversions.
 Settings (.env): CONVERSION_BUSY_GUARD=false disables it;
 CONVERSION_BUSY_MODE=pause freezes on any viewer (the old behaviour);
 CONVERSION_CORES_PER_VIEWER (default 6), CONVERSION_MIN_CORES (default 4).
+
+Background jobs (the library scan's repairs, priority "low") also give way
+to everything else on the machine: each poll measures how many CPUs other
+processes used (from /proc/stat, minus ffmpeg's own share) and lets the
+repair have only what is left, less CONVERSION_SPARE_HEADROOM (default 2;
+when others use no more than that, the machine counts as quiet: all CPUs).
+With fewer than MIN_CORES left it is frozen until the machine calms down.
+Imports and other normal jobs are never held back by load, only by viewers.
+CONVERSION_LOAD_GUARD=false turns the load rule off.
 """
 
 import json
@@ -36,6 +45,9 @@ import urllib.request
 POLL = 30           # seconds between busy checks
 QUIET = 120         # seconds of no activity before resuming
 HTTP_TIMEOUT = 5
+
+# Set by the transcode worker while it runs a library-scan (priority "low") job
+background_job = False
 
 
 def _get_json(url, token=None):
@@ -100,6 +112,63 @@ def cores_allowed(reasons, total=None):
     return left if left >= int(os.getenv('CONVERSION_MIN_CORES', '4')) else 0
 
 
+def _cpu_ticks():
+    """(busy, total) jiffies over all CPUs since boot."""
+    with open('/proc/stat') as f:
+        vals = [int(v) for v in f.readline().split()[1:]]
+    idle = vals[3] + (vals[4] if len(vals) > 4 else 0)     # idle + iowait
+    total = sum(vals[:8])                                  # guest time is already in user
+    return total - idle, total
+
+
+def _proc_ticks(pid):
+    """utime + stime jiffies of a process (all its threads), 0 if gone."""
+    try:
+        with open(f'/proc/{pid}/stat') as f:
+            fields = f.read().rsplit(')', 1)[1].split()
+        return int(fields[11]) + int(fields[12])
+    except (OSError, IndexError, ValueError):
+        return 0
+
+
+class CpuMeter:
+    """CPUs' worth of work done by everything except `pid` between reads."""
+
+    def __init__(self, pid=None):
+        self.pid = pid
+        self.last = None
+
+    def others(self):
+        """CPUs other processes used since the last call (None on the first)."""
+        try:
+            busy, total = _cpu_ticks()
+        except (OSError, ValueError, IndexError):
+            return None
+        mine = _proc_ticks(self.pid) if self.pid else 0
+        last, self.last = self.last, (busy, total, mine)
+        if not last or total <= last[1]:
+            return None
+        ncpu = os.cpu_count() or 1
+        used = (busy - last[0]) - max(0, mine - last[2])
+        return max(0.0, used * ncpu / (total - last[1]))
+
+
+def load_guard_enabled():
+    return os.getenv('CONVERSION_LOAD_GUARD', 'true').lower() not in ('false', '0', 'no', 'off')
+
+
+def spare_cores(others, total=None):
+    """Logical CPUs a background job may use while other processes keep
+    `others` CPUs busy: all of them when unknown, 0 (freeze) when too few."""
+    total = total or os.cpu_count() or 1
+    headroom = int(os.getenv('CONVERSION_SPARE_HEADROOM', '2'))
+    if others is None or others <= headroom:
+        return total            # a quiet machine: everything
+    left = int(total - others + 0.5) - headroom
+    left = min(total, left)
+    return left if left >= int(os.getenv('CONVERSION_MIN_CORES', '4')) else 0
+
+
 def cpu_order():
     """Logical CPUs, whole physical cores first, highest core first (viewers'
     processes tend to start on the low ones)."""
@@ -151,14 +220,18 @@ def run_guarded(cmd, file_lock=None, check=busy_reasons, poll=POLL, quiet=QUIET,
     is given; it just never pauses.
     """
     guard = enabled()
+    load_rule = background_job and load_guard_enabled()
     if not guard:
-        if on_poll is None:
+        if on_poll is None and not load_rule:
             return subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
         check = lambda: []
 
     with tempfile.TemporaryFile() as out, tempfile.TemporaryFile() as err:
         proc = subprocess.Popen(cmd, stdout=out, stderr=err)
         total = os.cpu_count() or 1
+        meter = CpuMeter(proc.pid) if load_rule else None
+        if meter:
+            meter.others()          # baseline for the first poll
         cores = total               # what ffmpeg may use now; 0 = frozen
         paused_since = None
         calm_since = None           # since when a looser limit would do
@@ -174,6 +247,12 @@ def run_guarded(cmd, file_lock=None, check=busy_reasons, poll=POLL, quiet=QUIET,
                     file_lock.refresh()
                 reasons = check()
                 want = cores_allowed(reasons, total)
+                if meter:
+                    others = meter.others()
+                    spare = spare_cores(others, total)
+                    if spare < want:
+                        want = spare
+                        reasons = reasons + [f"other programs using {others:.1f} CPUs (background job)"]
                 if want >= cores:
                     calm_since = None if want == cores else (calm_since or time.time())
                     if calm_since is None or time.time() - calm_since < quiet:

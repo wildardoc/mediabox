@@ -1070,21 +1070,22 @@ if [[ -x "$SCRIPTS_DIR/.venv-whisper/bin/python" ]] && ! crontab -l 2>/dev/null 
     echo "✓ Subtitle scan cron job added (every 30 minutes)"
 fi
 
-# Library scan: every 10 minutes, top the transcode queue up to 20 low-priority
-# jobs for library files that break the house rules (10-bit, HDR, wrong
-# container/codec, foreign or missing tracks). Workers take them only when no
-# download is waiting, and pause for Plex viewers.
-LIBRARY_SCAN_CRON_ENTRY="*/10 * * * * cd $SCRIPTS_DIR && nice -n 19 ionice -c2 -n7 .venv/bin/python library_scan.py --enqueue 20 >> $SCRIPTS_DIR/library_scan.log 2>&1"
+# Library scan: nightly, queue every library file that breaks the house rules
+# (10-bit, HDR, wrong container/codec, foreign or missing tracks) as a
+# low-priority repair with its tier, and drop waiting repairs that are no longer
+# needed. Workers take imports first, then repairs by tier, on the CPUs other
+# programs leave free; a repair steps aside when an import has waited 2 minutes.
+LIBRARY_SCAN_CRON_ENTRY="17 4 * * * cd $SCRIPTS_DIR && nice -n 19 ionice -c2 -n7 .venv/bin/python library_scan.py --enqueue 5000 >> $SCRIPTS_DIR/library_scan.log 2>&1"
 LIBRARY_SCAN_CRON_COMMENT="# Mediabox library scan - queues library files that need converting (low priority)"
 if ! crontab -l 2>/dev/null | grep -q "library_scan.py"; then
     (crontab -l 2>/dev/null; echo "$LIBRARY_SCAN_CRON_COMMENT"; echo "$LIBRARY_SCAN_CRON_ENTRY") | crontab -
-    echo "✓ Library scan cron job added (every 10 minutes, low priority)"
-elif crontab -l 2>/dev/null | grep -q '^\*/30 .*library_scan.py'; then
-    # Every 30 minutes left the workers idle once quick jobs (label fixes) drained the queue
-    crontab -l 2>/dev/null | sed 's#^\*/30 \(.*library_scan.py\)#*/10 \1#' | crontab -
-    echo "✓ Library scan cron job now every 10 minutes"
-else
+    echo "✓ Library scan cron job added (nightly at 04:17, low priority)"
+elif crontab -l 2>/dev/null | grep -q 'library_scan.py --enqueue 5000'; then
     echo "✓ Library scan cron job already exists"
+else
+    # Older installs topped the queue up to 20 jobs every 10 or 30 minutes
+    crontab -l 2>/dev/null | awk -v e="$LIBRARY_SCAN_CRON_ENTRY" '/library_scan\.py/{print e; next} {print}' | crontab -
+    echo "✓ Library scan cron job now nightly, queuing everything at once"
 fi
 
 # App settings made by scripts/configure_apps.py

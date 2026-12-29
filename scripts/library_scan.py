@@ -11,15 +11,20 @@ probed again (ffprobe reads only the headers, so this is quick).
 
 Usage:
   library_scan.py                      report what would be queued, and why
-  library_scan.py --enqueue 20         keep up to 20 library jobs waiting
+  library_scan.py --enqueue 5000       queue every file that needs work (up to 5000 waiting)
   library_scan.py --dirs /Storage/media/tv/Neagley --enqueue 8
 
-Library jobs are queued with priority "low": the workers take them only when
-no download is waiting, and pause for Plex viewers like any other job.
+Library jobs are queued with priority "low" and a repair tier (see
+transcode_queue.REPAIR_TIERS): the workers take imports first, then repairs by
+tier. A repair runs only on CPUs other programs leave free, pauses for Plex
+viewers like any other job, and steps aside (back to waiting) when an import
+has waited two minutes. Waiting jobs whose file is gone or already fine are
+dropped on each run.
 Files that are queued, running, failed, locked or changed in the last hour
 are left alone. Files that can't be converted here (Dolby Vision profile 5,
 no English audio) are queued too: the worker hands them to their *arr app,
-which deletes the file, blocklists the release and searches again. Cron runs the --enqueue form every 10 minutes (mediabox.sh).
+which deletes the file, blocklists the release and searches again. Cron runs
+`--enqueue 5000` nightly at 04:17 (mediabox.sh).
 """
 
 import argparse
@@ -38,29 +43,10 @@ SOURCE = 'library-scan'
 MIN_AGE = 3600          # leave files alone for an hour after they change
 # Reasons that mean the cache must be refreshed, not that the file is wrong
 STALE = {'no_fingerprint', 'no_cache', 'not_in_cache', 'cache_outdated'}
-# Repair order (the user's priorities): files that won't play properly, then
-# audio problems, then short picture glitches, then the rest
-TIERS = [
-    # 1. won't play properly
-    {'not_h264_codec', 'not_mp4_container', 'not_aac_codec', 'audio_not_aac', 'hdr_needs_tonemapping'},
-    # 2. audio: no English (the worker listens, then retags it or has the *arr
-    #    app fetch another release), a wrong or missing language tag, no
-    #    dialogue stereo, commentary
-    {'no_english_audio', 'audio_not_english_tagged', 'missing_stereo_track', 'commentary_audio'},
-    # 3. short glitches: 10-bit H.264 (High 10) is passed on by Tunarr as is,
-    #    and TV decoders show grey blocks and odd colours for a few seconds
-    {'10bit_needs_conversion'},
-]
-
-
-def tier(reasons):
-    """1-3 by TIERS, 4 for the rest."""
-    for n, names in enumerate(TIERS, 1):
-        for r in reasons:
-            if r in names or (n == 1 and r.startswith('unconvertible') and 'English audio' not in r) \
-                    or (n == 2 and r.startswith('unconvertible (no English audio')):
-                return n
-    return len(TIERS) + 1
+# Repair order: see transcode_queue.REPAIR_TIERS (the workers sort by it)
+TIERS = tq.REPAIR_TIERS
+tier = tq.repair_tier
+MAX_WAITING = 5000      # sanity cap on library jobs in the queue
 
 
 def library_dirs():
@@ -125,6 +111,33 @@ def library_jobs_waiting(qdir):
     return n
 
 
+def prune(db, qdir):
+    """Drop waiting library jobs whose file is gone or already fine (replaced
+    by a new release, or fixed another way). Claimed first, so a worker can't
+    be starting it at the same moment."""
+    dropped = 0
+    for name, path in tq.list_dir(qdir, 'pending'):
+        job = tq.read_json(path)
+        if not job or job.get('source') != SOURCE or job.get('kind', 'file') != 'file':
+            continue
+        src = tq.to_abs(job['rel_path'])
+        if os.path.exists(src):
+            reasons, error = check(db, src)
+            if error or reasons:
+                continue
+        claimed = tq.claim(qdir, job['id'], SOURCE)
+        if not claimed:
+            continue
+        for p in (claimed, os.path.join(qdir, 'probe', f"{job['id']}.json")):
+            try:
+                os.remove(p)
+            except FileNotFoundError:
+                pass
+        dropped += 1
+        print(f"dropped {job['rel_path']}: {'gone' if not os.path.exists(src) else 'already fine'}")
+    return dropped
+
+
 def leave_alone(path, qdir, index, now):
     rel = tq.to_rel(path)
     if rel is None:
@@ -152,9 +165,10 @@ def main():
     qdir = tq.queue_dir()
     tq.ensure_dirs(qdir)
     db = MediaDatabase()
-    index = tq.QueueIndex(qdir)
     now = time.time()
-    room = max(0, args.enqueue - library_jobs_waiting(qdir)) if args.enqueue else 0
+    pruned = prune(db, qdir) if args.enqueue else 0
+    index = tq.QueueIndex(qdir)
+    room = max(0, min(args.enqueue, MAX_WAITING) - library_jobs_waiting(qdir)) if args.enqueue else 0
     if args.enqueue and not room:
         print(f"{args.enqueue} library jobs already waiting; nothing to add")
         return 0
@@ -164,45 +178,41 @@ def main():
     skipped = collections.Counter()
     queued = []
     errors = []
+    todo = []           # (tier, n, path, reasons)
     dirs = args.dirs or library_dirs()
-    # Queuing: a round per tier (see TIERS); reporting: one pass
-    rounds = list(range(1, len(TIERS) + 2)) if args.enqueue else [0]
-    for this_tier in rounds:
-        first_round = this_tier in (0, 1)
-        for path in (p for d in dirs for p in media_files(d)):
-            if len(queued) >= room > 0:
-                break
-            if first_round:
-                counts['files'] += 1
-            reasons, error = check(db, path)
-            if error:
-                if first_round:
-                    errors.append((path, error))
-                continue
-            if not reasons:
-                if first_round:
-                    counts['ok'] += 1
-                continue
-            if args.enqueue and tier(reasons) != this_tier:
-                continue
-            counts['needs work'] += 1
-            reasons_seen.update(reasons)
-            if args.list:
-                print(f"  {tq.to_rel(path) or path}: {', '.join(reasons)}")
-            if not args.enqueue:
-                continue
-            why = leave_alone(path, qdir, index, now)
-            if why:
-                skipped[why] += 1
-                continue
-            status, _ = tq.enqueue(tq.to_rel(path), media_type='video', source=SOURCE,
-                                   qdir=qdir, extra={'priority': 'low', 'scan_reasons': reasons})
-            if status == 'queued':
-                queued.append(path)
-                print(f"queued {tq.to_rel(path)} ({', '.join(reasons)})")
+    for path in (p for d in dirs for p in media_files(d)):
+        counts['files'] += 1
+        reasons, error = check(db, path)
+        if error:
+            errors.append((path, error))
+            continue
+        if not reasons:
+            counts['ok'] += 1
+            continue
+        counts['needs work'] += 1
+        reasons_seen.update(reasons)
+        if args.list:
+            print(f"  {tq.to_rel(path) or path}: {', '.join(reasons)}")
+        if args.enqueue:
+            todo.append((tier(reasons), len(todo), path, reasons))
+    # Queue everything at once, most urgent first (the workers sort by tier
+    # too; the order only matters when the cap is reached)
+    for t, _, path, reasons in sorted(todo):
+        if len(queued) >= room:
+            break
+        why = leave_alone(path, qdir, index, now)
+        if why:
+            skipped[why] += 1
+            continue
+        status, _ = tq.enqueue(tq.to_rel(path), media_type='video', source=SOURCE, qdir=qdir,
+                               extra={'priority': 'low', 'tier': t, 'scan_reasons': reasons})
+        if status == 'queued':
+            queued.append(path)
+            print(f"queued {tq.to_rel(path)} (tier {t}: {', '.join(reasons)})")
 
     if args.enqueue:
-        print(f"queued {len(queued)} file(s); checked {counts['files']}"
+        print(f"queued {len(queued)} file(s); checked {counts['files']}; {counts['needs work']} need work"
+              + (f"; dropped {pruned} waiting job(s) no longer needed" if pruned else '')
               + (f"; left alone: {dict(skipped)}" if skipped else ''))
     else:
         print(f"{counts['files']} files: {counts['ok']} fine, {counts['needs work']} need work, "

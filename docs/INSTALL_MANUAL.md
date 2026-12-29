@@ -255,7 +255,7 @@ sudo scripts/install-subtitle-worker.sh                                   # buil
 
 ### cron (user crontab on media)
 ```
-*/10 * * * *  library_scan.py --enqueue 20           (nice 19, ionice idle)
+17 4 * * *    library_scan.py --enqueue 5000         (nice 19, ionice idle; queues everything, ranked)
 15,45 * * * * subtitle_worker.py scan --enqueue 30
 0 1 * * *     audio_repair.py run
 0 2 * * 0     rotate-logs.sh
@@ -358,6 +358,9 @@ the systemd unit (`Environment=` lines). Defaults in brackets.
 | `CONVERSION_BUSY_MODE` | `throttle` | `pause` freezes the conversion for any viewer (the old way) |
 | `CONVERSION_CORES_PER_VIEWER` | `6` | Logical CPUs kept free per Tunarr viewer or Plex transcode |
 | `CONVERSION_MIN_CORES` | `4` | Fewer than this left: pause instead |
+| `CONVERSION_LOAD_GUARD` | on | Library-scan repairs run only on CPUs other programs leave free |
+| `CONVERSION_SPARE_HEADROOM` | `2` | CPUs repairs leave free on top of what other programs use |
+| `TRANSCODE_PREEMPT_AFTER` | `120` | Seconds an import waits before a running repair goes back in line |
 | `PLEX_URL`, `PLEX_TOKEN`, `PLEX_ANTENNA_URL`, `TUNARR_URL` | from `IP_ADDRESS` | Used to scan Plex and to see viewers |
 | `PLEX_CHANNEL_CREATOR_URL` | `http://IP_ADDRESS:8383` | Where `title_deleted.py` reports deletions |
 | `MEDIABOX_CONFIG_DIR` | checkout, else `/FileServer/docker/mediabox` | Where the apps' `config.xml` (API keys) are read |

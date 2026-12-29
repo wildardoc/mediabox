@@ -174,6 +174,24 @@ class FakeGuard:
         import busy_guard
         return busy_guard.cores_allowed(reasons, total)
 
+    # load rule for background jobs: off unless a test sets `others`
+    others = None
+
+    def load_guard_enabled(self):
+        return self.others is not None
+
+    def spare_cores(self, others, total=16):
+        import busy_guard
+        return busy_guard.spare_cores(others, total)
+
+    def CpuMeter(self):
+        guard = self
+
+        class Meter:
+            def others(self):
+                return guard.others
+        return Meter()
+
 
 class WorkerDecisionTests(unittest.TestCase):
     def setUp(self):
@@ -192,8 +210,10 @@ class WorkerDecisionTests(unittest.TestCase):
         w.mu = type('MU', (), {'busy_guard': FakeGuard(), 'VIDEO_EXTS': ('.mkv', '.mp4')})()
         return w
 
-    def add(self, rel, probe, age, low=False):
-        _, p = tq.enqueue(rel, qdir=self.qdir, extra={'priority': 'low'} if low else None)
+    def add(self, rel, probe, age, low=False, **extra):
+        if low:
+            extra['priority'] = 'low'
+        _, p = tq.enqueue(rel, qdir=self.qdir, extra=extra or None)
         job = tq.read_json(p)
         job['created_at'] = time.time() - age
         tq.write_json_atomic(p, job)
@@ -272,6 +292,50 @@ class WorkerDecisionTests(unittest.TestCase):
         job['not_before'] = time.time() + 600
         tq.write_json_atomic(p, job)
         self.assertIsNone(self.worker('media', 'hdr').pick())
+
+    def test_repairs_go_by_tier_after_imports(self):
+        sd = {'height': 1080, 'hdr': False}
+        glitch = self.add('tv/10bit.mkv', sd, 900, low=True, tier=3)
+        audio = self.add('tv/por.mkv', sd, 100, low=True,          # older job: tier from its reasons
+                         scan_reasons=['unconvertible (no English audio (only: por))'])
+        broken = self.add('tv/hevc.mkv', sd, 10, low=True, tier=1)
+        rest = self.add('tv/subs.mkv', sd, 5000, low=True, scan_reasons=['non_english_subtitles'])
+        imp = self.add('tv/new.mkv', sd, 1)
+        for host, prefer in (('media', 'hdr'), ('mercury', 'gpu')):
+            w = self.worker(host, prefer)
+            order = []
+            while (job := w.pick()):
+                order.append(job['id'])
+                os.remove(job['_path'])
+            self.assertEqual(order, [imp, broken, audio, glitch, rest])
+            for rel, age, kw in (('tv/10bit.mkv', 900, {'tier': 3}), ('tv/hevc.mkv', 10, {'tier': 1}),
+                                 ('tv/subs.mkv', 5000, {'scan_reasons': ['non_english_subtitles']}),
+                                 ('tv/por.mkv', 100, {'scan_reasons': ['unconvertible (no English audio (only: por))']})):
+                self.add(rel, sd, age, low=True, **kw)
+            self.add('tv/new.mkv', sd, 1)
+
+    def test_waiting_import_bumps_a_repair(self):
+        w = self.worker('media', 'hdr')
+        w.probe_pending = lambda imports_only=False: None
+        self.assertIsNone(w.import_waiting())
+        self.add('tv/fresh.mkv', {'height': 1080, 'hdr': False}, 10)
+        self.assertIsNone(w.import_waiting())                 # other workers get a chance first
+        old = self.add('tv/waited.mkv', {'height': 1080, 'hdr': False}, 300)
+        self.assertEqual(w.import_waiting()['id'], old)
+        # repairs never bump repairs
+        w2 = self.worker('dnd', 'hdr', only='copy')
+        w2.probe_pending = lambda imports_only=False: None
+        self.assertIsNone(w2.import_waiting())               # not a job a copy-only host takes
+
+    def test_busy_machine_starts_no_repairs(self):
+        self.tw.LOAD_SAMPLE = 0
+        w = self.worker('media', 'hdr')
+        w.mu.busy_guard.others = 13.0                         # 16 - 13 - 2 headroom < 4
+        low = {'priority': 'low'}
+        self.assertFalse(w.may_claim(low))
+        self.assertTrue(w.may_claim({}))                      # imports don't wait for load
+        w.mu.busy_guard.others = 3.0
+        self.assertTrue(w.may_claim(low))
 
     def test_busy_media_does_not_claim(self):
         w = self.worker('media', 'hdr')

@@ -87,6 +87,8 @@ ARR_RETRY_DELAY = 1800   # an *arr request that failed (app down?): try again in
 ARR_MAX_ATTEMPTS = 6
 ARR_KEEP_DONE = 7 * 86400
 HDR_TRANSFERS = ('smpte2084', 'arib-std-b67')
+PREEMPT_CHECK = 60       # seconds between "is an import waiting?" checks during a repair
+LOAD_SAMPLE = 5          # seconds of /proc/stat sampling before claiming a repair
 
 
 def setting(key, default):
@@ -161,6 +163,16 @@ def probe_current(probe):
     return bool(probe) and (probe.get('audio') or probe.get('error') or 'pix_fmt' in probe)
 
 
+def is_low(job):
+    """A library-scan repair (priority "low") rather than an import."""
+    return (job or {}).get('priority') == 'low'
+
+
+def job_tier(job):
+    """Repair tier 1-4 (transcode_queue.REPAIR_TIERS); older jobs carry only their reasons."""
+    return tq.job_tier(job or {})
+
+
 def is_heavy(probe):
     """HDR or above 1080p: forced to software x264 (slow on mercury)."""
     if not probe or probe.get('audio') or probe.get('error'):
@@ -212,6 +224,9 @@ class Worker:
         self.arr_lock = threading.Lock()
         self.reject_delete = truthy(setting('TRANSCODE_REJECT_DELETE', 'true'))
         self.last_prune = 0
+        self.preempt_after = float(setting('TRANSCODE_PREEMPT_AFTER', '120'))
+        self.json_cache = {}    # path -> (mtime_ns, size, parsed): the queue holds ~1000 jobs
+        self.was_loaded = False
         # New code is loaded between jobs when asked (systemctl reload; on
         # mercury it first pulls what's on GitHub). See reload.py.
         self.reloader = reload.Reloader(auto_pull=reload.wants_pull(setting('WORKER_AUTO_PULL', '')))
@@ -290,7 +305,7 @@ class Worker:
             self.run_job(*handed)
             return True
         candidate = self.pick()
-        if candidate and self.may_claim():
+        if candidate and self.may_claim(candidate):
             path = tq.claim(self.qdir, candidate['id'], self.host)
             if path:
                 self.run_job(path, candidate)
@@ -301,10 +316,13 @@ class Worker:
                 self.request_takeover()
         return False
 
-    def may_claim(self):
-        if not self.mu.busy_guard.enabled():
+    def may_claim(self, candidate=None):
+        bg = self.mu.busy_guard
+        if candidate and is_low(candidate) and bg.load_guard_enabled() and not self.machine_has_room():
+            return False
+        if not bg.enabled():
             return True
-        reasons = self.mu.busy_guard.busy_reasons()
+        reasons = bg.busy_reasons()
         # Throttled (cores left for a conversion) still counts as free to work
         busy = bool(reasons) and self.mu.busy_guard.cores_allowed(reasons) == 0
         if busy and not self.was_busy:
@@ -314,17 +332,75 @@ class Worker:
         self.was_busy = busy
         return not busy
 
+    def machine_has_room(self):
+        """Background (repair) jobs start only when other programs leave enough
+        CPUs free; imports don't ask. Measured over LOAD_SAMPLE seconds."""
+        bg = self.mu.busy_guard
+        meter = bg.CpuMeter()
+        meter.others()
+        time.sleep(LOAD_SAMPLE)
+        others = meter.others()
+        loaded = bg.spare_cores(others) == 0
+        if loaded and not self.was_loaded:
+            logging.info(f"Not starting repairs: other programs are using {others:.1f} of "
+                         f"{os.cpu_count()} CPUs (imports still run)")
+        elif not loaded and self.was_loaded:
+            logging.info("Machine quiet again: starting repairs")
+        self.was_loaded = loaded
+        return not loaded
+
     # ---- queue housekeeping
+
+    def cached_json(self, entry):
+        """Parsed JSON of a DirEntry, re-read only when it changed (size/mtime)."""
+        try:
+            st = entry.stat()
+        except OSError:
+            return None
+        key = (st.st_mtime_ns, st.st_size)
+        hit = self.json_cache.get(entry.path)
+        if hit and hit[0] == key:
+            return dict(hit[1])
+        data = tq.read_json(entry.path)
+        if data is not None:
+            self.json_cache[entry.path] = (key, data)
+        return dict(data) if data is not None else None
+
+    def scan_dir(self, state):
+        """{filename: parsed job} for a queue dir, using the cache."""
+        out = {}
+        try:
+            with os.scandir(os.path.join(self.qdir, state)) as it:
+                for e in it:
+                    if e.name.endswith('.json') and not e.name.startswith('.'):
+                        data = self.cached_json(e)
+                        if data is not None:
+                            out[e.name] = data
+        except FileNotFoundError:
+            pass
+        return out
 
     def pending_jobs(self):
         jobs = []
-        for name, path in tq.list_dir(self.qdir, 'pending'):
-            job = tq.read_json(path)
-            if job and job.get('id') and job.get('rel_path'):
-                job['_path'] = path
+        seen = set()
+        for name, job in self.scan_dir('pending').items():
+            if job.get('id') and job.get('rel_path'):
+                job['_path'] = os.path.join(self.qdir, 'pending', name)
+                seen.add(job['_path'])
                 jobs.append(job)
+        self.probes = self.scan_dir('probe')
+        seen.update(os.path.join(self.qdir, 'probe', n) for n in self.probes)
+        # forget files that left the queue
+        for path in [p for p in self.json_cache if p not in seen]:
+            del self.json_cache[path]
         jobs.sort(key=lambda j: j.get('created_at', 0))
         return jobs
+
+    def cached_probe(self, jid):
+        probes = getattr(self, 'probes', None)
+        if probes is None:
+            return tq.read_json(self.probe_path(jid))
+        return probes.get(f"{jid}.json")
 
     def expand_dirs(self):
         """Replace a directory job with one job per media file in it."""
@@ -361,13 +437,15 @@ class Worker:
     def probe_path(self, jid):
         return os.path.join(self.qdir, 'probe', f"{jid}.json")
 
-    def probe_pending(self):
+    def probe_pending(self, imports_only=False):
         done = 0
-        for job in self.pending_jobs():
-            if job.get('kind', 'file') != 'file':
+        jobs = self.pending_jobs()
+        # imports first, then repairs in the order they will be taken
+        jobs.sort(key=lambda j: (is_low(j), job_tier(j) if is_low(j) else 0, j.get('created_at', 0)))
+        for job in jobs:
+            if job.get('kind', 'file') != 'file' or (imports_only and is_low(job)):
                 continue
-            if os.path.exists(self.probe_path(job['id'])) and \
-                    probe_current(tq.read_json(self.probe_path(job['id']))):
+            if probe_current(self.cached_probe(job['id'])):
                 continue
             if done >= PROBES_PER_PASS:
                 break
@@ -386,14 +464,21 @@ class Worker:
                 pass
             done += 1
 
-    def pick(self):
-        """The pending job this worker should take next, or None."""
+    def pick(self, imports_only=False):
+        """The pending job this worker should take next, or None.
+
+        Imports (normal priority) always come first. Library-scan jobs (priority
+        "low") follow, most urgent tier first (see library_scan.TIERS: won't play,
+        audio, short glitches, the rest), oldest first within a tier. Within each,
+        this host's preference picks light (gpu) or heavy (hdr) jobs first."""
         now = time.time()
-        light, heavy, low_light, low_heavy, avoided = [], [], [], [], []
+        normal, low, avoided = [], [], []
         for job in self.pending_jobs():
             if job.get('kind', 'file') != 'file' or job.get('not_before', 0) > now:
                 continue
-            probe = tq.read_json(self.probe_path(job['id']))
+            if imports_only and is_low(job):
+                continue
+            probe = self.cached_probe(job['id'])
             if probe is None:
                 continue  # not probed yet: next pass
             if self.only == 'copy' and not (probe_current(probe) and is_copy(probe)):
@@ -402,26 +487,34 @@ class Worker:
             if self.avoid & job_classes(probe):
                 avoided.append(job)     # only when nothing else and it has waited long enough
                 continue
-            # Library-scan jobs (priority "low") wait until no download is waiting
-            if job.get('priority') == 'low':
-                (low_heavy if is_heavy(probe) else low_light).append(job)
-            else:
-                (heavy if is_heavy(probe) else light).append(job)
-        if self.prefer == 'gpu':
-            order = (light, heavy, low_light, low_heavy)
-        else:
-            order = (heavy, light, low_heavy, low_light)
-        for group in order:
+            (low if is_low(job) else normal).append(job)
+
+        def size_rank(job):
+            heavy = is_heavy(job['_probe'])
+            return int(heavy) if self.prefer == 'gpu' else int(not heavy)
+
+        normal.sort(key=lambda j: (size_rank(j), float(j.get('created_at') or 0)))
+        low.sort(key=lambda j: (job_tier(j), size_rank(j), float(j.get('created_at') or 0)))
+        for group in (normal, low):
             if group:
                 return group[0]
         # Nothing else to do: an avoided job nobody suited has taken for a long while
         waited = [j for j in avoided if now - float(j.get('created_at') or now) >= self.avoid_wait]
-        waited.sort(key=lambda j: (j.get('priority') == 'low', float(j.get('created_at') or now)))
+        waited.sort(key=lambda j: (is_low(j), job_tier(j) if is_low(j) else 0, float(j.get('created_at') or now)))
         if waited:
             j = waited[0]
             logging.info(f"Taking {j.get('rel_path')} ({'/'.join(sorted(job_classes(j['_probe'])))}, usually "
                          f"left to others): waited {(now - float(j['created_at'])) / 3600:.1f} h")
             return j
+        return None
+
+    def import_waiting(self):
+        """An import this worker would take that has waited PREEMPT_AFTER seconds."""
+        self.expand_dirs()
+        self.probe_pending(imports_only=True)
+        job = self.pick(imports_only=True)
+        if job and time.time() - float(job.get('created_at') or time.time()) >= self.preempt_after:
+            return job
         return None
 
     def avoids(self, jid):
@@ -538,6 +631,9 @@ class Worker:
         kind = 'heavy' if is_heavy(job.get('_probe')) else ('copy' if is_copy(job.get('_probe')) else 'light')
         logging.info(f"▶ {rel} ({kind}, attempt {int(job.get('attempts', 0)) + 1})")
 
+        background = is_low(job)
+        last_check = [time.time()]
+
         def on_poll(paused, paused_since):
             state['state'] = 'paused' if paused else 'running'
             state['paused_since'] = paused_since
@@ -545,6 +641,18 @@ class Worker:
             if self.shutting_down:
                 state['takeover'] = {'action': 'requeue', 'requester': self.host, 'reason': 'worker stopped'}
                 return 'abort'
+            if background and time.time() - last_check[0] >= PREEMPT_CHECK:
+                last_check[0] = time.time()
+                try:
+                    waiting = self.import_waiting()
+                except Exception:
+                    logging.exception("Checking for waiting imports failed")
+                    waiting = None
+                if waiting:
+                    # Imports never wait behind a repair: put the repair back and take the import
+                    state['takeover'] = {'action': 'requeue', 'requester': self.host,
+                                         'reason': f"import waiting: {waiting.get('rel_path')}"}
+                    return 'abort'
             req_path = os.path.join(self.qdir, 'takeover', f"{jid}.json")
             req = tq.read_json(req_path) if os.path.exists(req_path) else None
             if not req:
@@ -557,6 +665,7 @@ class Worker:
             return 'abort'
 
         status, error = 'failed', None
+        self.mu.busy_guard.background_job = background
         try:
             status = self.mu.transcode_file(src, job.get('force_stereo', False),
                                             job.get('downgrade_resolution', False),
@@ -566,6 +675,7 @@ class Worker:
             status, error = 'failed', f"{type(e).__name__}: {e}"
             logging.exception(f"Conversion of {rel} raised")
         finally:
+            self.mu.busy_guard.background_job = False
             hb.stop()
 
         if status in ('converted', 'skipped'):
@@ -802,12 +912,23 @@ def cmd_status(_args):
     print(f"Queue: {qdir}")
     pend = [tq.read_json(p) or {} for _, p in tq.list_dir(qdir, 'pending')]
     print(f"\nPending: {len(pend)}")
-    for job in sorted(pend, key=lambda j: j.get('created_at', 0))[:25]:
+    # the order the workers take them: imports, then repairs by tier
+    order = lambda j: (is_low(j), job_tier(j) if is_low(j) else 0, j.get('created_at', 0))  # noqa: E731
+    low = [j for j in pend if is_low(j)]
+    if low:
+        tiers = {}
+        for j in low:
+            tiers[job_tier(j)] = tiers.get(job_tier(j), 0) + 1
+        names = {1: "won't play", 2: 'audio', 3: 'glitches', 4: 'other'}
+        print(f"  imports {len(pend) - len(low)}; repairs by tier: "
+              + ', '.join(f"{t} {names.get(t, '?')} {n}" for t, n in sorted(tiers.items())))
+    for job in sorted(pend, key=order)[:25]:
         probe = tq.read_json(os.path.join(qdir, 'probe', f"{job.get('id')}.json")) or {}
         kind = 'dir' if job.get('kind') == 'dir' else ('heavy' if is_heavy(probe) else (
             '?' if not probe else ('copy' if is_copy(probe) else 'light')))
         wait = f", retry in {(job['not_before'] - now) / 60:.0f}m" if job.get('not_before', 0) > now else ''
-        print(f"  {job.get('id')}  {kind:5}  {(now - job.get('created_at', now)) / 3600:5.1f}h  "
+        pri = f"t{job_tier(job)}" if is_low(job) else 'imp'
+        print(f"  {job.get('id')}  {pri:3}  {kind:5}  {(now - job.get('created_at', now)) / 3600:5.1f}h  "
               f"try {int(job.get('attempts', 0)) + 1}{wait}  {job.get('rel_path')}")
     if len(pend) > 25:
         print(f"  ... and {len(pend) - 25} more")

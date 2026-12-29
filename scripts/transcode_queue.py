@@ -213,6 +213,42 @@ def enqueue(rel, kind='file', media_type='both', force_stereo=False, downgrade_r
     return status, final
 
 
+# Library-scan repair order (the user's priorities, library_scan.py; the
+# workers take low-priority jobs by this tier): files that won't play properly, then
+# audio problems, then short picture glitches, then the rest
+REPAIR_TIERS = [
+    # 1. won't play properly
+    {'not_h264_codec', 'not_mp4_container', 'not_aac_codec', 'audio_not_aac', 'hdr_needs_tonemapping'},
+    # 2. audio: no English (the worker listens, then retags it or has the *arr
+    #    app fetch another release), a wrong or missing language tag, no
+    #    dialogue stereo, commentary
+    {'no_english_audio', 'audio_not_english_tagged', 'missing_stereo_track', 'commentary_audio'},
+    # 3. short glitches: 10-bit H.264 (High 10) is passed on by Tunarr as is,
+    #    and TV decoders show grey blocks and odd colours for a few seconds
+    {'10bit_needs_conversion'},
+]
+
+
+def repair_tier(reasons):
+    """1-3 by REPAIR_TIERS, 4 for the rest."""
+    for n, names in enumerate(REPAIR_TIERS, 1):
+        for r in reasons:
+            if r in names or (n == 1 and r.startswith('unconvertible') and 'English audio' not in r) \
+                    or (n == 2 and r.startswith('unconvertible (no English audio')):
+                return n
+    return len(REPAIR_TIERS) + 1
+
+
+def job_tier(job):
+    """A low-priority job's repair tier: stored, else worked out from its scan reasons."""
+    try:
+        if job.get('tier'):
+            return int(job['tier'])
+    except (TypeError, ValueError):
+        pass
+    return repair_tier(job.get('scan_reasons') or [])
+
+
 # ------------------------------------------------------------- claim/requeue
 
 def claim(qdir, jid, host):

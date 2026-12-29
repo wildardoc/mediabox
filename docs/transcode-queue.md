@@ -49,7 +49,7 @@ scripts/.venv/bin/python scripts/transcode_worker.py reject <id>    # blocklist 
 python3 scripts/arr_client.py reject <path> [--delete] [--dry-run]  # same, for any library file
 python3 scripts/transcode_queue.py enqueue --path <file or dir> --type video --force-stereo
 scripts/.venv/bin/python scripts/library_scan.py [--list]          # report library files that need work
-scripts/.venv/bin/python scripts/library_scan.py --enqueue 20     # queue them, up to 20 waiting
+scripts/.venv/bin/python scripts/library_scan.py --enqueue 5000   # queue them all (cron does this nightly)
 ```
 
 Logs: `scripts/logs/transcode-worker-<host>.log` (rotated at 10 MB, 5 kept).
@@ -88,8 +88,13 @@ worker logs why (♻) and keeps running what it had. The install scripts set up 
 converter uses (`media_database.needs_conversion`: MP4, H.264 8-bit SDR, AAC with the
 English 7.1/5.1/stereo tracks, English subtitles only). Probes are cached in each folder's
 `.mediabox_cache.json`; an entry that is missing or older than the current rules is probed
-again (headers only). Cron runs `--enqueue 20` every 30 minutes at the lowest CPU and disk
-priority, keeping up to 20 low-priority jobs waiting, movies first, then TV.
+again (headers only). Cron runs `--enqueue 5000` nightly at 04:17 at the lowest CPU and disk
+priority: every file that needs work is queued at once as a low-priority repair with its
+`tier` (1 won't play, 2 audio, 3 10-bit glitches, 4 the rest; `transcode_queue.REPAIR_TIERS`),
+and waiting repairs whose file is gone or already fine are dropped. The workers take imports
+first, then repairs by tier; a repair uses only the CPUs other programs leave free and goes
+back in line when an import has waited 2 minutes (see MEDIA_PROCESSING.md §3). `status`
+shows the count per tier and each job's `imp`/`t1`…`t4`.
 
 It leaves alone files that are queued, running, failed, locked or changed in the last
 hour. Files that can't be converted here (Dolby Vision profile 5, no English audio) are

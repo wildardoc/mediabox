@@ -66,5 +66,33 @@ class RunGuardedTest(unittest.TestCase):
         self.assertEqual(limits, [16])     # frozen (no pinning), then back on all
 
 
+class LoadRuleTest(unittest.TestCase):
+    def test_spare_cores(self):
+        import busy_guard as bg
+        for k in ('CONVERSION_SPARE_HEADROOM', 'CONVERSION_MIN_CORES'):
+            os.environ.pop(k, None)
+        self.assertEqual(bg.spare_cores(None, 16), 16)
+        self.assertEqual(bg.spare_cores(0.4, 16), 16)          # quiet: all of them
+        self.assertEqual(bg.spare_cores(3.0, 16), 11)
+        self.assertEqual(bg.spare_cores(6.0, 16), 8)
+        self.assertEqual(bg.spare_cores(10.6, 16), 0)    # 16 - 11 - 2 = 3 < 4: freeze
+
+    def test_meter_leaves_out_its_own_process(self):
+        import busy_guard as bg
+        import subprocess
+        import time
+        spin = subprocess.Popen([sys.executable, '-c', 'while True: pass'])
+        try:
+            mine = bg.CpuMeter(spin.pid)
+            everyone = bg.CpuMeter()
+            mine.others(), everyone.others()
+            time.sleep(2)
+            a, b = mine.others(), everyone.others()
+            self.assertGreater(b - a, 0.6)               # the spinner's ~1 CPU counted only once
+        finally:
+            spin.kill()
+            spin.wait()
+
+
 if __name__ == '__main__':
     unittest.main()

@@ -119,7 +119,7 @@ There are two shared queues on the media share, worked by services on several ma
 |---|---|---|---|
 | **New download** | Sonarr/Radarr/Lidarr import a file and run `/scripts/import.sh` (Connect → Custom Script) | normal | With `TRANSCODE_QUEUE=true` (the setting here) import.sh only queues the job; the workers convert |
 | **Upgrade or repair download** | Same path: the replacement is an ordinary import | normal | |
-| **Library scan** | `library_scan.py --enqueue 20`, cron every 10 min | **low** | Keeps up to 20 library jobs waiting. Repair order (`TIERS`): 1. files that won't play properly (not H.264, not MP4, audio not AAC, HDR, unconvertible), 2. audio problems (no English audio, a wrong or missing language tag: the worker listens, then retags or rejects; no dialogue stereo; commentary), 3. short glitches (10-bit H.264, which Tunarr passes on as is and TVs show as grey blocks), then the rest, movies first, then TV. Skips files changed in the last hour, locked, queued, running or failed |
+| **Library scan** | `library_scan.py --enqueue 5000`, cron nightly at 4:17 | **low** | Queues every library file that needs work at once (cap 5000) with its `tier`, and drops waiting repairs whose file is gone or already fine. Repair order (`transcode_queue.REPAIR_TIERS`; older jobs get it from their `scan_reasons`): 1. files that won't play properly (not H.264, not MP4, audio not AAC, HDR, unconvertible), 2. audio problems (no English audio, a wrong or missing language tag: the worker listens, then retags or rejects; no dialogue stereo; commentary), 3. short glitches (10-bit H.264, which Tunarr passes on as is and TVs show as grey blocks), then the rest. Skips files changed in the last hour, locked, queued, running or failed |
 | **Subtitle scan** | `subtitle_worker.py scan --enqueue 30`, cron at :15 and :45 | | Newest files first |
 | **Audio repair** | `audio_repair.py run`, cron 1:00 AM | | Doesn't use the queue itself: it triggers re-downloads, which arrive as new downloads |
 
@@ -136,7 +136,7 @@ Each worker runs **one job at a time** and checks the queue every 45 s.
 | Library | local disk | NFS `/FileServer/media` | NFS `/FileServer/media` |
 | Unit | `mediabox-transcode-worker@media` | `@mercury` | `@copy` |
 | `TRANSCODE_WORKER_PREFER` | `hdr` | `gpu` | (copy only) |
-| Order it takes jobs | heavy → light → low heavy → low light | light → heavy → low light → low heavy | only **copy** jobs, oldest first |
+| Order it takes jobs | imports heavy → light, then repairs by tier (heavy → light within one) | imports light → heavy, then repairs by tier (light → heavy) | only **copy** jobs, same order |
 | Avoids | nothing | **4K and HDR** (`TRANSCODE_WORKER_AVOID=4k,hdr`, the default for `gpu`) | everything that isn't a copy |
 | Threads | all (`FFMPEG_THREADS=0`) | 4 | 4 |
 | Encodes into | the file's own folder (`.tmp.mp4`) | `/tmp/mediabox-transcode`, then copies to the share | same |
@@ -145,8 +145,19 @@ Each worker runs **one job at a time** and checks the queue every 45 s.
 | Acts on Sonarr/Radarr requests (`arr/`) | **yes** (has the API keys) | no | no |
 | Subtitles | CPU Whisper, waits for viewers and conversions | GPU Whisper, doesn't wait | none |
 
-Within each group, **oldest first**. "Low" (library-scan) jobs only run when no download is
-waiting, on every machine.
+Within each group, **oldest first**. Imports always go first, on every machine; repairs
+("low", from the library scan) follow, tier 1 before tier 2 and so on.
+
+**Repairs give way.** A repair (a) starts only when other programs leave enough CPUs free:
+the worker samples `/proc/stat` for 5 s and, with fewer than `CONVERSION_MIN_CORES` (4) left
+after `CONVERSION_SPARE_HEADROOM` (2), waits ("Not starting repairs…"); (b) while it runs,
+every 30 s it may use only the CPUs other programs leave (ffmpeg's own use left out; others
+using no more than the headroom count as quiet = all CPUs), and freezes when too few are
+left (🐢 / ⏸️ in the log); (c) every minute it checks for an import this worker would take
+that has waited `TRANSCODE_PREEMPT_AFTER` seconds (120). If there is one, the repair goes
+back to `pending/` (no attempt counted; its work so far is lost) and the import runs. Imports
+are held back only by viewers (§4), never by load. `CONVERSION_LOAD_GUARD=false` turns
+(a) and (b) off.
 
 **Avoided jobs.** mercury sets aside 4K and HDR jobs (its CPU decodes them slowly, and 4K
 can't use its GPU). It takes one only when **it has nothing else** and the job has waited
@@ -317,6 +328,9 @@ machines `/etc/systemd/system/mediabox-*-worker.service`). After changing a unit
 | `CONVERSION_BUSY_MODE` | `throttle` | | | | `pause` = stop for any viewer |
 | `CONVERSION_CORES_PER_VIEWER` | `6` | | | | Threads kept free per viewer |
 | `CONVERSION_MIN_CORES` | `4` | | | | Fewer left → pause |
+| `CONVERSION_LOAD_GUARD` | `true` | | | | Repairs use only CPUs other programs leave (§3) |
+| `CONVERSION_SPARE_HEADROOM` | `2` | | | | CPUs repairs leave on top of what others use |
+| `TRANSCODE_PREEMPT_AFTER` | `120` | | | | Seconds an import waits before a repair steps aside |
 | `WORKER_AUTO_PULL` | on where the library isn't local | | on | on | `git pull` on reload |
 
 Fixed in code (`scripts/media_update.py`, top of file and `build_ffmpeg_command`), not settings
@@ -339,7 +353,9 @@ yet:
 
 | Setting | Default | Where |
 |---|---|---|
-| Library jobs kept waiting | 20 | cron `library_scan.py --enqueue 20` |
+| Library scan | nightly 4:17, everything at once (cap 5000) | cron `library_scan.py --enqueue 5000` |
+| Repairs: CPUs kept free for other programs | 2 (`CONVERSION_SPARE_HEADROOM`), freeze below 4 (`CONVERSION_MIN_CORES`) | `.env` |
+| Import waits before a repair steps aside | 120 s | `TRANSCODE_PREEMPT_AFTER` |
 | Library scan folders | movies, then TV | `--dirs` |
 | Audio repair batch | 40 files / 50 GB | cron `audio_repair.py run --max-items --max-gb` |
 | Hold before restoring | 4 days | `--hold-days` |
@@ -379,7 +395,7 @@ yet:
 | media to convert harder while people watch | `CONVERSION_CORES_PER_VIEWER=4` |
 | A machine to stop converting | `sudo systemctl stop mediabox-transcode-worker` (its job goes back after 10 min) |
 | A one-off conversion now | `python3 scripts/media_update.py --file <path> --type video` (or let the queue do it: `transcode_worker.py retry <id>`) |
-| The library scan to work faster/slower | change `--enqueue 20` in the crontab |
+| Repairs to leave more CPU free | raise `CONVERSION_SPARE_HEADROOM` in `.env`, then reload the workers |
 | Surround closer to the source / smaller | `AAC_BITRATE_51` / `AAC_BITRATE_71` in `media_update.py` (e.g. `640k` / `768k`, or back to `256k`); only new conversions change |
 | Smaller files | raise CRF in `media_update.py` (e.g. 24–25) |
 | Forced subtitles only, no full | `SUBTITLE_FULL_AFTER_DAYS=100000` |

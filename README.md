@@ -677,7 +677,7 @@ scripts/
 ├── import.sh                 # Webhook handler for *arr integration
 ├── media_update.py          # Core media processing engine  
 ├── subtitle_worker.py       # Whisper subtitles: forced ones for foreign scenes, full ones where none exist (docs/subtitles.md)
-├── library_scan.py          # Queues library files that break the house rules (10-bit, HDR, tracks); cron every 10 min, low priority
+├── library_scan.py          # Queues library files that break the house rules (10-bit, HDR, tracks); cron nightly, all at once, ranked by tier (low priority)
 ├── audio_repair.py          # One-off: re-download files whose surround audio was flattened by the pre-Nov-2026 converter (nightly batches)
 ├── rotate-logs.sh           # Log rotation utility
 ├── mediabox_config.json     # Configuration file
