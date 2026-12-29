@@ -355,6 +355,39 @@ def roomy_temp_dir(preferred, input_file):
     return preferred
 
 
+def audio_language_args(probe):
+    """ffmpeg -metadata arguments setting each audio track's language to the
+    one in the probe (after apply_heard has filled in what was heard)."""
+    args, n = [], 0
+    for st in probe.get('streams', []):
+        if st.get('codec_type') != 'audio':
+            continue
+        lang = (st.get('tags') or {}).get('language')
+        if lang:
+            args += [f'-metadata:s:a:{n}', f'language={lang}']
+        n += 1
+    return args
+
+
+def write_audio_languages(path, probe):
+    """Rewrite an MP4 with its audio tracks' language tags set from the probe:
+    a stream copy into "<stem>.tmp.mp4" beside it, then moved over it."""
+    stem, ext = os.path.splitext(path)
+    tmp = f"{stem}.tmp{ext}"
+    cmd = ['ffmpeg', '-nostdin', '-hide_banner', '-loglevel', 'error', '-y', '-i', path,
+           '-map', '0', '-map', '-0:d?', '-c', 'copy', '-map_metadata', '0', '-movflags', '+faststart',
+           *audio_language_args(probe), tmp]
+    try:
+        subprocess.run(cmd, check=True, capture_output=True, text=True, timeout=1800)
+        os.replace(tmp, path)
+    except BaseException:
+        try:
+            os.remove(tmp)
+        except OSError:
+            pass
+        raise
+
+
 def move_into_place(src, dst):
     """Move a finished temp file to its final name without a partial dst ever existing.
 
@@ -1196,13 +1229,15 @@ def transcode_file(input_file, force_stereo=False, downgrade_resolution=False,
             if is_video:
                 # No track tagged English: listen to what's really spoken before
                 # trusting "untagged = English" or rejecting a "foreign" one
+                heard_changes = []
                 hear = streams_to_hear(probe)
                 if hear:
                     heard = detect_language.ask(input_file, hear)
                     if heard is None:
                         logging.info("Couldn't listen to the audio (no Whisper here); going by the tags")
                     else:
-                        for change in apply_heard(probe, heard) or ['tags match what is spoken']:
+                        heard_changes = apply_heard(probe, heard)
+                        for change in heard_changes or ['tags match what is spoken']:
                             logging.info(f"🎧 {change}")
                         logging.info("🎧 heard: " + "; ".join(f"stream {k}: {v.get('lang') or 'not sure'} ({', '.join(v.get('votes', []))})"
                                                              for k, v in heard.items()))
@@ -1339,6 +1374,14 @@ def transcode_file(input_file, force_stereo=False, downgrade_resolution=False,
                 if (vcodec == 'h264' and all_aac and is_already_mp4 and not track_issues and
                     not needs_stereo_track and not needs_51_from_71 and not needs_audio_metadata_fix and not has_non_english_audio and
                     not force_stereo and not needs_resolution_downgrade and not needs_color_metadata_fix and not needs_10bit_conversion):
+                    if heard_changes:
+                        # Only the language tags were wrong: write what was heard
+                        # into the file (a stream copy, seconds), or the library
+                        # scan finds the same untagged file again and again
+                        write_audio_languages(input_file, probe)
+                        logging.info(f"🎧 Wrote the heard audio languages into {os.path.basename(input_file)}")
+                        processed_files.append(input_file)
+                        return 'converted'
                     print(f"Skipping: {input_file} is already H.264/AAC MP4 with proper audio and color metadata.")
                     logging.info(f"Skipping: {input_file} is already H.264/AAC MP4 with proper audio and color metadata.")
                     # When running from import.sh (container), still notify Plex about this new import
