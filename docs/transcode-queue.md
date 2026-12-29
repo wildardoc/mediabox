@@ -96,6 +96,11 @@ first, then repairs by tier; a repair uses only the CPUs other programs leave fr
 back in line when an import has waited 2 minutes (see MEDIA_PROCESSING.md §3). `status`
 shows the count per tier and each job's `imp`/`t1`…`t4`.
 
+A repair the converter leaves unchanged while the scan still finds a problem goes to
+`failed/` with the reasons ("converter left it unchanged; the scan still finds: …"), so
+it isn't queued again every night. Look at those by hand (`status`, then `retry` or
+`reject`).
+
 It leaves alone files that are queued, running, failed, locked or changed in the last
 hour. Files that can't be converted here (Dolby Vision profile 5, no English audio) are
 queued too and go the way of a bad download (below): the app deletes the file,
