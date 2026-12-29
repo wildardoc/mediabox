@@ -189,8 +189,14 @@ class MediaDatabase:
         if entry.get('codec_audio') != 'aac':
             reasons.append('not_aac_codec')
 
-        # Rule 4: Must have stereo track (if has surround)
-        if entry.get('has_surround_track') and not entry.get('has_stereo_track'):
+        # Rule 4: Must have stereo track (if has surround). Only 6/8-channel
+        # (5.1/7.1) counts: that's what the converter can downmix (5.0 or
+        # 4.0 sources were queued forever and skipped every time)
+        surround = entry.get('has_surround_track')
+        if entry.get('probe'):
+            surround = any(s.get('codec_type') == 'audio' and int(s.get('channels') or 0) in (6, 8)
+                           for s in entry['probe'].get('streams', []))
+        if surround and not entry.get('has_stereo_track'):
             reasons.append('missing_stereo_track')
 
         # Rule 5: Force stereo requested

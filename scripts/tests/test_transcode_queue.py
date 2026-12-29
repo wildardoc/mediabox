@@ -475,6 +475,24 @@ class RejectionTests(unittest.TestCase):
         self.assertEqual([tq.read_json(p)['rel_path'] for _, p in tq.list_dir(self.qdir, 'pending')],
                          ['music/Artist/Album/03 - c.flac'])
 
+    def test_skipped_repair_the_scan_still_flags_is_parked(self):
+        """A repair the converter leaves as is would be queued again every night."""
+        for still, parked in ((['no_english_audio'], True), ([], False)):
+            rel = f"tv/S/e{int(parked)}.mkv"
+            touch(os.path.join(self.root, rel))
+            _, p = tq.enqueue(rel, source='library-scan', qdir=self.qdir, extra={'priority': 'low'})
+            job = tq.read_json(p)
+            run = tq.claim(self.qdir, job['id'], 'media-test')
+            w = self.worker(self.fake_mu('skipped'))
+            w.still_needs_work = lambda src, r=still: r
+            w.notify_plex = lambda: None
+            w.run_job(run, job)
+            failed = os.path.join(self.qdir, 'failed', f"{job['id']}.json")
+            self.assertEqual(os.path.exists(failed), parked)
+            self.assertFalse(os.path.exists(run))
+            if parked:
+                self.assertIn('no_english_audio', tq.read_json(failed)['error'])
+
     def test_rejected_job_files_an_arr_request(self):
         jid = self.run_one('tv/NCIS/S24/e06.mkv', self.fake_mu('rejected', 'Dolby Vision profile 5 ...'))
         failed = tq.read_json(os.path.join(self.qdir, 'failed', f"{jid}.json"))

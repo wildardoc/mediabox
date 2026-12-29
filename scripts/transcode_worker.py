@@ -678,7 +678,18 @@ class Worker:
             self.mu.busy_guard.background_job = False
             hb.stop()
 
-        if status in ('converted', 'skipped'):
+        still = self.still_needs_work(src) if (status == 'skipped' and is_low(job)) else None
+        if still:
+            # The converter left a repair as is but the scan still flags it: park it
+            # in failed/ (the scan leaves failed files alone) instead of looping nightly
+            failed = dict(hb.record, state='failed', failed_at=time.time(), failed_on=self.host,
+                          error=f"converter left it unchanged; the scan still finds: {', '.join(still)}")
+            tq.write_json_atomic(running_path, failed)
+            os.rename(running_path, os.path.join(self.qdir, 'failed', f"{jid}.json"))
+            self._remove(self.probe_path(jid))
+            lock.release()
+            logging.warning(f"✘ {rel}: {failed['error']}")
+        elif status in ('converted', 'skipped'):
             if status == 'skipped' and os.path.exists(src) and src not in self.mu.processed_files:
                 # Already fine (e.g. an H.264/AAC import): media_update only queues
                 # these for Plex inside a container, but the new file still needs a scan
@@ -717,6 +728,17 @@ class Worker:
             self._remove(self.probe_path(jid))
             lock.release()
             logging.error(f"✘ {rel}: {error or status}")
+
+    def still_needs_work(self, src):
+        """The library scan's reasons for a file (empty when fine or unknown)."""
+        try:
+            import library_scan
+            from media_database import MediaDatabase
+            reasons, _ = library_scan.check(MediaDatabase(), src)
+            return reasons or []
+        except Exception:
+            logging.exception(f"Re-checking {src} failed")
+            return []
 
     def check_loop(self, job):
         if job.get('source') == 'library-scan':
