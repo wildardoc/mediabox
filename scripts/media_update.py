@@ -338,7 +338,9 @@ def roomy_temp_dir(preferred, input_file):
     """TRANSCODE_TEMP_DIR, or /var/tmp when that's too small for this file
     (on dnd and pluto /tmp is a 3.6 GB RAM disk; a movie doesn't fit)."""
     try:
-        need = os.path.getsize(input_file) * 1.1 + (512 << 20)
+        # the output can outgrow the source (added 5.1/stereo tracks): NCIS S08E13,
+        # 3.0 GB, ran a 3.6 GB /tmp out of room at 1.1x
+        need = os.path.getsize(input_file) * 1.5 + (512 << 20)
     except OSError:
         need = 0
     for d in (preferred, '/var/tmp/mediabox-transcode'):
