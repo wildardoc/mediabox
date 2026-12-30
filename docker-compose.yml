@@ -274,12 +274,9 @@ services:
       - './portainer:/data'
       - '/var/run/docker.sock:/var/run/docker.sock'
     command: -H unix:///var/run/docker.sock
+    # The portainer-ce image has no shell, curl or wget, so no check can run inside it.
     healthcheck:
-      test: ["CMD", "curl", "-f", "-k", "https://localhost:9443/api/status"]
-      interval: 30s
-      timeout: 10s
-      retries: 3
-      start_period: 40s
+      disable: true
 
   # ----------------------------------------
   # PROWLARR - Indexer Management
