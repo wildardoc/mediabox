@@ -51,7 +51,8 @@ Settings (.env or environment):
   TRANSCODE_STALE_AFTER     seconds of unchanged heartbeat        default 600
   TRANSCODE_POLL            seconds between queue checks          default 45
   TRANSCODE_PLEX_MEDIA_ROOT media root as media sees it, for Plex default /Storage/media
-  TRANSCODE_TEMP_DIR        encode to this local dir (mercury)
+  TRANSCODE_TEMP_DIR        encode to this local dir (mercury); a RAM disk (tmpfs) is
+                            never used: /var/tmp/mediabox-transcode instead
   TRANSCODE_ARR_ACTIONS     act on arr/ requests here             default: on where the
                                                                   *arr config.xml files exist
   TRANSCODE_REJECT_DELETE   delete unconvertible files via the app default true

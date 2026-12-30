@@ -319,7 +319,7 @@ machines `/etc/systemd/system/mediabox-*-worker.service`). After changing a unit
 | `TRANSCODE_POLL` | `45` s | | | | Queue check interval |
 | `TRANSCODE_MEDIA_ROOT` | parent of the media folders | | `/FileServer/media` | `/FileServer/media` | Where this machine sees the library |
 | `TRANSCODE_PLEX_MEDIA_ROOT` | `/Storage/media` | | `/Storage/media` | `/Storage/media` | The library as media sees it (for Plex scans) |
-| `TRANSCODE_TEMP_DIR` | none (same folder) | | `/tmp/mediabox-transcode` | `/tmp/mediabox-transcode` | Encode locally, then copy. Too small → `/var/tmp/mediabox-transcode` |
+| `TRANSCODE_TEMP_DIR` | none (same folder) | | `/tmp/mediabox-transcode` | `/tmp/mediabox-transcode` | Encode locally, then copy. A RAM disk or too small (1.5× the source) → `/var/tmp/mediabox-transcode` |
 | `TRANSCODE_ARR_ACTIONS` | on where the apps' `config.xml` exist | on | | | Carry out blocklist/delete/search requests |
 | `TRANSCODE_REJECT_DELETE` | `true` | | | | Delete rejected files |
 | `FFMPEG_THREADS` | `0` (all) | | `4` | `4` | Encoder threads |

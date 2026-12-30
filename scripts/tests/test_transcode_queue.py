@@ -737,11 +737,21 @@ class EndToEndTests(unittest.TestCase):
         from unittest import mock
         small = types_ns(f_bavail=1, f_frsize=4096)
         roomy = types_ns(f_bavail=10 ** 9, f_frsize=4096)
-        with mock.patch('os.makedirs'), \
+        with mock.patch('os.makedirs'), mock.patch.object(media_update, 'on_ram_disk', return_value=False), \
              mock.patch('os.statvfs', side_effect=lambda d: small if d == '/tmp/x' else roomy):
             self.assertEqual(media_update.roomy_temp_dir('/tmp/x', self.src), '/var/tmp/mediabox-transcode')
-        with mock.patch('os.makedirs'), mock.patch('os.statvfs', return_value=roomy):
+        with mock.patch('os.makedirs'), mock.patch.object(media_update, 'on_ram_disk', return_value=False), \
+             mock.patch('os.statvfs', return_value=roomy):
             self.assertEqual(media_update.roomy_temp_dir('/tmp/x', self.src), '/tmp/x')
+        # a RAM disk is never used, however roomy (dnd's Minecraft went to swap)
+        with mock.patch('os.makedirs'), mock.patch.object(media_update, 'on_ram_disk', return_value=True), \
+             mock.patch('os.statvfs', return_value=roomy):
+            self.assertEqual(media_update.roomy_temp_dir('/tmp/x', self.src), '/var/tmp/mediabox-transcode')
+
+    def test_ram_disk_detection(self):
+        import media_update
+        self.assertTrue(media_update.on_ram_disk('/dev/shm/x'))
+        self.assertFalse(media_update.on_ram_disk('/var/tmp/x'))
 
     def test_takeover_of_paused_job(self):
         rel = 'tv/Test Show/Season 01/Test Show - S01E01.mkv'

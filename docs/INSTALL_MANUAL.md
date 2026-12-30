@@ -346,7 +346,7 @@ the systemd unit (`Environment=` lines). Defaults in brackets.
 | `TRANSCODE_TAKEOVER_AFTER` | `15` minutes | How long a job must be paused first |
 | `TRANSCODE_STALE_AFTER` | `600` s | Heartbeat silence before another machine requeues a job |
 | `TRANSCODE_POLL` | `45` s | Queue check interval |
-| `TRANSCODE_TEMP_DIR` | none | Encode into this local folder (mercury, helpers). Falls back to `/var/tmp/mediabox-transcode` if too small |
+| `TRANSCODE_TEMP_DIR` | none | Encode into this local folder (mercury, helpers). Falls back to `/var/tmp/mediabox-transcode` if it is a RAM disk (tmpfs) or too small (1.5× the source) |
 | `TRANSCODE_ARR_ACTIONS` | on | Send blocklist/rescan requests to the apps |
 | `TRANSCODE_REJECT_DELETE` | on | Delete unconvertible files (needed for the replacement to be accepted) |
 | `TRANSCODE_PLEX_MEDIA_ROOT` | `/Storage/media` | Media root as media sees it (for Plex scans) |

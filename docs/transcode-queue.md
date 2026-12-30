@@ -202,7 +202,7 @@ Rules that look arbitrary but prevent real failures. Keep them when changing the
 | `TRANSCODE_STALE_AFTER` | `600` | seconds of unchanged heartbeat before another host's job is requeued |
 | `TRANSCODE_POLL` | `45` | seconds between queue checks |
 | `TRANSCODE_MEDIA_ROOT` | common parent of TVDIR/MOVIEDIR/MUSICDIR | `/FileServer/media` on mercury |
-| `TRANSCODE_TEMP_DIR` | unset | encode to local disk, then copy to the share (mercury, dnd, pluto); if it's too small for the file (dnd/pluto `/tmp` is a 3.6 GB RAM disk) `/var/tmp/mediabox-transcode` is used |
+| `TRANSCODE_TEMP_DIR` | unset | encode to local disk, then copy to the share (mercury, dnd, pluto); a RAM disk (dnd/pluto `/tmp` is 3.6 GB of tmpfs; big temp files pushed dnd's Minecraft into swap) or a folder with less than 1.5× the source free is never used: `/var/tmp/mediabox-transcode` instead |
 | `FFMPEG_VAAPI_DEVICE` | Intel render node | override the VAAPI device |
 
 ## Setting up mercury

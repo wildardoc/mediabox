@@ -334,9 +334,31 @@ def update_filename_resolution(filepath, target_resolution='1080p'):
     logging.info(f"Resolution filename update: {filename} -> {new_filename}")
     return new_filepath
 
+def on_ram_disk(path):
+    """True when path is on a tmpfs/ramfs mount (longest matching mount point)."""
+    try:
+        path = os.path.realpath(path)
+        best, fstype = '', ''
+        with open('/proc/mounts') as f:
+            for line in f:
+                parts = line.split()
+                if len(parts) < 3:
+                    continue
+                mnt = parts[1].replace('\\040', ' ')
+                if (path == mnt or path.startswith(mnt.rstrip('/') + '/')) and len(mnt) > len(best):
+                    best, fstype = mnt, parts[2]
+        return fstype in ('tmpfs', 'ramfs')
+    except OSError:
+        return False
+
+
 def roomy_temp_dir(preferred, input_file):
-    """TRANSCODE_TEMP_DIR, or /var/tmp when that's too small for this file
-    (on dnd and pluto /tmp is a 3.6 GB RAM disk; a movie doesn't fit)."""
+    """TRANSCODE_TEMP_DIR, or /var/tmp when that is a RAM disk or too small
+    for this file. On dnd and pluto /tmp is a 3.6 GB RAM disk: a big temp
+    file there pushed dnd's Minecraft server into swap (2026-12-29)."""
+    if preferred and on_ram_disk(preferred):
+        logging.info(f"{preferred} is a RAM disk: using /var/tmp/mediabox-transcode")
+        preferred = '/var/tmp/mediabox-transcode'
     try:
         # the output can outgrow the source (added 5.1/stereo tracks): NCIS S08E13,
         # 3.0 GB, ran a 3.6 GB /tmp out of room at 1.1x
