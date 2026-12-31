@@ -36,7 +36,7 @@ import time
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 import transcode_queue as tq  # noqa: E402
-from ffmpeg_probe import unconvertible_reason  # noqa: E402
+from ffmpeg_probe import broken_file_reason, unconvertible_reason  # noqa: E402
 from media_database import MediaDatabase, VIDEO_EXTS  # noqa: E402
 
 SOURCE = 'library-scan'
@@ -87,12 +87,15 @@ def check(db, path):
         try:
             db.store_probe(fp, probe(path))
         except Exception as e:  # noqa: BLE001 - ffmpeg.Error and friends
+            broken = broken_file_reason(getattr(e, 'stderr', None))
+            if broken:
+                return [f"unconvertible ({broken})"], None
             return None, f"probe failed: {str(e)[:120]}"
         needs, reasons = db.needs_conversion(fp)
     reasons = [r for r in reasons if r not in STALE]
-    if not reasons:
-        return [], None
     why_not = unconvertible_reason(db.get_cached_probe(fp), video_file=True)
+    if not reasons and not why_not:
+        return [], None
     if why_not:
         # Queued anyway: the worker rejects it and the *arr app deletes it,
         # blocklists the release and searches again (a file with no grab in the

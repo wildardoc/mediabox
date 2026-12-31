@@ -425,6 +425,15 @@ class RejectionTests(unittest.TestCase):
         audio_only = {'streams': [{'codec_type': 'audio', 'codec_name': 'eac3', 'tags': {'language': 'eng'}}]}
         self.assertIn('no video track', unconvertible_reason(audio_only, video_file=True))
         self.assertIsNone(unconvertible_reason(audio_only))  # music files keep working
+        silent = {'streams': [{'codec_type': 'video', 'codec_name': 'h264', 'pix_fmt': 'yuv420p'}]}
+        self.assertEqual(unconvertible_reason(silent, video_file=True), 'no audio track')
+        from ffmpeg_probe import broken_file_reason
+        self.assertIn('moov atom', broken_file_reason(b'[mov,mp4 @ 0x1] moov atom not found\nx.mp4: Invalid data found when processing input'))
+        self.assertIn('MKV', broken_file_reason('EBML header parsing failed'))
+        # disk/network trouble is not the file's fault
+        self.assertIsNone(broken_file_reason('x.mkv: Input/output error\nInvalid data found when processing input'))
+        self.assertIsNone(broken_file_reason('No space left on device'))
+        self.assertIsNone(broken_file_reason(None))
 
     def test_loop_detection(self):
         rel, t = 'music/A/B/01 - x.flac', 1000.0

@@ -198,11 +198,35 @@ def track_rule_issues(probe):
     return issues
 
 
+# ffmpeg messages that mean the file itself is damaged (an incomplete or
+# corrupt download), never a disk or network problem: those say "Input/output
+# error", "No such file" or "Permission denied" and are not rejected.
+BROKEN_FILE_SIGNS = (
+    ('moov atom not found', "MP4 is incomplete (no moov atom)"),
+    ('EBML header parsing failed', "MKV header can't be read"),
+    ('Invalid data found when processing input', "ffmpeg can't read it (invalid data)"),
+)
+NOT_THE_FILE = ('Input/output error', 'No such file', 'Permission denied', 'Stale file handle',
+                'Connection', 'timed out')
+
+
+def broken_file_reason(stderr_text):
+    """'broken file: ...' when ffmpeg/ffprobe's stderr shows the file itself is
+    damaged, else None."""
+    text = stderr_text.decode(errors='replace') if isinstance(stderr_text, bytes) else (stderr_text or '')
+    if any(n in text for n in NOT_THE_FILE):
+        return None
+    for sign, why in BROKEN_FILE_SIGNS:
+        if sign in text:
+            return f"broken file: {why}"
+    return None
+
+
 def unconvertible_reason(probe, video_file=False):
     """Why this source can't become a proper file here, or None.
 
     video_file: the path is a video file (movies/tv), so a release with no
-    video track at all (only audio) is rejected too.
+    video track or no audio track at all is rejected too.
 
     A release with audio but no usable English track (only other languages,
     or only commentary) is rejected so the *arr app fetches another.
@@ -214,6 +238,10 @@ def unconvertible_reason(probe, video_file=False):
     libplacebo with Vulkan can map it, and neither host has that.
     """
     audio = [s for s in (probe or {}).get('streams', []) if s.get('codec_type') == 'audio']
+    if video_file and probe and not (probe.get('streams') or []):
+        return "broken file: no audio or video tracks"
+    if video_file and probe and not audio:
+        return "no audio track"
     if audio and select_audio_source(probe) is None:
         found = ', '.join(f"{_language(s) or 'unlabeled'}{' commentary' if is_commentary(s) else ''}"
                           for s in audio)

@@ -113,7 +113,7 @@ import env_config
 import busy_guard
 import transcode_queue
 from ffmpeg_probe import (detect_hdr_video, build_hdr_tonemap_filter, detect_hardware_acceleration, is_network_drive,
-                          vaapi_device, unconvertible_reason,
+                          vaapi_device, unconvertible_reason, broken_file_reason,
                           select_audio_source, track_rule_issues, _language,
                           streams_to_hear, apply_heard)
 import detect_language  # noqa: E402
@@ -1462,6 +1462,12 @@ def transcode_file(input_file, force_stereo=False, downgrade_resolution=False,
         except ffmpeg.Error as e:
             print(f"ffprobe error for {input_file}: {e.stderr.decode()}")
             logging.warning(f"ffprobe error for {input_file}: {e.stderr.decode()}")
+            broken = broken_file_reason(e.stderr) if is_video else None
+            if broken:
+                # A damaged download: the worker asks the *arr app for another release
+                logging.warning(f"Rejecting {input_file}: {broken}")
+                transcode_file.last_error = broken
+                return 'rejected'
             raise  # <--- This will prevent transcoding invalid files
         except Exception as e:
             print(f"Unexpected error probing {input_file}, will attempt to transcode. Reason: {e}")
@@ -1605,6 +1611,11 @@ def transcode_file(input_file, force_stereo=False, downgrade_resolution=False,
                 logging.error(f"Failed: {input_file}")
                 print(f"Failed: {input_file}")
                 _remove_partial(output_file, input_file)
+                broken = broken_file_reason(stderr_text) if is_video else None
+                if broken:
+                    logging.warning(f"Rejecting {input_file}: {broken}")
+                    transcode_file.last_error = broken
+                    return 'rejected'
                 transcode_file.last_error = f"ffmpeg exited {result.returncode}: {ffmpeg_error_summary(stderr_text)}"
                 return 'failed'
         except busy_guard.Aborted:
