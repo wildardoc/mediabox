@@ -1267,7 +1267,7 @@ def transcode_file(input_file, force_stereo=False, downgrade_resolution=False,
                                                              for k, v in heard.items()))
 
                 # A source no conversion can fix: the worker asks the *arr app for another release
-                reject = unconvertible_reason(probe)
+                reject = unconvertible_reason(probe, video_file=True)
                 if reject:
                     logging.warning(f"Rejecting {input_file}: {reject}")
                     transcode_file.last_error = reject

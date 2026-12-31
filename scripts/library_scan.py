@@ -92,7 +92,7 @@ def check(db, path):
     reasons = [r for r in reasons if r not in STALE]
     if not reasons:
         return [], None
-    why_not = unconvertible_reason(db.get_cached_probe(fp))
+    why_not = unconvertible_reason(db.get_cached_probe(fp), video_file=True)
     if why_not:
         # Queued anyway: the worker rejects it and the *arr app deletes it,
         # blocklists the release and searches again (a file with no grab in the

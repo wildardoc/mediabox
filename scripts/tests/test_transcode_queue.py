@@ -421,6 +421,10 @@ class RejectionTests(unittest.TestCase):
         p8['streams'][0]['side_data_list'][0].update(dv_profile=8, dv_bl_signal_compatibility_id=1)
         self.assertIsNone(unconvertible_reason(p8))
         self.assertIsNone(unconvertible_reason({'streams': [{'codec_type': 'video', 'pix_fmt': 'yuv420p'}]}))
+        # a video file whose release has only an audio track (Wild Kratts S03E12)
+        audio_only = {'streams': [{'codec_type': 'audio', 'codec_name': 'eac3', 'tags': {'language': 'eng'}}]}
+        self.assertIn('no video track', unconvertible_reason(audio_only, video_file=True))
+        self.assertIsNone(unconvertible_reason(audio_only))  # music files keep working
 
     def test_loop_detection(self):
         rel, t = 'music/A/B/01 - x.flac', 1000.0

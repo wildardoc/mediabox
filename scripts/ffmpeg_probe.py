@@ -198,8 +198,11 @@ def track_rule_issues(probe):
     return issues
 
 
-def unconvertible_reason(probe):
+def unconvertible_reason(probe, video_file=False):
     """Why this source can't become a proper file here, or None.
+
+    video_file: the path is a video file (movies/tv), so a release with no
+    video track at all (only audio) is rejected too.
 
     A release with audio but no usable English track (only other languages,
     or only commentary) is rejected so the *arr app fetches another.
@@ -217,7 +220,7 @@ def unconvertible_reason(probe):
         return f"no English audio (only: {found})"
     video = next((s for s in (probe or {}).get('streams', []) if s.get('codec_type') == 'video'), None)
     if not video:
-        return None
+        return "no video track (audio only)" if video_file and probe else None
     for sd in video.get('side_data_list') or []:
         if sd.get('side_data_type') != 'DOVI configuration record':
             continue
