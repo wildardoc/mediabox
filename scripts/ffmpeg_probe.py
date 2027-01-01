@@ -171,7 +171,7 @@ def track_rule_issues(probe):
     """Ways a file's audio and subtitle tracks break the house rules.
 
     A finished file carries only English tracks built from one source: the
-    7.1 (when the source is 7.1), a 5.1 and the dialogue stereo, all AAC, no
+    7.1 or 6.1 (when the source has one), a 5.1 and the dialogue stereo, all AAC, no
     commentary; and only English subtitles. Returns reason strings (empty
     when the file already complies).
     """
@@ -190,7 +190,7 @@ def track_rule_issues(probe):
         issues.append('audio_not_aac')
     channels = sorted((int(s.get('channels', 0)) for s in audio), reverse=True)
     top = channels[0] if channels else 0
-    expected = {8: [8, 6, 2], 6: [6, 2]}.get(top, [top])
+    expected = {8: [8, 6, 2], 7: [7, 6, 2], 6: [6, 2]}.get(top, [top])
     if channels != expected:
         issues.append('audio_tracks_not_' + '_'.join(str(c) for c in expected) + 'ch')
     if any(_language(s) != 'eng' for s in subs):

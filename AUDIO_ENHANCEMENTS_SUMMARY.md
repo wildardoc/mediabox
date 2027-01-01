@@ -28,6 +28,11 @@ When processing a video file, the system now creates:
 2. **5.1 Surround** (created from 7.1, stream 1) - *NEW*
 3. **Enhanced Stereo** (created from 5.1, stream 2) - *ENHANCED*
 
+#### **For 6.1 Source (7 channels, e.g. DTS-HD MA / DTS-ES 6.1)**:
+1. **Original 6.1** (stream 0)
+2. **5.1 Surround** (created from 6.1, stream 1)
+3. **Enhanced Stereo** (created from 5.1, stream 2)
+
 #### **For 5.1 Source (6 channels)**:
 1. **Original 5.1** (preserved, stream 0)  
 2. **Enhanced Stereo** (created from 5.1, stream 1) - *ENHANCED*
@@ -41,6 +46,17 @@ pan=5.1|c0=c0|c1=c1|c2=c2|c3=c3|c4=c4+0.7*c6|c5=c5+0.7*c7
 - Preserves FL, FR, FC, LFE directly (maintains original center channel balance)
 - Mixes side surrounds (c6, c7) into back surrounds (c4, c5) with 0.7 weighting
 - **No center channel boost** - keeps original surround sound balance
+
+#### **5.1 from 6.1 Filter**:
+```bash
+# 6.1 = FL FR FC LFE BC SL SR
+pan=5.1|c0=c0|c1=c1|c2=c2|c3=c3|c4=c5+0.7*c4|c5=c6+0.7*c4
+# 6.1(back) = FL FR FC LFE BL BR BC
+pan=5.1|c0=c0|c1=c1|c2=c2|c3=c3|c4=c4+0.7*c6|c5=c5+0.7*c6
+```
+- The back centre is folded into both surrounds at 0.7 (`media_update.five_one_pan`)
+- Before 2027-01-01 a 6.1 source got no 5.1, and its stereo mixed the back
+  centre and left surround in as the surrounds
 
 #### **Enhanced Stereo Filter**:
 ```bash
@@ -57,7 +73,7 @@ The system intelligently detects:
 - **One Source Track**: A single English audio track is chosen (an unlabeled
   one only when nothing is tagged English; it is tagged English). The best one
   wins: not commentary, then most channels, then highest bitrate. The 7.1
-  (if the source is 7.1), 5.1 and dialogue stereo are all built from it, and
+  or 6.1 (if the source has one), 5.1 and dialogue stereo are all built from it, and
   every other audio track is dropped
 - **Channel Layouts**: Only processes streams with known channel layouts
 - **Subtitles**: Only text subtitles tagged English are kept

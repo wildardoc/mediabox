@@ -556,6 +556,25 @@ def extract_pgs_subtitles(input_file, probe):
                 logging.warning(f"Error extracting PGS subtitle stream {idx}: {e}")
     
     return extracted_files
+
+def five_one_pan(channels, layout):
+    """pan channel mix that folds a 7.1 or 6.1 source down to 5.1
+    (FL FR FC LFE BL BR), or None when the source needs no 5.1 or its
+    layout isn't one we can map safely.
+
+    7.1 (FL FR FC LFE BL BR SL SR): BL = BL + 0.7*SL, BR = BR + 0.7*SR.
+    6.1 (FL FR FC LFE BC SL SR): BL = SL + 0.7*BC, BR = SR + 0.7*BC.
+    6.1(back) (FL FR FC LFE BL BR BC): BL = BL + 0.7*BC, BR = BR + 0.7*BC.
+    """
+    front = 'c0=c0|c1=c1|c2=c2|c3=c3'
+    if channels == 8:
+        return f'{front}|c4=c4+0.7*c6|c5=c5+0.7*c7'
+    if channels == 7 and layout == '6.1':
+        return f'{front}|c4=c5+0.7*c4|c5=c6+0.7*c4'
+    if channels == 7 and layout == '6.1(back)':
+        return f'{front}|c4=c4+0.7*c6|c5=c5+0.7*c6'
+    return None
+
 def build_ffmpeg_command(input_file, probe=None, force_stereo=False, downgrade_resolution=False):
     """
     Build ffmpeg command-line arguments for transcoding the input file.
@@ -620,7 +639,8 @@ def build_ffmpeg_command(input_file, probe=None, force_stereo=False, downgrade_r
     
     # Check if we should process surround audio and create additional tracks
     should_create_stereo = False
-    should_create_51_from_71 = False
+    should_create_51_from_71 = False  # 5.1 built from a 7.1 or 6.1 source
+    fold_to_51 = None                 # its pan channel mix
     surround_has_processable_layout = False
     surround_channels = 0
     
@@ -635,10 +655,11 @@ def build_ffmpeg_command(input_file, probe=None, force_stereo=False, downgrade_r
                 if channel_layout != 'unknown':
                     surround_has_processable_layout = True
                     
-                    # 7.1 source: build the 5.1 from it
-                    if channels == 8:
+                    # 7.1 or 6.1 source: build the 5.1 from it
+                    fold_to_51 = five_one_pan(channels, channel_layout)
+                    if fold_to_51:
                         should_create_51_from_71 = True
-                        logging.info(f"Will create 5.1 from 7.1 surround stream {surround_idx}")
+                        logging.info(f"Will create 5.1 from {channels}-channel ({channel_layout}) surround stream {surround_idx}")
 
                     should_create_stereo = True
                     logging.info(f"Will create enhanced stereo from surround stream {surround_idx}")
@@ -739,6 +760,8 @@ def build_ffmpeg_command(input_file, probe=None, force_stereo=False, downgrade_r
             # Set title based on channel count
             if surround_channels == 8:
                 surround_title = '7.1 Surround'
+            elif surround_channels == 7:
+                surround_title = '6.1 Surround'
             elif surround_channels == 6:
                 surround_title = '5.1 Surround'
             else:
@@ -759,19 +782,17 @@ def build_ffmpeg_command(input_file, probe=None, force_stereo=False, downgrade_r
             surround_source_for_stereo = f'[0:a:{audio_idx}]'
         
         if should_create_51_from_71:
-            # Create 5.1 from 7.1 by mixing side channels into back channels
-            # 7.1 layout: FL, FR, FC, LFE, BL, BR, SL, SR (0,1,2,3,4,5,6,7)
-            # 5.1 layout: FL, FR, FC, LFE, BL, BR (0,1,2,3,4,5)
-            # Mix: BL = BL + 0.7*SL, BR = BR + 0.7*SR (preserve original center channel balance)
+            # Create 5.1 from 7.1 or 6.1 by folding the extra channels into the
+            # back pair (mix from five_one_pan; front channels untouched)
             source_for_51 = '[fixed_surround]' if needs_channelmap_fix else f'[0:a:{audio_idx}]'
             
             if should_create_stereo:
                 # Need to create both 5.1 and stereo - use asplit to duplicate the 5.1 signal
-                create_51_filter = f'{source_for_51}pan=5.1|c0=c0|c1=c1|c2=c2|c3=c3|c4=c4+0.7*c6|c5=c5+0.7*c7[surround_51_tmp]; [surround_51_tmp]asplit=2[surround_51][for_stereo]'
+                create_51_filter = f'{source_for_51}pan=5.1|{fold_to_51}[surround_51_tmp]; [surround_51_tmp]asplit=2[surround_51][for_stereo]'
                 surround_source_for_stereo = '[for_stereo]'
             else:
                 # Only creating 5.1, no need for asplit
-                create_51_filter = f'{source_for_51}pan=5.1|c0=c0|c1=c1|c2=c2|c3=c3|c4=c4+0.7*c6|c5=c5+0.7*c7[surround_51]'
+                create_51_filter = f'{source_for_51}pan=5.1|{fold_to_51}[surround_51]'
                 surround_source_for_stereo = '[surround_51]'
             
             if not filter_complex:
@@ -783,7 +804,7 @@ def build_ffmpeg_command(input_file, probe=None, force_stereo=False, downgrade_r
             audio_labels += [f'-metadata:s:a:{next_audio_idx}', 'title=5.1 Surround', f'-metadata:s:a:{next_audio_idx}', f'language={surround_lang}']
             next_audio_idx += 1
             
-            logging.info(f"Created 5.1 surround track from 7.1, will use for stereo creation")
+            logging.info(f"Created 5.1 surround track from {surround_channels}-channel source, will use for stereo creation")
         
         # Create enhanced stereo from surround if conditions are met
         if should_create_stereo:
