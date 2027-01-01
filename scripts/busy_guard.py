@@ -94,7 +94,8 @@ def busy_reasons():
     token = os.getenv('PLEX_TOKEN', '')
     reasons = []
     reasons += _plex_transcodes(os.getenv('PLEX_URL', f'http://{ip}:32400'), token, 'Plex')
-    reasons += _plex_transcodes(os.getenv('PLEX_ANTENNA_URL', f'http://{ip}:32402'), token, 'Plex antenna')
+    antenna = os.getenv('PLEX_ANTENNA_URL') or f"http://{os.getenv('PLEX_ANTENNA_IP', ip)}:32400"
+    reasons += _plex_transcodes(antenna, token, 'Plex antenna')
     reasons += _tunarr_viewers(os.getenv('TUNARR_URL', f'http://{ip}:8001'))
     return reasons
 

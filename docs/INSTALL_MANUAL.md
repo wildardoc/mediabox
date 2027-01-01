@@ -175,8 +175,10 @@ image's defaults). The Usenet server is **by hand**.
 | Live TV & DVR | Set up by Plex Channel Creator for Tunarr (don't add Tunarr by hand) | | Plex Channel Creator | It uses Tunarr's own guide |
 | Network | LAN networks `192.168.86.0/24`; secure connections preferred; custom URL for remote access if you have one | | **by hand** | |
 
-### Plex antenna (32402)
-A second Plex server for the HDHomeRun antenna, because Plex ties a guide to its DVR.
+### Plex antenna (its own LAN IP, port 32400)
+A second Plex server for the HDHomeRun antenna, because Plex ties a guide to its DVR. It runs on a
+macvlan network at `PLEX_ANTENNA_IP`; media reaches it through the `mvshim` interface
+(see [plex-antenna-network.md](plex-antenna-network.md)). Set up the shim before starting it.
 1. Claim token from https://plex.tv/claim, then
    `PLEX_ANTENNA_CLAIM=claim-xxxx docker compose up -d plex-antenna`.
 2. Name it, add a recordings library at `/data/recordings`, then Live TV & DVR → HDHomeRun by
@@ -361,7 +363,7 @@ the systemd unit (`Environment=` lines). Defaults in brackets.
 | `CONVERSION_LOAD_GUARD` | on | Library-scan repairs run only on CPUs other programs leave free |
 | `CONVERSION_SPARE_HEADROOM` | `2` | CPUs repairs leave free on top of what other programs use |
 | `TRANSCODE_PREEMPT_AFTER` | `120` | Seconds an import waits before a running repair goes back in line |
-| `PLEX_URL`, `PLEX_TOKEN`, `PLEX_ANTENNA_URL`, `TUNARR_URL` | from `IP_ADDRESS` | Used to scan Plex and to see viewers |
+| `PLEX_URL`, `PLEX_TOKEN`, `PLEX_ANTENNA_URL`, `TUNARR_URL` | from `IP_ADDRESS` (antenna: `http://$PLEX_ANTENNA_IP:32400`) | Used to scan Plex and to see viewers |
 | `PLEX_CHANNEL_CREATOR_URL` | `http://IP_ADDRESS:8383` | Where `title_deleted.py` reports deletions |
 | `MEDIABOX_CONFIG_DIR` | checkout, else `/FileServer/docker/mediabox` | Where the apps' `config.xml` (API keys) are read |
 

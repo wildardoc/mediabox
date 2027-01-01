@@ -71,7 +71,7 @@ to all of them.
 |---|---|---|
 | **Homer** | 80 | Start page with links |
 | **Plex** | 32400 | Watching; library; Live TV guide |
-| **Plex antenna** | 32402 | The second Plex server for the HDHomeRun antenna |
+| **Plex antenna** | 192.168.86.3:32400 | The second Plex server for the HDHomeRun antenna |
 | **Plex Channel Creator** | 8383 | Channels, lists, **Seasons**, **Cleanup**, **Downloads**, **Music**, Activity |
 | **Seerr** | 5055 | Requesting shows and movies |
 | **Sonarr** | 8989 | TV shows: what's wanted, quality, history |

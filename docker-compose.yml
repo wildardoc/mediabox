@@ -232,12 +232,14 @@ services:
     image: plexinc/pms-docker:${PMSTAG}
     restart: unless-stopped
     profiles: ["plex", "full"]
-    network_mode: "bridge"
     hostname: ${HOSTNAME}-antenna
-    ports:
-      # All interfaces, so the proxy VPS can reach it over Tailscale. Not 32401:
-      # the main Plex (host network) uses 127.0.0.1:32401 internally.
-      - '32402:32400'
+    # Its own LAN address (macvlan), not bridge + a published port: the main Plex
+    # holds 32400 on the host, and a bridged server reports its Docker address as
+    # "local", so TVs fell back to the VPS URL and got slow remote transcodes.
+    # The host reaches it through the mvshim interface (docs/plex-antenna-network.md).
+    networks:
+      lan:
+        ipv4_address: ${PLEX_ANTENNA_IP:-192.168.86.3}
     devices:
       - /dev/dri:/dev/dri
     environment:
@@ -622,3 +624,19 @@ services:
       timeout: 10s
       retries: 3
       start_period: 20s
+
+# ----------------------------------------
+# LAN network for plex-antenna (macvlan: its own address on the home network)
+# ----------------------------------------
+networks:
+  lan:
+    driver: macvlan
+    driver_opts:
+      parent: ${LAN_PARENT_IF:-eno1}
+    ipam:
+      config:
+        - subnet: ${LAN_SUBNET:-192.168.86.0/24}
+          gateway: ${LAN_GATEWAY:-192.168.86.1}
+          ip_range: ${PLEX_ANTENNA_IP:-192.168.86.3}/32
+          aux_addresses:
+            media-shim: ${LAN_SHIM_IP:-192.168.86.4}

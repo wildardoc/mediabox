@@ -24,7 +24,7 @@ Your current Mediabox deployment includes:
 * **Plex Channel Creator** - make and edit the live TV channels you watch in Plex, and the lists they play (port 8383) ✅
 * **[Tunarr Live TV Channels](https://github.com/chrisbenincasa/tunarr)** - plays the channels; managed by Plex Channel Creator, not by hand (port 8001) ✅
 * **[Kometa](https://kometa.wiki)** - holiday labels from curated IMDb lists and keywords (Plex Channel Creator builds the playlists and seasonal collections from them; needs a free TMDb key) ✅
-* **Plex Antenna** - optional second Plex server (port 32402) for an HDHomeRun antenna DVR, since Plex can't mix local listings and Tunarr's XMLTV guide on one server ✅
+* **Plex Antenna** - optional second Plex server (its own LAN address, port 32400) for an HDHomeRun antenna DVR, since Plex can't mix local listings and Tunarr's XMLTV guide on one server ✅
 
 ### **Optional Components** 
 * **[Plex Media Server](https://www.plex.tv/)** - *Ready for Docker deployment when needed*
